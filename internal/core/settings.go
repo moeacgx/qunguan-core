@@ -1,0 +1,296 @@
+package core
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"qunguan/internal/model"
+)
+
+type SettingsPatch struct {
+	WelcomeEnabled      *bool
+	WelcomeText         *string
+	VerifyEnabled       *bool
+	VerifyType          *string
+	VerifyTimeoutSec    *int
+	VerifyFailAction    *string
+	QAQuestion          *string
+	QAAnswers           *[]string
+	KeywordEnabled      *bool
+	Keywords            *[]string
+	AdEnabled           *bool
+	NicknameEnabled     *bool
+	BioEnabled          *bool
+	MessageCheckEnabled *bool
+}
+
+func (p SettingsPatch) groupOnly() bool {
+	return p.WelcomeEnabled != nil || p.WelcomeText != nil || p.VerifyEnabled != nil ||
+		p.VerifyType != nil || p.VerifyTimeoutSec != nil || p.VerifyFailAction != nil ||
+		p.QAQuestion != nil || p.QAAnswers != nil || p.NicknameEnabled != nil ||
+		p.BioEnabled != nil || p.MessageCheckEnabled != nil
+}
+
+func (s *Service) PatchSettings(ctx context.Context, actor, chatID int64, p SettingsPatch) (model.Settings, error) {
+	acc, err := s.Access(ctx, actor, chatID, "settings")
+	if err != nil {
+		return model.Settings{}, err
+	}
+	st := s.store.Settings(chatID)
+	if acc.Chat.IsChannel() && p.groupOnly() {
+		return st, denied("频道没有这项群功能")
+	}
+	if p.WelcomeEnabled != nil {
+		st.WelcomeEnabled = *p.WelcomeEnabled
+	}
+	if p.WelcomeText != nil {
+		if utf8.RuneCountInString(*p.WelcomeText) > 1000 {
+			return st, bad("欢迎语太长")
+		}
+		st.WelcomeText = *p.WelcomeText
+	}
+	if p.VerifyEnabled != nil {
+		st.VerifyEnabled = *p.VerifyEnabled
+	}
+	if p.VerifyType != nil {
+		switch *p.VerifyType {
+		case "image", "grid", "math", "qa":
+			st.VerifyType = *p.VerifyType
+		default:
+			return st, bad("不支持的验证类型")
+		}
+	}
+	if p.VerifyTimeoutSec != nil {
+		if *p.VerifyTimeoutSec < 1 || *p.VerifyTimeoutSec > 900 {
+			return st, bad("验证超时需在 1 到 900 秒")
+		}
+		st.VerifyTimeoutSec = *p.VerifyTimeoutSec
+	}
+	if p.VerifyFailAction != nil {
+		if *p.VerifyFailAction != "kick" && *p.VerifyFailAction != "restrict" {
+			return st, bad("失败处理只能是踢出或保持限制")
+		}
+		st.VerifyFailAction = *p.VerifyFailAction
+	}
+	if p.QAQuestion != nil {
+		if utf8.RuneCountInString(*p.QAQuestion) > 200 {
+			return st, bad("问题太长")
+		}
+		st.QAQuestion = strings.TrimSpace(*p.QAQuestion)
+	}
+	if p.QAAnswers != nil {
+		st.QAAnswers = cleanList(*p.QAAnswers, 20, 64)
+	}
+	if p.KeywordEnabled != nil {
+		st.KeywordEnabled = *p.KeywordEnabled
+	}
+	if p.Keywords != nil {
+		st.Keywords = cleanList(*p.Keywords, 50, 64)
+	}
+	if p.AdEnabled != nil {
+		st.AdEnabled = *p.AdEnabled
+	}
+	if p.NicknameEnabled != nil {
+		st.NicknameEnabled = *p.NicknameEnabled
+	}
+	if p.BioEnabled != nil {
+		st.BioEnabled = *p.BioEnabled
+	}
+	if p.MessageCheckEnabled != nil {
+		st.MessageCheckEnabled = *p.MessageCheckEnabled
+	}
+	if err := s.store.PutSettings(st); err != nil {
+		return st, err
+	}
+	return st, nil
+}
+
+func cleanList(in []string, maxItems, maxRunes int) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, item := range in {
+		item = strings.TrimSpace(item)
+		if item == "" || seen[strings.ToLower(item)] {
+			continue
+		}
+		if utf8.RuneCountInString(item) > maxRunes {
+			rs := []rune(item)
+			item = string(rs[:maxRunes])
+		}
+		seen[strings.ToLower(item)] = true
+		out = append(out, item)
+		if len(out) >= maxItems {
+			break
+		}
+	}
+	if out == nil {
+		out = []string{}
+	}
+	return out
+}
+
+func (s *Service) Mute(ctx context.Context, actor, chatID, target int64, minutes int) error {
+	acc, err := s.Access(ctx, actor, chatID, "restrict")
+	if err != nil {
+		return err
+	}
+	if err := s.checkPunishTarget(ctx, acc, actor, target); err != nil {
+		return err
+	}
+	minutes = clampMuteMinutes(minutes)
+	until := time.Now().Add(time.Duration(minutes) * time.Minute).Unix()
+	if err := s.applyMute(ctx, chatID, target, until); err != nil {
+		return err
+	}
+	s.modlog(chatID, target, "mute", "punished_mute", fmt.Sprintf("操作者 %d，%d 分钟", actor, minutes))
+	return nil
+}
+
+func (s *Service) Unmute(ctx context.Context, actor, chatID, target int64) error {
+	acc, err := s.Access(ctx, actor, chatID, "restrict")
+	if err != nil {
+		return err
+	}
+	if err := s.checkPunishTarget(ctx, acc, actor, target); err != nil {
+		return err
+	}
+	st := s.store.Settings(chatID)
+	if st.GroupClosed {
+		return bad("群已关闭，不能解除单人限制，以免放宽全员关闭")
+	}
+	if err := s.releaseMute(ctx, chatID, target, st.MemberPerms); err != nil {
+		return err
+	}
+	s.modlog(chatID, target, "unmute", "allowed", fmt.Sprintf("操作者 %d", actor))
+	return nil
+}
+
+func clampMuteMinutes(minutes int) int {
+	if minutes <= 0 {
+		return 60
+	}
+	if minutes > 40000 {
+		return 40000
+	}
+	return minutes
+}
+
+func (s *Service) Kick(ctx context.Context, actor, chatID, target int64) error {
+	acc, err := s.Access(ctx, actor, chatID, "restrict")
+	if err != nil {
+		return err
+	}
+	if err := s.checkPunishTarget(ctx, acc, actor, target); err != nil {
+		return err
+	}
+	if err := s.tg.BanChatMember(ctx, chatID, target); err != nil {
+		return bad("踢出接口失败，没有改用其他处罚")
+	}
+	if err := s.tg.UnbanChatMember(ctx, chatID, target); err != nil {
+		s.modlog(chatID, target, "kick", "punished_kick", "已封禁但解除封禁失败，对方暂时不能重新加入")
+		return bad("已踢出，但解除封禁失败")
+	}
+	s.modlog(chatID, target, "kick", "punished_kick", fmt.Sprintf("操作者 %d", actor))
+	return nil
+}
+
+func (s *Service) checkPunishTarget(ctx context.Context, acc Access, actor, target int64) error {
+	if acc.Chat.IsChannel() {
+		return denied("频道没有这项群功能")
+	}
+	if target == 0 {
+		return bad("没有指定成员")
+	}
+	if target == actor {
+		return bad("不能对自己执行")
+	}
+	if target == s.bot.ID {
+		return bad("不能对机器人执行")
+	}
+	tm, err := s.tg.GetChatMember(ctx, acc.Chat.ID, target)
+	if err != nil {
+		return denied("无法确认目标成员，未执行")
+	}
+	if tm.IsManager() {
+		return denied("不能对管理员执行")
+	}
+	return nil
+}
+
+func (s *Service) SetGroupOpen(ctx context.Context, actor, chatID int64, open bool) error {
+	acc, err := s.Access(ctx, actor, chatID, "perms")
+	if err != nil {
+		return err
+	}
+	if !acc.Chat.IsGroup() {
+		return denied("频道不能开关群")
+	}
+	st := s.store.Settings(chatID)
+	if open && !st.GroupClosed {
+		return bad("群已经是开启状态")
+	}
+	if !open && st.GroupClosed {
+		return bad("群已经关闭")
+	}
+	st.GroupClosed = !open
+	if err := s.store.PutSettings(st); err != nil {
+		return err
+	}
+	perms := st.MemberPerms
+	outcome := "group_open"
+	if !open {
+		perms = model.ClosedPermissions()
+		outcome = "group_closed"
+	}
+	if err := s.tg.SetChatPermissions(ctx, chatID, perms); err != nil {
+		st.GroupClosed = open
+		_ = s.store.PutSettings(st)
+		return bad("修改群权限失败，已保持原状态")
+	}
+	s.modlog(chatID, actor, "gate", outcome, "")
+	return nil
+}
+
+func (s *Service) SetMemberPerms(ctx context.Context, actor, chatID int64, perms model.Permissions) error {
+	acc, err := s.Access(ctx, actor, chatID, "perms")
+	if err != nil {
+		return err
+	}
+	if !acc.Chat.IsGroup() {
+		return denied("频道不能设置群权限")
+	}
+	st := s.store.Settings(chatID)
+	prev := st.MemberPerms
+	st.MemberPerms = perms
+	if err := s.store.PutSettings(st); err != nil {
+		return err
+	}
+	if st.GroupClosed {
+		s.modlog(chatID, actor, "perms", "saved", "群处于关闭，恢复开启时再生效")
+		return nil
+	}
+	if err := s.tg.SetChatPermissions(ctx, chatID, perms); err != nil {
+		st.MemberPerms = prev
+		_ = s.store.PutSettings(st)
+		return bad("同步群权限失败")
+	}
+	s.modlog(chatID, actor, "perms", "applied", "")
+	return nil
+}
+
+func (s *Service) Logs(ctx context.Context, actor, chatID int64) ([]model.ModLog, error) {
+	if _, err := s.ChatDetail(ctx, actor, chatID); err != nil {
+		return nil, err
+	}
+	return s.store.Logs(chatID, 40), nil
+}
+
+func (s *Service) Audits(ctx context.Context, actor, chatID int64) ([]model.Audit, error) {
+	if _, err := s.ChatDetail(ctx, actor, chatID); err != nil {
+		return nil, err
+	}
+	return s.store.Audits(chatID, 40), nil
+}

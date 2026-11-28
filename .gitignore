@@ -1,0 +1,11 @@
+.env
+.tmp/
+/data/
+/bin/
+/*.exe
+/web/node_modules/
+/web/dist/
+.tmp/run-data/
+.tmp/pids.txt
+.tmp/accept-output.txt
+.DS_Store

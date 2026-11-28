@@ -1,0 +1,386 @@
+package tg
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"qunguan/internal/model"
+)
+
+type User struct {
+	ID        int64  `json:"id"`
+	IsBot     bool   `json:"is_bot"`
+	FirstName string `json:"first_name"`
+	LastName  string `json:"last_name"`
+	Username  string `json:"username"`
+}
+
+func (u User) Model() model.User {
+	return model.User{ID: u.ID, FirstName: u.FirstName, LastName: u.LastName, Username: u.Username, IsBot: u.IsBot}
+}
+
+type Chat struct {
+	ID       int64  `json:"id"`
+	Type     string `json:"type"`
+	Title    string `json:"title"`
+	Username string `json:"username"`
+	Bio      string `json:"bio"`
+	Permissions *model.Permissions `json:"permissions"`
+}
+
+type ChatMember struct {
+	Status                string `json:"status"`
+	User                  User   `json:"user"`
+	CanManageChat         bool   `json:"can_manage_chat"`
+	CanDeleteMessages     bool   `json:"can_delete_messages"`
+	CanRestrictMembers    bool   `json:"can_restrict_members"`
+	CanInviteUsers        bool   `json:"can_invite_users"`
+	CanPinMessages        bool   `json:"can_pin_messages"`
+	CanChangeInfo         bool   `json:"can_change_info"`
+	CanPromoteMembers     bool   `json:"can_promote_members"`
+	CanPostMessages       bool   `json:"can_post_messages"`
+	CanEditMessages       bool   `json:"can_edit_messages"`
+	CanSendMessages       bool   `json:"can_send_messages"`
+	CanSendAudios         bool   `json:"can_send_audios"`
+	CanSendDocuments      bool   `json:"can_send_documents"`
+	CanSendPhotos         bool   `json:"can_send_photos"`
+	CanSendVideos         bool   `json:"can_send_videos"`
+	CanSendVideoNotes     bool   `json:"can_send_video_notes"`
+	CanSendVoiceNotes     bool   `json:"can_send_voice_notes"`
+	CanSendPolls          bool   `json:"can_send_polls"`
+	CanSendOtherMessages  bool   `json:"can_send_other_messages"`
+	CanAddWebPagePreviews bool   `json:"can_add_web_page_previews"`
+	UntilDate             int64  `json:"until_date"`
+	IsMember              *bool  `json:"is_member"`
+	CanManageTopics       bool   `json:"can_manage_topics"`
+}
+
+func (m ChatMember) Flags() model.AdminFlags {
+	if m.Status == "creator" {
+		return model.AdminFlags{
+			CanManageChat: true, CanDeleteMessages: true, CanRestrictMembers: true,
+			CanInviteUsers: true, CanPinMessages: true, CanChangeInfo: true,
+			CanPromoteMembers: true, CanPostMessages: true, CanEditMessages: true,
+		}
+	}
+	return model.AdminFlags{
+		CanManageChat: m.CanManageChat, CanDeleteMessages: m.CanDeleteMessages,
+		CanRestrictMembers: m.CanRestrictMembers, CanInviteUsers: m.CanInviteUsers,
+		CanPinMessages: m.CanPinMessages, CanChangeInfo: m.CanChangeInfo,
+		CanPromoteMembers: m.CanPromoteMembers, CanPostMessages: m.CanPostMessages,
+		CanEditMessages: m.CanEditMessages,
+	}
+}
+
+func (m ChatMember) IsManager() bool {
+	return m.Status == "administrator" || m.Status == "creator"
+}
+
+type Message struct {
+	MessageID      int              `json:"message_id"`
+	From           *User            `json:"from"`
+	Chat           Chat             `json:"chat"`
+	Date           int64            `json:"date"`
+	Text           string           `json:"text"`
+	Caption        string           `json:"caption"`
+	ReplyToMessage *Message         `json:"reply_to_message"`
+	NewChatMembers []User           `json:"new_chat_members"`
+	Entities       []MessageEntity  `json:"entities"`
+	SenderChat     *Chat            `json:"sender_chat"`
+}
+
+type MessageEntity struct {
+	Type   string `json:"type"`
+	Offset int    `json:"offset"`
+	Length int    `json:"length"`
+}
+
+type InlineButton struct {
+	Text         string `json:"text"`
+	CallbackData string `json:"callback_data,omitempty"`
+}
+
+type InlineKeyboard struct {
+	InlineKeyboard [][]InlineButton `json:"inline_keyboard"`
+}
+
+type CallbackQuery struct {
+	ID      string   `json:"id"`
+	From    User     `json:"from"`
+	Message *Message `json:"message"`
+	Data    string   `json:"data"`
+}
+
+type ChatMemberUpdated struct {
+	Chat          Chat       `json:"chat"`
+	From          User       `json:"from"`
+	Date          int64      `json:"date"`
+	OldChatMember ChatMember `json:"old_chat_member"`
+	NewChatMember ChatMember `json:"new_chat_member"`
+}
+
+type Update struct {
+	UpdateID      int64              `json:"update_id"`
+	Message       *Message           `json:"message"`
+	ChannelPost   *Message           `json:"channel_post"`
+	CallbackQuery *CallbackQuery     `json:"callback_query"`
+	MyChatMember  *ChatMemberUpdated `json:"my_chat_member"`
+	ChatMember    *ChatMemberUpdated `json:"chat_member"`
+}
+
+type API interface {
+	GetMe(ctx context.Context) (User, error)
+	GetChat(ctx context.Context, chatID int64) (Chat, error)
+	GetChatMember(ctx context.Context, chatID, userID int64) (ChatMember, error)
+	GetChatAdministrators(ctx context.Context, chatID int64) ([]ChatMember, error)
+	SendMessage(ctx context.Context, chatID int64, text string, kb *InlineKeyboard) (Message, error)
+	EditMessageText(ctx context.Context, chatID int64, messageID int, text string, kb *InlineKeyboard) (Message, error)
+	AnswerCallbackQuery(ctx context.Context, id, text string, alert bool) error
+	SendPhoto(ctx context.Context, chatID int64, png []byte, caption string, kb *InlineKeyboard) (Message, error)
+	RestrictChatMember(ctx context.Context, chatID, userID int64, perms model.Permissions, until int64) error
+	BanChatMember(ctx context.Context, chatID, userID int64) error
+	UnbanChatMember(ctx context.Context, chatID, userID int64) error
+	DeleteMessage(ctx context.Context, chatID int64, messageID int) error
+	SetChatPermissions(ctx context.Context, chatID int64, perms model.Permissions) error
+	GetUpdates(ctx context.Context, offset int64, timeoutSec int) ([]Update, error)
+}
+
+type Client struct {
+	base  string
+	token string
+	http  *http.Client
+}
+
+func New(apiBase, token string) *Client {
+	return &Client{
+		base:  strings.TrimRight(apiBase, "/"),
+		token: token,
+		http:  &http.Client{Timeout: 0},
+	}
+}
+
+func (c *Client) endpoint(method string) string {
+	return c.base + "/bot" + c.token + "/" + method
+}
+
+type apiError struct {
+	Method string
+	Code   int
+	Desc   string
+}
+
+func (e *apiError) Error() string {
+	return fmt.Sprintf("telegram %s: %s", e.Method, e.Desc)
+}
+
+func (c *Client) call(ctx context.Context, method string, payload any, out any) error {
+	var body io.Reader
+	if payload != nil {
+		b, err := json.Marshal(payload)
+		if err != nil {
+			return err
+		}
+		body = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint(method), body)
+	if err != nil {
+		return err
+	}
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return fmt.Errorf("telegram %s: %w", method, err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return err
+	}
+	var wrap struct {
+		OK          bool            `json:"ok"`
+		ErrorCode   int             `json:"error_code"`
+		Description string          `json:"description"`
+		Result      json.RawMessage `json:"result"`
+	}
+	if err := json.Unmarshal(raw, &wrap); err != nil {
+		return fmt.Errorf("telegram %s: bad json: %w", method, err)
+	}
+	if !wrap.OK {
+		return &apiError{Method: method, Code: wrap.ErrorCode, Desc: wrap.Description}
+	}
+	if out != nil && len(wrap.Result) > 0 && string(wrap.Result) != "null" {
+		if err := json.Unmarshal(wrap.Result, out); err != nil {
+			return fmt.Errorf("telegram %s result: %w", method, err)
+		}
+	}
+	return nil
+}
+
+func (c *Client) GetMe(ctx context.Context) (User, error) {
+	var u User
+	err := c.call(ctx, "getMe", map[string]any{}, &u)
+	return u, err
+}
+
+func (c *Client) GetChat(ctx context.Context, chatID int64) (Chat, error) {
+	var ch Chat
+	err := c.call(ctx, "getChat", map[string]any{"chat_id": chatID}, &ch)
+	return ch, err
+}
+
+func (c *Client) GetChatMember(ctx context.Context, chatID, userID int64) (ChatMember, error) {
+	var m ChatMember
+	err := c.call(ctx, "getChatMember", map[string]any{"chat_id": chatID, "user_id": userID}, &m)
+	return m, err
+}
+
+func (c *Client) GetChatAdministrators(ctx context.Context, chatID int64) ([]ChatMember, error) {
+	var m []ChatMember
+	err := c.call(ctx, "getChatAdministrators", map[string]any{"chat_id": chatID}, &m)
+	return m, err
+}
+
+func markup(kb *InlineKeyboard) any {
+	if kb == nil {
+		return nil
+	}
+	return kb
+}
+
+func (c *Client) SendMessage(ctx context.Context, chatID int64, text string, kb *InlineKeyboard) (Message, error) {
+	payload := map[string]any{
+		"chat_id": chatID, "text": text, "parse_mode": "HTML", "disable_web_page_preview": true,
+	}
+	if kb != nil {
+		payload["reply_markup"] = markup(kb)
+	}
+	var m Message
+	err := c.call(ctx, "sendMessage", payload, &m)
+	return m, err
+}
+
+func (c *Client) EditMessageText(ctx context.Context, chatID int64, messageID int, text string, kb *InlineKeyboard) (Message, error) {
+	payload := map[string]any{
+		"chat_id": chatID, "message_id": messageID, "text": text, "parse_mode": "HTML", "disable_web_page_preview": true,
+	}
+	if kb != nil {
+		payload["reply_markup"] = markup(kb)
+	}
+	var m Message
+	err := c.call(ctx, "editMessageText", payload, &m)
+	if err != nil && strings.Contains(err.Error(), "message is not modified") {
+		return Message{MessageID: messageID}, nil
+	}
+	return m, err
+}
+
+func (c *Client) AnswerCallbackQuery(ctx context.Context, id, text string, alert bool) error {
+	return c.call(ctx, "answerCallbackQuery", map[string]any{
+		"callback_query_id": id, "text": text, "show_alert": alert,
+	}, nil)
+}
+
+func (c *Client) SendPhoto(ctx context.Context, chatID int64, png []byte, caption string, kb *InlineKeyboard) (Message, error) {
+	var buf bytes.Buffer
+	w := multipart.NewWriter(&buf)
+	_ = w.WriteField("chat_id", strconv.FormatInt(chatID, 10))
+	_ = w.WriteField("caption", caption)
+	_ = w.WriteField("parse_mode", "HTML")
+	if kb != nil {
+		b, _ := json.Marshal(kb)
+		_ = w.WriteField("reply_markup", string(b))
+	}
+	part, err := w.CreateFormFile("photo", "captcha.png")
+	if err != nil {
+		return Message{}, err
+	}
+	if _, err := part.Write(png); err != nil {
+		return Message{}, err
+	}
+	if err := w.Close(); err != nil {
+		return Message{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint("sendPhoto"), &buf)
+	if err != nil {
+		return Message{}, err
+	}
+	req.Header.Set("Content-Type", w.FormDataContentType())
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return Message{}, err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	var wrap struct {
+		OK          bool            `json:"ok"`
+		Description string          `json:"description"`
+		Result      json.RawMessage `json:"result"`
+	}
+	if err := json.Unmarshal(raw, &wrap); err != nil {
+		return Message{}, err
+	}
+	if !wrap.OK {
+		return Message{}, &apiError{Method: "sendPhoto", Desc: wrap.Description}
+	}
+	var m Message
+	if err := json.Unmarshal(wrap.Result, &m); err != nil {
+		return Message{}, err
+	}
+	return m, nil
+}
+
+func (c *Client) RestrictChatMember(ctx context.Context, chatID, userID int64, perms model.Permissions, until int64) error {
+	payload := map[string]any{
+		"chat_id": chatID, "user_id": userID, "permissions": perms,
+		"use_independent_chat_permissions": true,
+	}
+	if until > 0 {
+		payload["until_date"] = until
+	}
+	return c.call(ctx, "restrictChatMember", payload, nil)
+}
+
+func (c *Client) BanChatMember(ctx context.Context, chatID, userID int64) error {
+	return c.call(ctx, "banChatMember", map[string]any{
+		"chat_id": chatID, "user_id": userID, "revoke_messages": false,
+	}, nil)
+}
+
+func (c *Client) UnbanChatMember(ctx context.Context, chatID, userID int64) error {
+	return c.call(ctx, "unbanChatMember", map[string]any{
+		"chat_id": chatID, "user_id": userID, "only_if_banned": true,
+	}, nil)
+}
+
+func (c *Client) DeleteMessage(ctx context.Context, chatID int64, messageID int) error {
+	return c.call(ctx, "deleteMessage", map[string]any{"chat_id": chatID, "message_id": messageID}, nil)
+}
+
+func (c *Client) SetChatPermissions(ctx context.Context, chatID int64, perms model.Permissions) error {
+	return c.call(ctx, "setChatPermissions", map[string]any{
+		"chat_id": chatID, "permissions": perms, "use_independent_chat_permissions": true,
+	}, nil)
+}
+
+func (c *Client) GetUpdates(ctx context.Context, offset int64, timeoutSec int) ([]Update, error) {
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(timeoutSec+8)*time.Second)
+	defer cancel()
+	var out []Update
+	err := c.call(ctx, "getUpdates", map[string]any{
+		"offset": offset, "timeout": timeoutSec,
+		"allowed_updates": []string{"message", "channel_post", "callback_query", "my_chat_member", "chat_member"},
+	}, &out)
+	return out, err
+}
+
+var _ API = (*Client)(nil)

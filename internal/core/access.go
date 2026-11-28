@@ -1,0 +1,162 @@
+package core
+
+import (
+	"context"
+	"log/slog"
+	"sort"
+
+	"qunguan/internal/model"
+	"qunguan/internal/tg"
+)
+
+type Access struct {
+	Chat     model.Chat
+	Member   tg.ChatMember
+	Bot      tg.ChatMember
+	ReadOnly bool
+}
+
+type ChatView struct {
+	Chat           model.Chat     `json:"chat"`
+	Settings       model.Settings `json:"settings"`
+	ReadOnly       bool           `json:"read_only"`
+	CanManage      bool           `json:"can_manage"`
+	BotCanRestrict bool           `json:"bot_can_restrict"`
+	BotCanDelete   bool           `json:"bot_can_delete"`
+	Role           string         `json:"role"`
+}
+
+// Access checks the actor against live Telegram membership.
+// Owner may view chats they do not administer. Mutations never use that exception.
+// A failed lookup denies the action (fail closed). It does not fall back to a client id.
+func (s *Service) Access(ctx context.Context, userID, chatID int64, need string) (Access, error) {
+	chat, ok := s.store.Chat(chatID)
+	if !ok {
+		return Access{}, missing("聊天不存在")
+	}
+	botMember, botErr := s.tg.GetChatMember(ctx, chatID, s.bot.ID)
+	if botErr != nil {
+		if need == "view" && userID == s.owner {
+			return Access{Chat: chat, ReadOnly: true}, nil
+		}
+		slog.Warn("bot membership lookup failed", "chat", chatID, "err", botErr)
+		return Access{}, denied("无法确认机器人权限，已拒绝")
+	}
+	chat.BotStatus = botMember.Status
+	chat.BotPerms = botMember.Flags()
+	chat.Removed = botMember.Status == "left" || botMember.Status == "kicked"
+	_ = s.store.UpsertChat(chat)
+
+	if chat.Removed && !(need == "view" && userID == s.owner) {
+		return Access{}, denied("机器人已不在该聊天")
+	}
+
+	member, memErr := s.tg.GetChatMember(ctx, chatID, userID)
+	if memErr != nil {
+		if need == "view" && userID == s.owner {
+			return Access{Chat: chat, Bot: botMember, ReadOnly: true}, nil
+		}
+		slog.Warn("actor membership lookup failed", "chat", chatID, "user", userID, "err", memErr)
+		return Access{}, denied("无法确认你的权限，已拒绝")
+	}
+	prev, had := s.store.Admin(chatID, userID)
+	_ = s.store.PutAdmin(model.Admin{
+		ChatID: chatID, UserID: userID, Status: member.Status, Flags: member.Flags(),
+	})
+	if !member.IsManager() {
+		if had && prev.IsManager() {
+			_ = s.store.AddAudit(chatID, userID, "admin_revoked", "实时校验已不是管理员")
+		}
+		if need == "view" && userID == s.owner {
+			return Access{Chat: chat, Bot: botMember, Member: member, ReadOnly: true}, nil
+		}
+		return Access{}, denied("你已没有该聊天的管理权限")
+	}
+	if !had || !prev.IsManager() {
+		_ = s.store.AddAudit(chatID, userID, "admin_granted", "实时校验为管理员")
+	}
+
+	acc := Access{Chat: chat, Bot: botMember, Member: member}
+	if !botMember.IsManager() && need != "view" {
+		return acc, denied("机器人不是管理员，未执行")
+	}
+	if (need == "restrict" || need == "perms") && chat.IsChannel() {
+		return acc, denied("频道没有这项群功能")
+	}
+	switch need {
+	case "view":
+		return acc, nil
+	case "settings":
+		if !member.Flags().CanSettings() {
+			return acc, denied("你没有修改本聊天设置的权限")
+		}
+	case "restrict", "perms":
+		if !member.Flags().CanRestrictMembers {
+			return acc, denied("你没有限制成员的权限")
+		}
+		if !botMember.Flags().CanRestrictMembers {
+			return acc, denied("机器人没有限制成员的权限，未执行")
+		}
+	case "delete":
+		if !member.Flags().CanDeleteMessages {
+			return acc, denied("你没有删除消息的权限")
+		}
+		if !botMember.Flags().CanDeleteMessages {
+			return acc, denied("机器人没有删除消息的权限，未执行")
+		}
+	default:
+		return acc, denied("未知操作")
+	}
+	return acc, nil
+}
+
+func (s *Service) VisibleChats(ctx context.Context, userID int64) ([]ChatView, error) {
+	chats := s.store.Chats()
+	sort.Slice(chats, func(i, j int) bool { return chats[i].ID < chats[j].ID })
+	var out []ChatView
+	for _, c := range chats {
+		if c.Type == "private" {
+			continue
+		}
+		acc, err := s.Access(ctx, userID, c.ID, "view")
+		if err != nil {
+			continue
+		}
+		if userID != s.owner && (acc.ReadOnly || !acc.Member.IsManager()) {
+			continue
+		}
+		out = append(out, s.viewOf(acc))
+	}
+	if out == nil {
+		out = []ChatView{}
+	}
+	return out, nil
+}
+
+func (s *Service) ChatDetail(ctx context.Context, userID, chatID int64) (ChatView, error) {
+	acc, err := s.Access(ctx, userID, chatID, "view")
+	if err != nil {
+		return ChatView{}, err
+	}
+	if userID != s.owner && (acc.ReadOnly || !acc.Member.IsManager()) {
+		return ChatView{}, denied("你已没有该聊天的管理权限")
+	}
+	return s.viewOf(acc), nil
+}
+
+func (s *Service) viewOf(acc Access) ChatView {
+	st := s.store.Settings(acc.Chat.ID)
+	role := acc.Member.Status
+	if acc.ReadOnly {
+		role = "owner_view"
+	}
+	return ChatView{
+		Chat:           acc.Chat,
+		Settings:       st,
+		ReadOnly:       acc.ReadOnly,
+		CanManage:      !acc.ReadOnly && acc.Member.IsManager() && acc.Bot.IsManager(),
+		BotCanRestrict: acc.Bot.Flags().CanRestrictMembers,
+		BotCanDelete:   acc.Bot.Flags().CanDeleteMessages,
+		Role:           role,
+	}
+}
