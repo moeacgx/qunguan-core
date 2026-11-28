@@ -328,6 +328,29 @@ func assertHTTPCrossChat(t *testing.T, svc *core.Service, st *store.Store, textA
 	}
 }
 
+func TestPublicAuthConfigDoesNotExposeOwnerID(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := newIssueService(t, st, newFakeTG())
+	ts := httptest.NewServer(web.New(svc, false, 7000000001))
+	defer ts.Close()
+
+	res, err := http.Get(ts.URL + "/api/auth/config")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var config map[string]any
+	if err := json.NewDecoder(res.Body).Decode(&config); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := config["owner_id"]; ok {
+		t.Fatalf("public auth config exposed owner_id: %+v", config)
+	}
+}
+
 func loginIssue(t *testing.T, client *http.Client, base string, id int64) {
 	t.Helper()
 	fields := tglogin.Sign(issueToken, map[string]string{

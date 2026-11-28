@@ -74,7 +74,6 @@ func (s *Server) config(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"local_fixture": s.local,
 		"fixtures":      s.svc.LocalFixtures(),
-		"owner_id":      s.owner,
 	})
 }
 

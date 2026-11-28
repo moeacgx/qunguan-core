@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from "vue";
 
-const config = ref({ local_fixture: false, fixtures: [], owner_id: 0 });
+const config = ref({ local_fixture: false, fixtures: [] });
 const me = ref(null);
 const chats = ref([]);
 const current = ref(null);
