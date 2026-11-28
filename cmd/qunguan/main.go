@@ -21,7 +21,7 @@ import (
 func main() {
 	cfg, err := config.Load()
 	if err != nil {
-		slog.Error("config", "err", err)
+		slog.Error("startup failed", "phase", "configuration")
 		os.Exit(1)
 	}
 	if cfg.LocalFixture {
@@ -29,14 +29,14 @@ func main() {
 	}
 	st, err := store.Open(cfg.DataFile)
 	if err != nil {
-		slog.Error("store", "err", err)
+		slog.Error("startup failed", "phase", "storage")
 		os.Exit(1)
 	}
 	api := tg.New(cfg.APIBase, cfg.Token)
 	var judge jev.Judge = jev.Disabled{}
 	if cfg.JEVBase != "" {
 		judge = jev.New(cfg.JEVBase, cfg.JEVKey, cfg.JEVModel, cfg.JEVTimeout)
-		slog.Info("judgment endpoint", "base", cfg.JEVBase, "model", cfg.JEVModel)
+		slog.Info("judgment endpoint configured", "model", cfg.JEVModel)
 	} else {
 		slog.Warn("模型接口未配置，检查项不会处罚")
 	}
@@ -46,7 +46,8 @@ func main() {
 		Fixtures: cfg.Fixtures,
 	})
 	if err != nil {
-		slog.Error("startup", "err", err)
+		category, status := tg.ClassifyError(err)
+		slog.Error("startup failed", "phase", "bot_api", "category", category, "status", status)
 		os.Exit(1)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -57,7 +58,7 @@ func main() {
 	go func() {
 		slog.Info("web", "addr", cfg.HTTPAddr)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			slog.Error("http", "err", err)
+			slog.Error("web listener failed", "category", "listen")
 			stop()
 		}
 	}()
@@ -75,7 +76,8 @@ func poll(ctx context.Context, api *tg.Client, svc *core.Service) {
 			if ctx.Err() != nil {
 				return
 			}
-			slog.Warn("getUpdates", "err", err)
+			category, status := tg.ClassifyError(err)
+			slog.Warn("getUpdates failed", "category", category, "status", status)
 			select {
 			case <-ctx.Done():
 				return

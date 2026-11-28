@@ -28,11 +28,11 @@ func (u User) Model() model.User {
 }
 
 type Chat struct {
-	ID       int64  `json:"id"`
-	Type     string `json:"type"`
-	Title    string `json:"title"`
-	Username string `json:"username"`
-	Bio      string `json:"bio"`
+	ID          int64              `json:"id"`
+	Type        string             `json:"type"`
+	Title       string             `json:"title"`
+	Username    string             `json:"username"`
+	Bio         string             `json:"bio"`
 	Permissions *model.Permissions `json:"permissions"`
 }
 
@@ -85,16 +85,16 @@ func (m ChatMember) IsManager() bool {
 }
 
 type Message struct {
-	MessageID      int              `json:"message_id"`
-	From           *User            `json:"from"`
-	Chat           Chat             `json:"chat"`
-	Date           int64            `json:"date"`
-	Text           string           `json:"text"`
-	Caption        string           `json:"caption"`
-	ReplyToMessage *Message         `json:"reply_to_message"`
-	NewChatMembers []User           `json:"new_chat_members"`
-	Entities       []MessageEntity  `json:"entities"`
-	SenderChat     *Chat            `json:"sender_chat"`
+	MessageID      int             `json:"message_id"`
+	From           *User           `json:"from"`
+	Chat           Chat            `json:"chat"`
+	Date           int64           `json:"date"`
+	Text           string          `json:"text"`
+	Caption        string          `json:"caption"`
+	ReplyToMessage *Message        `json:"reply_to_message"`
+	NewChatMembers []User          `json:"new_chat_members"`
+	Entities       []MessageEntity `json:"entities"`
+	SenderChat     *Chat           `json:"sender_chat"`
 }
 
 type MessageEntity struct {
@@ -172,13 +172,42 @@ func (c *Client) endpoint(method string) string {
 }
 
 type apiError struct {
-	Method string
-	Code   int
-	Desc   string
+	Method      string
+	Code        int
+	NotModified bool
 }
 
 func (e *apiError) Error() string {
-	return fmt.Sprintf("telegram %s: %s", e.Method, e.Desc)
+	return fmt.Sprintf("telegram %s bot_api (status %d)", e.Method, e.Code)
+}
+
+type clientError struct {
+	Method   string
+	Category string
+	Status   int
+}
+
+func (e *clientError) Error() string {
+	if e.Status != 0 {
+		return fmt.Sprintf("telegram %s %s (status %d)", e.Method, e.Category, e.Status)
+	}
+	return fmt.Sprintf("telegram %s %s", e.Method, e.Category)
+}
+
+func ClassifyError(err error) (string, int) {
+	switch e := err.(type) {
+	case *apiError:
+		return "bot_api", e.Code
+	case *clientError:
+		return e.Category, e.Status
+	default:
+		return "internal", 0
+	}
+}
+
+func IsMessageNotModified(err error) bool {
+	apiErr, ok := err.(*apiError)
+	return ok && apiErr.NotModified
 }
 
 func (c *Client) call(ctx context.Context, method string, payload any, out any) error {
@@ -186,25 +215,25 @@ func (c *Client) call(ctx context.Context, method string, payload any, out any) 
 	if payload != nil {
 		b, err := json.Marshal(payload)
 		if err != nil {
-			return err
+			return &clientError{Method: method, Category: "request_encode"}
 		}
 		body = bytes.NewReader(b)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint(method), body)
 	if err != nil {
-		return err
+		return &clientError{Method: method, Category: "request_build"}
 	}
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("telegram %s: %w", method, err)
+		return &clientError{Method: method, Category: "transport"}
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
-		return err
+		return &clientError{Method: method, Category: "response_read", Status: resp.StatusCode}
 	}
 	var wrap struct {
 		OK          bool            `json:"ok"`
@@ -213,14 +242,17 @@ func (c *Client) call(ctx context.Context, method string, payload any, out any) 
 		Result      json.RawMessage `json:"result"`
 	}
 	if err := json.Unmarshal(raw, &wrap); err != nil {
-		return fmt.Errorf("telegram %s: bad json: %w", method, err)
+		return &clientError{Method: method, Category: "response_decode", Status: resp.StatusCode}
 	}
 	if !wrap.OK {
-		return &apiError{Method: method, Code: wrap.ErrorCode, Desc: wrap.Description}
+		return &apiError{
+			Method: method, Code: wrap.ErrorCode,
+			NotModified: strings.Contains(strings.ToLower(wrap.Description), "message is not modified"),
+		}
 	}
 	if out != nil && len(wrap.Result) > 0 && string(wrap.Result) != "null" {
 		if err := json.Unmarshal(wrap.Result, out); err != nil {
-			return fmt.Errorf("telegram %s result: %w", method, err)
+			return &clientError{Method: method, Category: "response_payload", Status: resp.StatusCode}
 		}
 	}
 	return nil
@@ -278,7 +310,7 @@ func (c *Client) EditMessageText(ctx context.Context, chatID int64, messageID in
 	}
 	var m Message
 	err := c.call(ctx, "editMessageText", payload, &m)
-	if err != nil && strings.Contains(err.Error(), "message is not modified") {
+	if err != nil && IsMessageNotModified(err) {
 		return Message{MessageID: messageID}, nil
 	}
 	return m, err
@@ -293,50 +325,65 @@ func (c *Client) AnswerCallbackQuery(ctx context.Context, id, text string, alert
 func (c *Client) SendPhoto(ctx context.Context, chatID int64, png []byte, caption string, kb *InlineKeyboard) (Message, error) {
 	var buf bytes.Buffer
 	w := multipart.NewWriter(&buf)
-	_ = w.WriteField("chat_id", strconv.FormatInt(chatID, 10))
-	_ = w.WriteField("caption", caption)
-	_ = w.WriteField("parse_mode", "HTML")
+	for _, field := range [][2]string{
+		{"chat_id", strconv.FormatInt(chatID, 10)},
+		{"caption", caption},
+		{"parse_mode", "HTML"},
+	} {
+		if err := w.WriteField(field[0], field[1]); err != nil {
+			return Message{}, &clientError{Method: "sendPhoto", Category: "request_encode"}
+		}
+	}
 	if kb != nil {
-		b, _ := json.Marshal(kb)
-		_ = w.WriteField("reply_markup", string(b))
+		b, err := json.Marshal(kb)
+		if err != nil {
+			return Message{}, &clientError{Method: "sendPhoto", Category: "request_encode"}
+		}
+		if err := w.WriteField("reply_markup", string(b)); err != nil {
+			return Message{}, &clientError{Method: "sendPhoto", Category: "request_encode"}
+		}
 	}
 	part, err := w.CreateFormFile("photo", "captcha.png")
 	if err != nil {
-		return Message{}, err
+		return Message{}, &clientError{Method: "sendPhoto", Category: "request_encode"}
 	}
 	if _, err := part.Write(png); err != nil {
-		return Message{}, err
+		return Message{}, &clientError{Method: "sendPhoto", Category: "request_encode"}
 	}
 	if err := w.Close(); err != nil {
-		return Message{}, err
+		return Message{}, &clientError{Method: "sendPhoto", Category: "request_encode"}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint("sendPhoto"), &buf)
 	if err != nil {
-		return Message{}, err
+		return Message{}, &clientError{Method: "sendPhoto", Category: "request_build"}
 	}
 	req.Header.Set("Content-Type", w.FormDataContentType())
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return Message{}, err
+		return Message{}, &clientError{Method: "sendPhoto", Category: "transport"}
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return Message{}, &clientError{Method: "sendPhoto", Category: "response_read", Status: resp.StatusCode}
+	}
 	var wrap struct {
 		OK          bool            `json:"ok"`
+		ErrorCode   int             `json:"error_code"`
 		Description string          `json:"description"`
 		Result      json.RawMessage `json:"result"`
 	}
 	if err := json.Unmarshal(raw, &wrap); err != nil {
-		return Message{}, err
+		return Message{}, &clientError{Method: "sendPhoto", Category: "response_decode", Status: resp.StatusCode}
 	}
 	if !wrap.OK {
-		return Message{}, &apiError{Method: "sendPhoto", Desc: wrap.Description}
+		return Message{}, &apiError{Method: "sendPhoto", Code: wrap.ErrorCode}
 	}
-	var m Message
-	if err := json.Unmarshal(wrap.Result, &m); err != nil {
-		return Message{}, err
+	var message Message
+	if err := json.Unmarshal(wrap.Result, &message); err != nil {
+		return Message{}, &clientError{Method: "sendPhoto", Category: "response_payload", Status: resp.StatusCode}
 	}
-	return m, nil
+	return message, nil
 }
 
 func (c *Client) RestrictChatMember(ctx context.Context, chatID, userID int64, perms model.Permissions, until int64) error {

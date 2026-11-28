@@ -2,11 +2,11 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
 	"time"
-
 )
 
 type Fixture struct {
@@ -57,9 +57,21 @@ func Load() (Config, error) {
 	if cfg.Token == "" {
 		return cfg, fmt.Errorf("缺少 QG_BOT_TOKEN")
 	}
-	if cfg.APIBase == "" || strings.Contains(cfg.APIBase, "api.telegram.org") {
-		if os.Getenv("QG_ALLOW_REAL_API") != "1" {
-			return cfg, fmt.Errorf("拒绝连接真实 Bot API；本地请把 QG_BOT_API_BASE 指到模拟器。确需独占测试 bot 时才设置 QG_ALLOW_REAL_API=1")
+	if cfg.APIBase == "" {
+		return cfg, fmt.Errorf("QG_BOT_API_BASE is required")
+	}
+	apiURL, err := url.Parse(cfg.APIBase)
+	if err != nil || !apiURL.IsAbs() || apiURL.Hostname() == "" || apiURL.User != nil || apiURL.RawQuery != "" || apiURL.Fragment != "" || (apiURL.Path != "" && apiURL.Path != "/") {
+		return cfg, fmt.Errorf("QG_BOT_API_BASE is invalid")
+	}
+	if os.Getenv("QG_ALLOW_REAL_API") == "1" {
+		if cfg.APIBase != "https://api.telegram.org" {
+			return cfg, fmt.Errorf("QG_ALLOW_REAL_API requires the official HTTPS Bot API base")
+		}
+	} else {
+		localhost := apiURL.Hostname() == "127.0.0.1" || apiURL.Hostname() == "localhost" || apiURL.Hostname() == "::1"
+		if strings.Contains(strings.ToLower(apiURL.Hostname()), "api.telegram.org") || (!localhost && apiURL.Scheme != "https") || (apiURL.Scheme != "http" && apiURL.Scheme != "https") {
+			return cfg, fmt.Errorf("Bot API base must be a local simulator or HTTPS endpoint")
 		}
 	}
 	if strings.Contains(cfg.HTTPAddr, ":18086") || strings.Contains(cfg.HTTPAddr, ":18087") {
