@@ -204,6 +204,8 @@ type Settings struct {
 	AdEnabled           bool             `json:"ad_enabled"`
 	NicknameEnabled     bool             `json:"nickname_enabled"`
 	BioEnabled          bool             `json:"bio_enabled"`
+	RequireAvatar       bool             `json:"require_avatar"`
+	RequireUsername     bool             `json:"require_username"`
 	MessageCheckEnabled bool             `json:"message_check_enabled"`
 	ModerationRules     []ModerationRule `json:"moderation_rules"`
 	// Penalties holds only the explicitly set kinds. Old state files have none.
@@ -326,6 +328,8 @@ type GlobalDefaults struct {
 	AdEnabled           bool             `json:"ad_enabled"`
 	NicknameEnabled     bool             `json:"nickname_enabled"`
 	BioEnabled          bool             `json:"bio_enabled"`
+	RequireAvatar       bool             `json:"require_avatar"`
+	RequireUsername     bool             `json:"require_username"`
 	MessageCheckEnabled bool             `json:"message_check_enabled"`
 	ModerationRules     []ModerationRule `json:"moderation_rules"`
 	// Penalties and JoinRequestScreening are copied into a group the first time

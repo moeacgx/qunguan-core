@@ -213,6 +213,8 @@ func (s *Store) UpsertChat(c model.Chat) error {
 				def.NicknameEnabled = gd.NicknameEnabled
 				def.BioEnabled = gd.BioEnabled
 				def.MessageCheckEnabled = gd.MessageCheckEnabled
+				def.RequireAvatar = gd.RequireAvatar
+				def.RequireUsername = gd.RequireUsername
 				def.ModerationRules = append([]model.ModerationRule{}, gd.ModerationRules...)
 				def.Penalties = model.ClonePenalties(gd.Penalties)
 				// Only supergroups can have join requests; elsewhere the switch stays off.

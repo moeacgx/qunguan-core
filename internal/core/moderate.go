@@ -134,12 +134,46 @@ func (s *Service) applyProfile(ctx context.Context, st model.Settings, chat mode
 	return s.penalize(ctx, chat, userID, 0, v, result.detail)
 }
 
-func (s *Service) moderateText(ctx context.Context, chat tg.Chat, userID int64, messageID int, text string) {
+// 资料条件独立判断，单次发言只执行一次本模块配置的处置。
+func (s *Service) checkSpeaker(ctx context.Context, m *tg.Message, st model.Settings) bool {
+	var missing []string
+	if st.RequireAvatar {
+		api, ok := s.tg.(tg.ProfilePhotoAPI)
+		if !ok {
+			s.modlog(m.Chat.ID, m.From.ID, "message", "skipped_unavailable", "客户端无法查询头像")
+		} else if hasPhoto, err := api.HasProfilePhoto(ctx, m.From.ID); err != nil {
+			s.modlog(m.Chat.ID, m.From.ID, "message", "skipped_unavailable", "头像查询失败，无法确认头像")
+		} else if !hasPhoto {
+			missing = append(missing, "头像")
+		}
+	}
+	if st.RequireUsername && trim(m.From.Username) == "" {
+		missing = append(missing, "Telegram 用户名")
+	}
+	if len(missing) == 0 {
+		return false
+	}
+	detail := "发言要求未满足，请设置" + strings.Join(missing, "和") + "。"
+	s.modlog(m.Chat.ID, m.From.ID, "message", "requirements_missing", detail)
+	if _, err := s.tg.SendMessage(ctx, m.Chat.ID, mention(*m.From)+" "+detail, nil); err != nil {
+		s.modlog(m.Chat.ID, m.From.ID, "message", "skipped_api", "发言条件提示发送失败")
+	}
+	v, configured := configuredPenalty(st, model.PenaltyMessage)
+	if !configured {
+		return false
+	}
+	chat, ok := s.store.Chat(m.Chat.ID)
+	if ok && !chat.Removed {
+		s.penalize(ctx, chat, m.From.ID, m.MessageID, v, detail)
+	}
+	return true
+}
+
+func (s *Service) moderateText(ctx context.Context, st model.Settings, chat tg.Chat, userID int64, messageID int, text string) {
 	stored, ok := s.store.Chat(chat.ID)
 	if !ok {
 		return
 	}
-	st := s.store.Settings(chat.ID)
 	var result ruleengine.MatchResult
 	if st.MessageCheckEnabled || stored.IsChannel() {
 		result = ruleengine.New(st.ModerationRules).Match(text, "message")

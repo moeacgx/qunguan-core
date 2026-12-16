@@ -71,14 +71,19 @@ func (s *Service) onGroupMessage(ctx context.Context, m *tg.Message) {
 	if text == "" {
 		text = trim(m.Caption)
 	}
-	if text == "" {
+	if text == "" && !m.HasMedia() {
 		return
 	}
 	if name, args, ok := parseCommand(text); ok {
 		s.onCommand(ctx, m, name, args)
 		return
 	}
-	if s.handleVerifyText(ctx, m, text) {
+	if text != "" && s.handleVerifyText(ctx, m, text) {
+		return
+	}
+	st := s.store.Settings(m.Chat.ID)
+	checkProfile := st.MessageCheckEnabled && (st.RequireAvatar || st.RequireUsername) && m.SenderChat == nil
+	if text == "" && !checkProfile {
 		return
 	}
 	member, err := s.tg.GetChatMember(ctx, m.Chat.ID, m.From.ID)
@@ -89,7 +94,12 @@ func (s *Service) onGroupMessage(ctx context.Context, m *tg.Message) {
 	if member.IsManager() {
 		return
 	}
-	s.moderateText(ctx, m.Chat, m.From.ID, m.MessageID, text)
+	if checkProfile && s.checkSpeaker(ctx, m, st) {
+		return
+	}
+	if text != "" {
+		s.moderateText(ctx, st, m.Chat, m.From.ID, m.MessageID, text)
+	}
 }
 
 func (s *Service) onChannelPost(ctx context.Context, m *tg.Message) {
@@ -106,7 +116,7 @@ func (s *Service) onChannelPost(ctx context.Context, m *tg.Message) {
 		uid = m.From.ID
 		s.store.PutUser(m.From.Model())
 	}
-	s.moderateText(ctx, m.Chat, uid, m.MessageID, text)
+	s.moderateText(ctx, s.store.Settings(m.Chat.ID), m.Chat, uid, m.MessageID, text)
 }
 
 func (s *Service) onCommand(ctx context.Context, m *tg.Message, name, args string) {
@@ -333,6 +343,18 @@ func (s *Service) cbToggle(ctx context.Context, q *tg.CallbackQuery, privateID i
 		v := !st.BioEnabled
 		p.BioEnabled = &v
 		screen = "bio"
+	case "avatar", "username":
+		if err := s.policyTarget(q, privateID, mid, chatID); err != nil {
+			return err
+		}
+		if key == "avatar" {
+			v := !st.RequireAvatar
+			p.RequireAvatar = &v
+		} else {
+			v := !st.RequireUsername
+			p.RequireUsername = &v
+		}
+		screen = "speech"
 	case "speech":
 		v := !st.MessageCheckEnabled
 		p.MessageCheckEnabled = &v

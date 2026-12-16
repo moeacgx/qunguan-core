@@ -206,3 +206,26 @@ func TestPolicyPanelJoinRequestScreening(t *testing.T) {
 		t.Fatalf("redraw after conflict: %s", w.panel(reX).Text)
 	}
 }
+
+func TestSpeakerRequirementsAcrossPanelAndWeb(t *testing.T) {
+	w := newReWorld(t)
+	page := w.openPolicyPage(reX, reG1, "发言检查")
+	if a := w.press(reX, page, "头像要求"); a != "" {
+		t.Fatal(a)
+	}
+	rec := w.putSettingsRaw(reX, reG1, map[string]any{"require_username": true})
+	if rec.Code != 200 {
+		t.Fatalf("保存用户名要求失败：%s", rec.Body.String())
+	}
+	got := decodeSettings(t, rec.Body.Bytes())
+	if !got.RequireAvatar || !got.RequireUsername {
+		t.Fatalf("两端修改应共存：%+v", got)
+	}
+	page = w.openPolicyPage(reX, reG1, "发言检查")
+	if !strings.Contains(page.Text, "必须设置头像：开") || !strings.Contains(page.Text, "必须设置用户名：开") {
+		t.Fatalf("私聊回读异常：%s", page.Text)
+	}
+	if other := w.st.Settings(reG2); other.RequireAvatar || other.RequireUsername {
+		t.Fatal("另一群的发言条件发生变化")
+	}
+}

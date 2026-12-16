@@ -86,6 +86,17 @@ func (m ChatMember) IsManager() bool {
 }
 
 type Message struct {
+	Photo          []struct{}      `json:"photo,omitempty"`
+	Sticker        *struct{}       `json:"sticker,omitempty"`
+	Video          *struct{}       `json:"video,omitempty"`
+	Animation      *struct{}       `json:"animation,omitempty"`
+	Audio          *struct{}       `json:"audio,omitempty"`
+	Voice          *struct{}       `json:"voice,omitempty"`
+	VideoNote      *struct{}       `json:"video_note,omitempty"`
+	Document       *struct{}       `json:"document,omitempty"`
+	Poll           *struct{}       `json:"poll,omitempty"`
+	Contact        *struct{}       `json:"contact,omitempty"`
+	Location       *struct{}       `json:"location,omitempty"`
 	MessageID      int             `json:"message_id"`
 	From           *User           `json:"from"`
 	Chat           Chat            `json:"chat"`
@@ -96,6 +107,13 @@ type Message struct {
 	NewChatMembers []User          `json:"new_chat_members"`
 	Entities       []MessageEntity `json:"entities"`
 	SenderChat     *Chat           `json:"sender_chat"`
+}
+
+// 仅判断成员发送的内容，跳过入群、置顶等系统事件。
+func (m *Message) HasMedia() bool {
+	return len(m.Photo) > 0 || m.Sticker != nil || m.Video != nil || m.Animation != nil ||
+		m.Audio != nil || m.Voice != nil || m.VideoNote != nil || m.Document != nil ||
+		m.Poll != nil || m.Contact != nil || m.Location != nil
 }
 
 type MessageEntity struct {
@@ -293,6 +311,24 @@ func (c *Client) GetMe(ctx context.Context) (User, error) {
 	var u User
 	err := c.call(ctx, "getMe", map[string]any{}, &u)
 	return u, err
+}
+
+type ProfilePhotoAPI interface {
+	HasProfilePhoto(ctx context.Context, userID int64) (bool, error)
+}
+
+func (c *Client) HasProfilePhoto(ctx context.Context, userID int64) (bool, error) {
+	var result struct {
+		Count *int `json:"total_count"`
+	}
+	if err := c.call(ctx, "getUserProfilePhotos", map[string]any{"user_id": userID, "limit": 1}, &result); err != nil {
+		return false, err
+	}
+	// 空响应或缺字段无法证明成员没有头像。
+	if result.Count == nil || *result.Count < 0 {
+		return false, &clientError{Method: "getUserProfilePhotos", Category: "response_payload"}
+	}
+	return *result.Count > 0, nil
 }
 
 func (c *Client) GetChat(ctx context.Context, chatID int64) (Chat, error) {

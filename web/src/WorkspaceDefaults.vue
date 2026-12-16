@@ -71,6 +71,8 @@ function applyDefaults(data) {
     nickname_enabled: data.nickname_enabled,
     bio_enabled: data.bio_enabled,
     message_check_enabled: data.message_check_enabled,
+    require_avatar: !!data.require_avatar,
+    require_username: !!data.require_username,
     moderation_rules: copyRules(data.moderation_rules),
   });
   ruleBaseline.value = copyRules(data.moderation_rules);
@@ -252,6 +254,11 @@ onMounted(loadDefaults);
 
         <section v-for="[key, label, hint, scope] in switches.slice(2)" :key="key" class="ow-panel ow-form-panel">
           <label class="ow-toggle"><span><strong>{{ label }}</strong><small>{{ hint }}</small></span><input type="checkbox" v-model="defaults[key]" /></label>
+          <template v-if="scope === 'message'">
+            <label class="ow-toggle">必须设置头像<input type="checkbox" v-model="defaults.require_avatar" /></label>
+            <label class="ow-toggle">必须设置 Telegram 用户名<input type="checkbox" v-model="defaults.require_username" /></label>
+            <small>开启发言检查后生效。缺少资料时按发言处置执行，未设置处置时仅提示。</small>
+          </template>
           <CheckRules :rules="defaults.moderation_rules" :scope="scope" :disabled="saving" :penalty="penalties[scope].action" />
           <ModulePenalties :modules="[scope]" :draft="penalties" :baseline="penaltyBaseline" :form="defaults" :errors="penaltyFieldErrors" :disabled="saving" :bot-can-restrict="null" />
         </section>

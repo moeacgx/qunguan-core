@@ -25,6 +25,8 @@ type SettingsPatch struct {
 	AdEnabled           *bool
 	NicknameEnabled     *bool
 	BioEnabled          *bool
+	RequireAvatar       *bool
+	RequireUsername     *bool
 	MessageCheckEnabled *bool
 	ModerationRules     *[]model.ModerationRule
 	// ExpectedModerationRules is the snapshot of the rules the caller read and
@@ -53,7 +55,8 @@ func (p SettingsPatch) groupOnly() bool {
 	return p.ModerationRules != nil || p.JEVModel != nil || p.WelcomeEnabled != nil || p.WelcomeText != nil || p.VerifyEnabled != nil ||
 		p.VerifyType != nil || p.VerifyTimeoutSec != nil || p.VerifyFailAction != nil ||
 		p.QAQuestion != nil || p.QAAnswers != nil || p.NicknameEnabled != nil ||
-		p.BioEnabled != nil || p.MessageCheckEnabled != nil || p.Policy.touchesPolicy()
+		p.BioEnabled != nil || p.MessageCheckEnabled != nil || p.RequireAvatar != nil ||
+		p.RequireUsername != nil || p.Policy.touchesPolicy()
 }
 
 func (s *Service) PatchSettings(ctx context.Context, actor, chatID int64, p SettingsPatch) (model.Settings, error) {
@@ -158,6 +161,12 @@ func applyPatch(st *model.Settings, p SettingsPatch) error {
 	}
 	if p.BioEnabled != nil {
 		st.BioEnabled = *p.BioEnabled
+	}
+	if p.RequireAvatar != nil {
+		st.RequireAvatar = *p.RequireAvatar
+	}
+	if p.RequireUsername != nil {
+		st.RequireUsername = *p.RequireUsername
 	}
 	if p.MessageCheckEnabled != nil {
 		st.MessageCheckEnabled = *p.MessageCheckEnabled

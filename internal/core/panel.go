@@ -191,8 +191,15 @@ func (s *Service) renderScreen(acc Access, screen string) (string, *tg.InlineKey
 		body := head + "\n\n简介检查：" + onOff(st.BioEnabled) + "\n拿不到简介就跳过，不会当成违规。"
 		return body, two(btn(toggleText(st.BioEnabled, "📝 简介检查"), "tg:"+id+":bio"), penaltyButton(id, model.PenaltyBio, st), btn("📋 检查规则", "nav:"+id+":rules-bio"), back)
 	case "speech":
-		body := head + "\n\n发言检查：" + onOff(st.MessageCheckEnabled) + "\n仅在明确违规时执行处置。"
-		return body, two(btn(toggleText(st.MessageCheckEnabled, "💬 发言检查"), "tg:"+id+":speech"), penaltyButton(id, model.PenaltyMessage, st), btn("📋 检查规则", "nav:"+id+":rules-message"), back)
+		body := head + fmt.Sprintf("\n\n发言检查：%s\n必须设置头像：%s\n必须设置用户名：%s", onOff(st.MessageCheckEnabled), onOff(st.RequireAvatar), onOff(st.RequireUsername))
+		body += "\n开启发言检查后生效。缺少资料时按发言处置执行，未设置处置时仅提示。"
+		return body, two(
+			btn(toggleText(st.MessageCheckEnabled, "💬 发言检查"), "tg:"+id+":speech"),
+			penaltyButton(id, model.PenaltyMessage, st),
+			btn(toggleText(st.RequireAvatar, "🖼️ 头像要求"), "tg:"+id+":avatar"),
+			btn(toggleText(st.RequireUsername, "👤 用户名要求"), "tg:"+id+":username"),
+			btn("📋 检查规则", "nav:"+id+":rules-message"), back,
+		)
 	case "rules-message", "rules-nickname", "rules-bio":
 		scope := strings.TrimPrefix(screen, "rules-")
 		return s.renderRulesScreen(head, id, st, scope)

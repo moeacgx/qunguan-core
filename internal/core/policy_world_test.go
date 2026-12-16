@@ -37,20 +37,21 @@ type pwCall struct {
 }
 
 type pwWorld struct {
-	t       *testing.T
-	srv     *httptest.Server
-	jevSrv  *httptest.Server
-	st      *store.Store
-	svc     *Service
-	path    string
-	mu      sync.Mutex
-	members map[int64]map[int64]tg.ChatMember
-	bio     map[int64]string // private-chat bio by user id; absent -> getChat fails
-	calls   []pwCall
-	sent    []string
-	fail    map[string]bool // Bot API method -> answer an error
-	failGet map[int64]bool  // user ids whose getChatMember fails
-	nextMsg int
+	t          *testing.T
+	srv        *httptest.Server
+	jevSrv     *httptest.Server
+	st         *store.Store
+	svc        *Service
+	path       string
+	mu         sync.Mutex
+	members    map[int64]map[int64]tg.ChatMember
+	bio        map[int64]string // private-chat bio by user id; absent -> getChat fails
+	calls      []pwCall
+	sent       []string
+	fail       map[string]bool // Bot API method -> answer an error
+	failGet    map[int64]bool  // user ids whose getChatMember fails
+	nextMsg    int
+	photoCount int
 
 	jmu     sync.Mutex
 	jreqs   []jev.Request
@@ -191,6 +192,9 @@ func (w *pwWorld) serve(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch method {
+	case "getUserProfilePhotos":
+		w.calls = append(w.calls, pwCall{Method: method, User: b.UserID})
+		pwOK(rw, map[string]int{"total_count": w.photoCount})
 	case "getChat":
 		if b.ChatID > 0 {
 			bio, ok := w.bio[b.ChatID]

@@ -445,6 +445,8 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		NicknameEnabled     *bool     `json:"nickname_enabled"`
 		BioEnabled          *bool     `json:"bio_enabled"`
 		JEVModel            *string   `json:"jev_model"`
+		RequireAvatar       *bool     `json:"require_avatar"`
+		RequireUsername     *bool     `json:"require_username"`
 		MessageCheckEnabled *bool     `json:"message_check_enabled"`
 		// nil keeps the saved rules, an empty list clears them, otherwise the
 		// list replaces them after server-side validation.
@@ -472,6 +474,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		QAQuestion: body.QAQuestion, QAAnswers: body.QAAnswers,
 		KeywordEnabled: body.KeywordEnabled, Keywords: body.Keywords,
 		AdEnabled: body.AdEnabled, NicknameEnabled: body.NicknameEnabled,
+		RequireAvatar: body.RequireAvatar, RequireUsername: body.RequireUsername,
 		JEVModel: body.JEVModel, BioEnabled: body.BioEnabled, MessageCheckEnabled: body.MessageCheckEnabled,
 		ModerationRules: body.ModerationRules, ExpectedModerationRules: body.ExpectedModerationRules,
 		Policy: core.PolicyPatch{

@@ -78,6 +78,8 @@ const form = reactive({
   nickname_enabled: false,
   bio_enabled: false,
   message_check_enabled: false,
+  require_avatar: false,
+  require_username: false,
   jev_model: "",
   moderation_rules: [],
 });
@@ -256,6 +258,8 @@ function fillForm(s) {
   form.nickname_enabled = !!s.nickname_enabled;
   form.bio_enabled = !!s.bio_enabled;
   form.message_check_enabled = !!s.message_check_enabled;
+  form.require_avatar = !!s.require_avatar;
+  form.require_username = !!s.require_username;
   chatRuleBaseline.value = copyRules(s.moderation_rules);
   form.moderation_rules = copyRules(s.moderation_rules);
   chatPenaltyBaseline.value = copyPenalties(s.penalties);
@@ -342,6 +346,10 @@ function settingsBody() {
       ...penaltyPatch(penalties, chatPenaltyBaseline.value),
       ...joinPatch(joinScreening, chatJoinBaseline.value),
     });
+    // 仅提交本页改动的资料要求，避免冲掉私聊中刚切换的另一项。
+    for (const key of ["require_avatar", "require_username"]) {
+      if (form[key] !== !!current.value.settings[key]) body[key] = form[key];
+    }
   }
   return body;
 }
@@ -788,6 +796,11 @@ onMounted(async () => {
           <fieldset v-for="item in isChannel ? [] : profileChecks" :key="item.scope">
             <legend>{{ item.label }}</legend>
             <label><input type="checkbox" v-model="form[item.flag]" :disabled="readOnly" /> 启用{{ item.label }}</label>
+            <template v-if="item.scope === 'message'">
+              <label><input type="checkbox" v-model="form.require_avatar" :disabled="readOnly" /> 必须设置头像</label>
+              <label><input type="checkbox" v-model="form.require_username" :disabled="readOnly" /> 必须设置 Telegram 用户名</label>
+              <p class="hint">开启发言检查后生效。缺少资料时按发言处置执行，未设置处置时仅提示。</p>
+            </template>
             <CheckRules :rules="form.moderation_rules" :scope="item.scope" :disabled="readOnly" :penalty="penalties[item.scope].action" />
             <ModulePenalties :modules="[item.scope]" :draft="penalties" :baseline="chatPenaltyBaseline" :form="form" :errors="penaltyFieldErrors" :disabled="readOnly" :bot-can-restrict="current.bot_can_restrict" />
           </fieldset>
