@@ -37,7 +37,7 @@ func (e *Engine) Match(text, scope string) MatchResult {
 
 	for i := range e.rules {
 		r := &e.rules[i]
-		if r.Scope != scope {
+		if r.Disabled || r.Scope != scope {
 			continue
 		}
 		if !matches(r.Kind, r.Pattern, text) {

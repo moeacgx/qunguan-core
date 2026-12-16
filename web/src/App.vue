@@ -76,6 +76,7 @@ const form = reactive({
   nickname_enabled: false,
   bio_enabled: false,
   message_check_enabled: false,
+  jev_model: "",
   moderation_rules: [],
 });
 
@@ -243,6 +244,7 @@ function fillForm(s) {
   form.verify_enabled = !!s.verify_enabled;
   form.verify_type = s.verify_type || "math";
   form.verify_timeout_sec = s.verify_timeout_sec || 60;
+  form.jev_model = s.jev_model || "";
   form.verify_fail_action = s.verify_fail_action || "kick";
   form.qa_question = s.qa_question || "";
   form.qa_answers = [...(s.qa_answers || [])];
@@ -324,6 +326,7 @@ function settingsBody() {
   };
   if (!isChannel.value) {
     Object.assign(body, {
+      jev_model: form.jev_model.trim(),
       welcome_enabled: form.welcome_enabled,
       welcome_text: form.welcome_text,
       verify_enabled: form.verify_enabled,
@@ -750,6 +753,9 @@ onMounted(async () => {
             <legend class="ow-visually-hidden">群组设置</legend>
           <fieldset>
             <legend>关键词与广告</legend>
+            <label v-if="!isChannel">本群 JEV 模型
+              <input v-model.trim="form.jev_model" maxlength="128" placeholder="留空使用系统默认模型" :disabled="readOnly" />
+            </label>
             <label><input type="checkbox" v-model="form.keyword_enabled" :disabled="readOnly" /> 关键词检查</label>
             <label><input type="checkbox" v-model="form.ad_enabled" :disabled="readOnly" /> 广告识别</label>
             <p class="hint">词表会交给模型接口，本地不直接按词处罚。接口超时或失败时不处罚。</p>
@@ -805,6 +811,7 @@ onMounted(async () => {
             <div class="rules-container">
               <div v-for="(rule, idx) in form.moderation_rules" :key="rule.id" class="rule-card">
                 <div class="rule-header">
+                  <label><input type="checkbox" v-model="rule.disabled" :true-value="true" :false-value="false" :disabled="readOnly" /> 停用</label>
                   <select v-model="rule.kind" class="rule-select" :disabled="readOnly">
                     <option value="keyword">关键词</option>
                     <option value="domain">域名</option>
@@ -832,6 +839,7 @@ onMounted(async () => {
                     <label class="small-label">处罚</label>
                     <select v-model="rule.action" :disabled="readOnly">
                       <option value="">-- 选择处罚 --</option>
+                      <option value="allow">明确放行</option>
                       <option value="delete">删除</option>
                       <option value="mute">限制发言</option>
                       <option value="kick">踢出</option>

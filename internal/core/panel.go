@@ -268,9 +268,12 @@ func (s *Service) head(acc Access, st model.Settings) string {
 	if acc.ReadOnly {
 		role = "只读（平台所有者可见，但不能代为操作）"
 	}
-	_ = st
+	modelName := st.JEVModel
+	if modelName == "" {
+		modelName = "系统默认"
+	}
 	return "<b>" + esc(title) + "</b>\nID：" + itoa(acc.Chat.ID) + "\n类型：" + esc(acc.Chat.TypeLabel()) +
-		"\n你的身份：" + role + "\n机器人：" + esc(botPermText(acc.Bot.Flags()))
+		"\n你的身份：" + role + "\n机器人：" + esc(botPermText(acc.Bot.Flags())) + "\nJEV 模型：" + esc(modelName)
 }
 
 func (s *Service) present(ctx context.Context, userID, privateChat int64, messageID int, text string, kb *tg.InlineKeyboard, selected int64) {

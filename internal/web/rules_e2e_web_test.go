@@ -49,11 +49,11 @@ func TestRuleE2E_WebPutRulesVisibleInPrivateAndReadBack(t *testing.T) {
 	if !strings.Contains(detail.Text, "加群领奖") || !strings.Contains(detail.Text, "删除消息") {
 		t.Fatalf("detail: %s", detail.Text)
 	}
-	// A review rule is shown, can be deleted, but is not edited in the chat.
+	// 复核规则也可在私聊编辑、停用和删除。
 	page = w.rulesPage(reX, reG1)
 	review := w.openDetail(reX, page, "bad.example")
-	if _, ok := dataOf(review.Markup, "编辑"); ok {
-		t.Fatalf("review rule must not offer an edit button here: %+v", review.Markup)
+	if _, ok := dataOf(review.Markup, "编辑"); !ok {
+		t.Fatalf("复核规则缺少编辑入口: %+v", review.Markup)
 	}
 	if _, ok := dataOf(review.Markup, "删除"); !ok {
 		t.Fatalf("review rule must still be deletable: %+v", review.Markup)

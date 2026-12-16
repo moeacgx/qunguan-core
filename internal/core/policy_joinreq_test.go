@@ -222,7 +222,7 @@ func TestJoinRequest_BioEvidence(t *testing.T) {
 			t.Fatal("bio was judged although check_bio is off")
 		}
 	})
-	t.Run("delete rule is not applicable and falls to the model", func(t *testing.T) {
+	t.Run("资料删除规则不适用，保留人工审核", func(t *testing.T) {
 		w := newPWWorld(t)
 		w.screening(pwG1, true, true, false)
 		w.settings(pwG1, func(s *model.Settings) {
@@ -233,8 +233,8 @@ func TestJoinRequest_BioEvidence(t *testing.T) {
 		if w.writes() != 0 {
 			t.Fatal("a delete rule must not decline an applicant")
 		}
-		if w.jevCount() != 1 {
-			t.Fatal("the model should still decide")
+		if w.jevCount() != 0 {
+			t.Fatal("明确规则不应再触发模型请求")
 		}
 	})
 }

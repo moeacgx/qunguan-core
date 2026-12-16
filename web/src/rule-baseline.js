@@ -3,7 +3,7 @@ export function copyRules(rules) {
 }
 
 function comparableRules(rules) {
-  return rules.map(({ id, kind, pattern, scope, mode, action }) => [id, kind, pattern, scope, mode, action]);
+  return rules.map(({ id, kind, pattern, scope, mode, action, disabled }) => [id, kind, pattern, scope, mode, action, !!disabled]);
 }
 
 export function rulePatch(draft, baseline) {

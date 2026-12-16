@@ -105,6 +105,8 @@ func ruleActionLabel(r model.ModerationRule) string {
 		return "交给模型审核"
 	}
 	switch r.Action {
+	case "allow":
+		return "明确放行"
 	case "delete":
 		return "删除消息"
 	case "mute":
@@ -149,6 +151,9 @@ func (s *Service) renderRulesScreen(head, id string, st model.Settings, back tg.
 			break
 		}
 		n := fmt.Sprintf("%d", i+1)
+		if r.Disabled {
+			n = "已停用 " + n
+		}
 		b.WriteString("\n" + n + ". " + ruleKindLabel(r.Kind) + " · " + ruleScopeLabel(r.Scope) + " · " + ruleActionLabel(r) + "：" + esc(clip(r.Pattern, 40)))
 		items = append(items, btn("📋 "+n+". "+ruleKindLabel(r.Kind)+" "+clip(r.Pattern, 12), "mr:v:"+id+":"+r.ID))
 	}
@@ -182,7 +187,7 @@ func ruleDetailText(title string, r model.ModerationRule) string {
 	}
 	return "<b>" + esc(title) + "</b>\n\n规则详情\n内容：" + esc(r.Pattern) +
 		"\n类型：" + ruleKindLabel(r.Kind) + "\n范围：" + ruleScopeLabel(r.Scope) +
-		"\n方式：" + mode + "\n动作：" + ruleActionLabel(r)
+		"\n启用：" + onOff(!r.Disabled) + "\n方式：" + mode + "\n动作：" + ruleActionLabel(r)
 }
 
 // ruleWizardView renders the screen for the panel's current wizard step.
@@ -214,7 +219,9 @@ func ruleWizardView(title string, p model.Panel) (string, *tg.InlineKeyboard) {
 			btn("📝 个人简介", fmt.Sprintf(pre, "ms")+":bio"),
 			cancel)
 	case "action":
-		return head + "请选择处理动作：", oneEach(
+		return head + "请选择处理动作。已配置模块处置时，违规按该模块的选择执行。", oneEach(
+			btn("✅ 明确放行", fmt.Sprintf(pre, "ma")+":allow"),
+			btn("🔍 JEV 复核", fmt.Sprintf(pre, "ma")+":review"),
 			btn("🗑️ 删除消息", fmt.Sprintf(pre, "ma")+":delete"),
 			btn("🔇 禁言", fmt.Sprintf(pre, "ma")+":mute"),
 			btn("🚫 踢出", fmt.Sprintf(pre, "ma")+":kick"),
@@ -261,6 +268,8 @@ func (s *Service) cbModerateRule(ctx context.Context, q *tg.CallbackQuery, priva
 		return s.showRuleDetail(ctx, uid, privateID, mid, chatID, arg)
 	case "add":
 		return s.startRule(ctx, uid, privateID, mid, chatID, "add", "")
+	case "on", "off":
+		return s.setRuleEnabled(ctx, q, privateID, mid, chatID, arg, f[0] == "on")
 	case "ed":
 		return s.startRule(ctx, uid, privateID, mid, chatID, "edit", arg)
 	case "del":
@@ -283,13 +292,35 @@ func (s *Service) showRuleDetail(ctx context.Context, uid, privateID int64, mid 
 	}
 	r := rules[i]
 	id := itoa(chatID)
-	items := []tg.InlineButton{}
-	if r.Mode != "review" {
-		items = append(items, btn("✏️ 编辑", "mr:ed:"+id+":"+r.ID))
+	switchAction, label := "off", "⏸ 停用"
+	if r.Disabled {
+		switchAction, label = "on", "▶️ 启用"
+	}
+	items := []tg.InlineButton{
+		btn("✏️ 编辑", "mr:ed:"+id+":"+r.ID),
+		btn(label, "mr:"+switchAction+":"+id+":"+r.ID),
 	}
 	items = append(items, btn("🗑️ 删除", "mr:del:"+id+":"+r.ID), btn("↩️ 返回规则列表", "nav:"+id+":rules"))
 	s.present(ctx, uid, privateID, mid, ruleDetailText(s.chatTitle(chatID), r), oneEach(items...), chatID)
 	return nil
+}
+
+func (s *Service) setRuleEnabled(ctx context.Context, q *tg.CallbackQuery, privateID int64, mid int, chatID int64, ruleID string, enabled bool) error {
+	if err := s.policyTarget(q, privateID, mid, chatID); err != nil {
+		return err
+	}
+	current := s.store.Settings(chatID).ModerationRules
+	i, ok := findRule(current, ruleID)
+	if !ok {
+		return bad("规则已删除，请重新打开")
+	}
+	next := append([]model.ModerationRule(nil), current...)
+	next[i].Disabled = !enabled
+	_, err := s.PatchSettings(ctx, q.From.ID, chatID, SettingsPatch{ModerationRules: &next, ExpectedModerationRules: &current})
+	if err != nil {
+		return err
+	}
+	return s.showRuleDetail(ctx, q.From.ID, privateID, mid, chatID, ruleID)
 }
 
 // startRule opens a wizard for add, edit or delete after a live permission check.
@@ -309,9 +340,6 @@ func (s *Service) startRule(ctx context.Context, uid, privateID int64, mid int, 
 		i, ok := findRule(rules, ruleID)
 		if !ok {
 			return bad("规则不存在或已被删除")
-		}
-		if op == "edit" && rules[i].Mode == "review" {
-			return bad("审核类规则请在管理页编辑")
 		}
 		o := rules[i]
 		orig = &o
@@ -441,10 +469,13 @@ func (s *Service) ruleStep(ctx context.Context, uid, privateID int64, mid int, c
 			if p.RuleStep != "action" || d == nil || d.Scope == "" {
 				return bad("按钮已失效，请重新开始")
 			}
-			if !validRuleChoice(val, "delete", "mute", "kick") {
+			if !validRuleChoice(val, "delete", "mute", "kick", "allow", "review") {
 				return bad("不支持的处理动作")
 			}
-			d.Action = val
+			d.Mode, d.Action = "direct", val
+			if val == "review" {
+				d.Mode, d.Action = "review", ""
+			}
 			p.RuleStep = "confirm"
 		default:
 			return bad("按钮已失效")
@@ -494,7 +525,7 @@ func (s *Service) commitWizard(ctx context.Context, uid, privateID int64, mid in
 			d := p.RuleDraft
 			switch action {
 			case "confirm":
-				if p.RuleStep != "confirm" || d == nil || strings.TrimSpace(d.Pattern) == "" || d.Kind == "" || d.Scope == "" || d.Action == "" {
+				if p.RuleStep != "confirm" || d == nil || strings.TrimSpace(d.Pattern) == "" || d.Kind == "" || d.Scope == "" || (d.Action == "" && d.Mode != "review") {
 					return bad("规则还没填完整，请重新开始")
 				}
 				final = *d
@@ -541,7 +572,7 @@ func applyRuleChange(rules []model.ModerationRule, op, ruleID string, final mode
 			return nil, bad("规则数量已达上限")
 		}
 		r := final
-		r.ID, r.Mode = "", "direct"
+		r.ID = ""
 		return append(rules, r), nil
 	case "edit", "delete":
 		i, ok := findRule(rules, ruleID)
@@ -555,7 +586,7 @@ func applyRuleChange(rules []model.ModerationRule, op, ruleID string, final mode
 			return append(rules[:i:i], rules[i+1:]...), nil
 		}
 		r := final
-		r.ID, r.Mode = rules[i].ID, rules[i].Mode
+		r.ID = rules[i].ID
 		rules[i] = r
 		return rules, nil
 	}

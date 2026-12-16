@@ -273,12 +273,13 @@ onMounted(loadDefaults);
           <p v-if="!defaults.moderation_rules.length" class="ow-muted">尚未添加本地规则。</p>
           <div v-for="(rule, index) in defaults.moderation_rules" :key="ruleKey(rule)" class="ow-rule">
             <div class="ow-rule-heading"><strong>规则 {{ index + 1 }}</strong><button type="button" class="ow-button ow-icon-button" :aria-label="`移除规则 ${index + 1}`" @click="defaults.moderation_rules.splice(index, 1)"><WorkspaceIcon name="close" /></button></div>
+            <label><input type="checkbox" v-model="rule.disabled" /> 停用</label>
             <label class="ow-field"><span>匹配内容</span><input type="text" v-model="rule.pattern" maxlength="128" required /></label>
             <div class="ow-field-grid">
               <label class="ow-field"><span>类型</span><select v-model="rule.kind"><option value="keyword">关键词</option><option value="domain">域名</option></select></label>
               <label class="ow-field"><span>检查范围</span><select v-model="rule.scope"><option value="message">发言</option><option value="nickname">昵称</option><option value="bio">简介</option></select></label>
               <label class="ow-field"><span>处理方式</span><select v-model="rule.mode" @change="rule.action = rule.mode === 'review' ? '' : 'mute'"><option value="direct">命中即处理</option><option value="review">JEV 复核</option></select></label>
-              <label v-if="rule.mode === 'direct'" class="ow-field"><span>处罚</span><select v-model="rule.action"><option value="delete">删除</option><option value="mute">限制发言</option><option value="kick">踢出</option></select></label>
+              <label v-if="rule.mode === 'direct'" class="ow-field"><span>处罚</span><select v-model="rule.action"><option value="allow">明确放行</option><option value="delete">删除</option><option value="mute">限制发言</option><option value="kick">踢出</option></select></label>
             </div>
           </div>
           <button type="button" class="ow-button" :disabled="defaults.moderation_rules.length >= 200" @click="defaults.moderation_rules.push({ id: '', kind: 'keyword', pattern: '', scope: 'message', mode: 'direct', action: 'mute' })"><WorkspaceIcon name="plus" /> 添加规则</button>

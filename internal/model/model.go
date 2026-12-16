@@ -115,12 +115,13 @@ func (a Admin) IsManager() bool {
 }
 
 type ModerationRule struct {
-	ID      string `json:"id"`
-	Kind    string `json:"kind"`    // "keyword" or "domain"
-	Pattern string `json:"pattern"` // text pattern or domain name
-	Scope   string `json:"scope"`   // "message", "nickname", or "bio"
-	Mode    string `json:"mode"`    // "direct" or "review"
-	Action  string `json:"action"`  // "delete", "mute", or "kick" (required for direct, empty for review)
+	Disabled bool   `json:"disabled,omitempty"` // 旧数据省略时规则生效
+	ID       string `json:"id"`
+	Kind     string `json:"kind"`    // "keyword" or "domain"
+	Pattern  string `json:"pattern"` // text pattern or domain name
+	Scope    string `json:"scope"`   // "message", "nickname", or "bio"
+	Mode     string `json:"mode"`    // "direct" or "review"
+	Action   string `json:"action"`  // 直接判定支持放行、删除、禁言及踢出，模型复核时留空
 }
 
 // Penalty kinds: the detector whose verdict a Penalty answers. verify_failure
@@ -188,6 +189,7 @@ type JoinRequestScreening struct {
 }
 
 type Settings struct {
+	JEVModel            string           `json:"jev_model,omitempty"`
 	ChatID              int64            `json:"chat_id"`
 	WelcomeEnabled      bool             `json:"welcome_enabled"`
 	WelcomeText         string           `json:"welcome_text"`

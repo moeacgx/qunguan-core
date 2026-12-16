@@ -11,6 +11,7 @@ import (
 )
 
 type SettingsPatch struct {
+	JEVModel            *string
 	WelcomeEnabled      *bool
 	WelcomeText         *string
 	VerifyEnabled       *bool
@@ -49,7 +50,7 @@ func sameRules(a, b []model.ModerationRule) bool {
 }
 
 func (p SettingsPatch) groupOnly() bool {
-	return p.WelcomeEnabled != nil || p.WelcomeText != nil || p.VerifyEnabled != nil ||
+	return p.JEVModel != nil || p.WelcomeEnabled != nil || p.WelcomeText != nil || p.VerifyEnabled != nil ||
 		p.VerifyType != nil || p.VerifyTimeoutSec != nil || p.VerifyFailAction != nil ||
 		p.QAQuestion != nil || p.QAAnswers != nil || p.NicknameEnabled != nil ||
 		p.BioEnabled != nil || p.MessageCheckEnabled != nil || p.Policy.touchesPolicy()
@@ -94,6 +95,13 @@ func applyPatch(st *model.Settings, p SettingsPatch) error {
 		if !sameRules(st.ModerationRules, *p.ExpectedModerationRules) {
 			return rulesConflict()
 		}
+	}
+	if p.JEVModel != nil {
+		name := strings.TrimSpace(*p.JEVModel)
+		if utf8.RuneCountInString(name) > 128 || strings.ContainsAny(name, "\r\n") {
+			return bad("模型名称需为单行，最长 128 个字符")
+		}
+		st.JEVModel = name
 	}
 	if p.WelcomeEnabled != nil {
 		st.WelcomeEnabled = *p.WelcomeEnabled

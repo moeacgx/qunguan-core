@@ -130,9 +130,9 @@ func NormalizeModerationRules(in []model.ModerationRule) ([]model.ModerationRule
 		switch r.Mode {
 		case "direct":
 			switch r.Action {
-			case "delete", "mute", "kick":
+			case "allow", "delete", "mute", "kick":
 			default:
-				return nil, bad("直接处理规则的动作只能是删除、禁言或踢出")
+				return nil, bad("直接处理规则的动作只能是放行、删除、禁言或踢出")
 			}
 		case "review":
 			if r.Action != "" {

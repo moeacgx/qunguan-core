@@ -5,9 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"qunguan/internal/jev"
 	"qunguan/internal/model"
-	"qunguan/internal/ruleengine"
 	"qunguan/internal/tg"
 )
 
@@ -117,33 +115,17 @@ func (s *Service) joinRequestBio(ctx context.Context, r *tg.ChatJoinRequest) (st
 	return s.obtainBio(ctx, id)
 }
 
-// screenProfile reports whether text is an explicit violation and why. A direct
-// rule counts only when its action punishes (mute/kick); a delete rule has nothing
-// to delete here and falls through to the model, like profile checks at join time.
 func (s *Service) screenProfile(ctx context.Context, st model.Settings, chat model.Chat, userID int64, kind, text string) (string, bool) {
-	res := ruleengine.New(st.ModerationRules).Match(text, kind)
-	if m := res.Matched; m != nil {
-		detail := fmt.Sprintf("rule_id=%s source=direct kind=%s", res.RuleID, kind)
-		if m.Action == "mute" || m.Action == "kick" {
-			return detail, true
-		}
-		s.modlog(chat.ID, userID, kind, "skipped_not_applicable", detail)
-	}
-	out, err := s.judge().Judge(ctx, jev.Request{
-		Kind: kind, Text: text, ChatID: chat.ID, UserID: userID, Policy: jev.Policy{Keywords: st.Keywords},
-	})
-	if err != nil {
-		s.modlog(chat.ID, userID, kind, "skipped_unavailable", err.Error())
-		return "", false
-	}
-	detail := judgmentDetail(out)
-	switch out.Action {
-	case "mute", "kick":
-		return detail + " source=semantic_review kind=" + kind, true
-	case "allow", "none", "no_action":
-		s.modlog(chat.ID, userID, kind, "allowed", detail)
+	result := s.evaluateProfile(ctx, st, chat.ID, userID, kind, text)
+	switch result.action {
+	case "kick", "mute":
+		return result.detail + " kind=" + kind, true
+	case "allow":
+		s.modlog(chat.ID, userID, kind, "allowed", result.detail)
+	case "delete":
+		s.modlog(chat.ID, userID, kind, "skipped_not_applicable", result.detail)
 	default:
-		s.modlog(chat.ID, userID, kind, "skipped_not_applicable", "资料判断没有给出可拒绝申请的结论。"+detail)
+		s.modlog(chat.ID, userID, kind, "skipped_unavailable", result.detail)
 	}
 	return "", false
 }

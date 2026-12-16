@@ -15,7 +15,8 @@ import (
 func TestRulePriorityDirectKeywordMatchesWithoutJEV(t *testing.T) {
 	env := newModEnv(t, 400*time.Millisecond)
 	env.settings(modG1, model.Settings{
-		ChatID: modG1,
+		ChatID:              modG1,
+		MessageCheckEnabled: true,
 		ModerationRules: []model.ModerationRule{
 			{ID: "kw1", Kind: "keyword", Pattern: "禁词甲", Scope: "message", Mode: "direct", Action: "delete"},
 		},
@@ -35,9 +36,10 @@ func TestRulePriorityDirectKeywordMatchesWithoutJEV(t *testing.T) {
 
 func TestRulePriorityReviewModeCallsJEV(t *testing.T) {
 	env := newModEnv(t, 400*time.Millisecond)
-	env.stub.SetRules([]jev.Rule{{Kind: "keyword", Contains: "可疑", Action: "mute"}})
+	env.stub.SetRules([]jev.Rule{{Kind: "mute_decision", Contains: "可疑", Action: "mute"}})
 	env.settings(modG1, model.Settings{
-		ChatID: modG1,
+		ChatID:              modG1,
+		MessageCheckEnabled: true,
 		ModerationRules: []model.ModerationRule{
 			{ID: "sus1", Kind: "keyword", Pattern: "可疑", Scope: "message", Mode: "review", Action: ""},
 		},
@@ -51,7 +53,7 @@ func TestRulePriorityReviewModeCallsJEV(t *testing.T) {
 		t.Fatal("review mode did not call JEV")
 	}
 	env.mustMuted(modG1, modUser)
-	env.mustLog(modG1, "keyword", "verdict_mute", "source=semantic_review")
+	env.mustLog(modG1, "mute_decision", "verdict_mute", "source=semantic_review")
 }
 
 func TestRulePriorityLegacyKeywordsUseReviewMode(t *testing.T) {
@@ -79,7 +81,8 @@ func TestRulePriorityDirectBeforeReview(t *testing.T) {
 	env := newModEnv(t, 400*time.Millisecond)
 	env.stub.SetRules([]jev.Rule{{Kind: "keyword", Contains: "双重", Action: "kick"}})
 	env.settings(modG1, model.Settings{
-		ChatID: modG1,
+		ChatID:              modG1,
+		MessageCheckEnabled: true,
 		ModerationRules: []model.ModerationRule{
 			{ID: "dir1", Kind: "keyword", Pattern: "双重", Scope: "message", Mode: "direct", Action: "delete"},
 			{ID: "rev1", Kind: "keyword", Pattern: "双重", Scope: "message", Mode: "review", Action: ""},
@@ -108,7 +111,8 @@ func TestRulePriorityDirectBeforeReview(t *testing.T) {
 func TestRulePriorityFirstDirectRuleWins(t *testing.T) {
 	env := newModEnv(t, 400*time.Millisecond)
 	env.settings(modG1, model.Settings{
-		ChatID: modG1,
+		ChatID:              modG1,
+		MessageCheckEnabled: true,
 		ModerationRules: []model.ModerationRule{
 			{ID: "first", Kind: "keyword", Pattern: "违规", Scope: "message", Mode: "direct", Action: "delete"},
 			{ID: "second", Kind: "keyword", Pattern: "违规", Scope: "message", Mode: "direct", Action: "kick"},
@@ -129,7 +133,8 @@ func TestRulePriorityFirstDirectRuleWins(t *testing.T) {
 func TestRulePriorityDomainBoundaryMatching(t *testing.T) {
 	env := newModEnv(t, 400*time.Millisecond)
 	env.settings(modG1, model.Settings{
-		ChatID: modG1,
+		ChatID:              modG1,
+		MessageCheckEnabled: true,
 		ModerationRules: []model.ModerationRule{
 			{ID: "dom1", Kind: "domain", Pattern: "evil.com", Scope: "message", Mode: "direct", Action: "delete"},
 		},
@@ -146,8 +151,9 @@ func TestRulePriorityDomainBoundaryMatching(t *testing.T) {
 func TestRulePriorityScopeIsolation(t *testing.T) {
 	env := newModEnv(t, 400*time.Millisecond)
 	env.settings(modG1, model.Settings{
-		ChatID: modG1,
-		NicknameEnabled: true,
+		ChatID:              modG1,
+		NicknameEnabled:     true,
+		MessageCheckEnabled: true,
 		ModerationRules: []model.ModerationRule{
 			{ID: "nick1", Kind: "keyword", Pattern: "坏昵称", Scope: "nickname", Mode: "direct", Action: "mute"},
 			{ID: "msg1", Kind: "keyword", Pattern: "坏消息", Scope: "message", Mode: "direct", Action: "delete"},
@@ -178,7 +184,7 @@ func TestRulePriorityScopeIsolation(t *testing.T) {
 func TestRulePriorityProfileDeleteSkipped(t *testing.T) {
 	env := newModEnv(t, 400*time.Millisecond)
 	env.settings(modG1, model.Settings{
-		ChatID: modG1,
+		ChatID:          modG1,
 		NicknameEnabled: true,
 		ModerationRules: []model.ModerationRule{
 			{ID: "nick_del", Kind: "keyword", Pattern: "删除昵称", Scope: "nickname", Mode: "direct", Action: "delete"},
@@ -197,7 +203,8 @@ func TestRulePriorityJEVTimeoutDoesNotPunish(t *testing.T) {
 	env := newModEnv(t, 80*time.Millisecond)
 	env.stub.SetMode("hang")
 	env.settings(modG1, model.Settings{
-		ChatID: modG1,
+		ChatID:              modG1,
+		MessageCheckEnabled: true,
 		ModerationRules: []model.ModerationRule{
 			{ID: "rev1", Kind: "keyword", Pattern: "超时", Scope: "message", Mode: "review", Action: ""},
 		},
@@ -211,7 +218,7 @@ func TestRulePriorityJEVTimeoutDoesNotPunish(t *testing.T) {
 		t.Fatalf("JEV wait %s exceeded limit", waited)
 	}
 	env.mustNotPunish()
-	env.mustLog(modG1, "keyword", "skipped_unavailable")
+	env.mustLog(modG1, "mute_decision", "skipped_unavailable")
 }
 
 func TestRulePriorityNoRulesNoJEVCalls(t *testing.T) {
@@ -234,7 +241,8 @@ func TestRulePriorityNoRulesNoJEVCalls(t *testing.T) {
 func TestRulePriorityChannelRestrictions(t *testing.T) {
 	env := newModEnv(t, 400*time.Millisecond)
 	env.settings(modChannel, model.Settings{
-		ChatID: modChannel,
+		ChatID:              modChannel,
+		MessageCheckEnabled: true,
 		ModerationRules: []model.ModerationRule{
 			{ID: "ch1", Kind: "keyword", Pattern: "频道禁言", Scope: "message", Mode: "direct", Action: "mute"},
 			{ID: "ch2", Kind: "keyword", Pattern: "频道删除", Scope: "message", Mode: "direct", Action: "delete"},

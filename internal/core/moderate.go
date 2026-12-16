@@ -2,8 +2,10 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"qunguan/internal/jev"
@@ -34,7 +36,7 @@ func (s *Service) judgeProfile(ctx context.Context, chat model.Chat, user tg.Use
 		if name == "" {
 			s.modlog(chat.ID, user.ID, "nickname", "skipped_missing", "没有可判断的昵称")
 		} else {
-			switch s.applyProfile(ctx, chat, user.ID, "nickname", name) {
+			switch s.applyProfile(ctx, st, chat, user.ID, "nickname", name) {
 			case "kick", "ban":
 				return true
 			case "mute":
@@ -47,7 +49,7 @@ func (s *Service) judgeProfile(ctx context.Context, chat model.Chat, user tg.Use
 		if !ok {
 			s.modlog(chat.ID, user.ID, "bio", "skipped_missing", "简介不可得，不处罚")
 		} else {
-			switch s.applyProfile(ctx, chat, user.ID, "bio", bio) {
+			switch s.applyProfile(ctx, st, chat, user.ID, "bio", bio) {
 			case "kick", "ban":
 				return true
 			case "mute":
@@ -70,69 +72,66 @@ func (s *Service) obtainBio(ctx context.Context, userID int64) (string, bool) {
 	return bio, true
 }
 
-func (s *Service) applyProfile(ctx context.Context, chat model.Chat, userID int64, kind, text string) string {
-	st := s.store.Settings(chat.ID)
-	eng := ruleengine.New(st.ModerationRules)
+// 资料审核只给出结论。入群申请和已入群成员分别决定后续操作。
+type profileResult struct {
+	action string
+	detail string
+}
 
-	// Check hard rules first
-	result := eng.Match(text, kind)
-	if result.Matched != nil {
-		action := result.Matched.Action
-		detail := fmt.Sprintf("rule_id=%s", result.RuleID)
-		// The module is switched on (the caller checked) and a rule hit is explicit
-		// evidence, so the group's own penalty for it is what happens, and the model
-		// is not asked. Without one the rule's own action applies as before.
-		if v, ok := configuredPenalty(st, kind); ok {
-			return s.penalize(ctx, chat, userID, 0, v, detail+" source=direct penalty=module")
-		}
-		if action == "delete" {
-			s.modlog(chat.ID, userID, kind, "skipped_not_applicable", detail)
-			// Fall through to semantic review
-		} else {
-			return s.penalize(ctx, chat, userID, 0, verdict{action: action}, detail+" source=direct")
-		}
+func judgmentError(err error) string {
+	reason := "JEV 请求失败或响应无效，判断不确定"
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		reason = "JEV 请求超时，判断不确定"
+	case strings.Contains(err.Error(), "未配置"):
+		reason = "JEV 尚未配置，判断不确定"
 	}
-
-	// Check if semantic review is needed
-	needsReview := result.NeedsReview
-
-	// Legacy compatibility: always call JEV for enabled nickname/bio checks
-	if !needsReview && kind != "message" {
-		// Profile checks (nickname/bio) are only triggered when explicitly enabled
-		enabled := (kind == "nickname" && st.NicknameEnabled) || (kind == "bio" && st.BioEnabled)
-		if !enabled && len(st.ModerationRules) == 0 {
-			return ""
-		}
-		needsReview = enabled
+	var ce *jev.CallError
+	if errors.As(err, &ce) {
+		return fmt.Sprintf("%s provider=%s live_model=%t elapsed_ms=%d", reason, ce.Provider, ce.LiveModel, ce.Elapsed.Milliseconds())
 	}
+	return reason
+}
 
-	if !needsReview {
-		return ""
+func (s *Service) evaluateProfile(ctx context.Context, st model.Settings, chatID, userID int64, kind, text string) profileResult {
+	match := ruleengine.New(st.ModerationRules).Match(text, kind)
+	if rule := match.Matched; rule != nil {
+		return profileResult{rule.Action, fmt.Sprintf("命中%s「%s」 rule_id=%s source=direct", ruleKindLabel(rule.Kind), rule.Pattern, rule.ID)}
 	}
-
-	// Semantic review
-	res, err := s.judge().Judge(ctx, jev.Request{Kind: kind, Text: text, ChatID: chat.ID, UserID: userID, Policy: jev.Policy{Keywords: st.Keywords}})
+	res, err := s.judge().Judge(ctx, jev.Request{
+		Kind: kind, Text: text, ChatID: chatID, UserID: userID, Model: st.JEVModel,
+		Policy: jev.Policy{Keywords: st.Keywords},
+	})
 	if err != nil {
-		s.modlog(chat.ID, userID, kind, "skipped_unavailable", err.Error())
-		return ""
+		return profileResult{detail: judgmentError(err)}
 	}
 	detail := judgmentDetail(res)
 	switch res.Action {
 	case "allow", "none", "no_action":
-		s.modlog(chat.ID, userID, kind, "allowed", detail)
-		return "allow"
+		return profileResult{"allow", detail}
 	case "delete", "mute", "kick":
-		v := verdictFor(st, kind, res.Action)
-		if v.action == "delete" {
-			// No penalty configured for this module and a profile has no message to delete.
-			s.modlog(chat.ID, userID, kind, "skipped_not_applicable", "资料判断没有可删除的消息，未改判禁言。"+detail)
-			return ""
-		}
-		return s.penalize(ctx, chat, userID, 0, v, detail)
+		return profileResult{res.Action, detail}
 	default:
-		s.modlog(chat.ID, userID, kind, "skipped_unavailable", "未知动作，不处罚。"+detail)
+		return profileResult{detail: "JEV 未返回有效结论，判断不确定"}
+	}
+}
+
+func (s *Service) applyProfile(ctx context.Context, st model.Settings, chat model.Chat, userID int64, kind, text string) string {
+	result := s.evaluateProfile(ctx, st, chat.ID, userID, kind, text)
+	switch result.action {
+	case "":
+		s.modlog(chat.ID, userID, kind, "skipped_unavailable", result.detail)
+		return ""
+	case "allow":
+		s.modlog(chat.ID, userID, kind, "allowed", result.detail)
+		return "allow"
+	}
+	v := verdictFor(st, kind, result.action)
+	if v.action == "delete" {
+		s.modlog(chat.ID, userID, kind, "skipped_not_applicable", "资料检查没有可删除的消息。"+result.detail)
 		return ""
 	}
+	return s.penalize(ctx, chat, userID, 0, v, result.detail)
 }
 
 func (s *Service) moderateText(ctx context.Context, chat tg.Chat, userID int64, messageID int, text string) {
@@ -141,14 +140,18 @@ func (s *Service) moderateText(ctx context.Context, chat tg.Chat, userID int64, 
 		return
 	}
 	st := s.store.Settings(chat.ID)
-	eng := ruleengine.New(st.ModerationRules)
-
-	// Check hard rules first
-	result := eng.Match(text, "message")
+	var result ruleengine.MatchResult
+	if st.MessageCheckEnabled || stored.IsChannel() {
+		result = ruleengine.New(st.ModerationRules).Match(text, "message")
+	}
 	if result.Matched != nil {
 		v := verdictFor(st, model.PenaltyMessage, result.Matched.Action)
 		action := v.action
-		detail := fmt.Sprintf("rule_id=%s source=direct", result.RuleID)
+		detail := fmt.Sprintf("命中%s「%s」 rule_id=%s source=direct", ruleKindLabel(result.Matched.Kind), result.Matched.Pattern, result.RuleID)
+		if action == "allow" {
+			s.modlog(chat.ID, userID, "rule_match", "allowed", detail)
+			return
+		}
 		s.modlog(chat.ID, userID, "rule_match", "verdict_"+action, detail)
 
 		// Channel restrictions
@@ -161,53 +164,28 @@ func (s *Service) moderateText(ctx context.Context, chat tg.Chat, userID int64, 
 		return
 	}
 
-	// Check if semantic review is needed
-	needsReview := result.NeedsReview
-
-	// Legacy keyword check (always review mode)
-	keywordCheckEnabled := false
+	// 同一条消息的复核规则与发言检查共用一次模型请求。
+	type job struct {
+		kind   string
+		policy jev.Policy
+	}
+	var jobs []job
 	if st.KeywordEnabled {
 		if len(st.Keywords) == 0 {
 			s.modlog(chat.ID, userID, "keyword", "skipped_missing", "没有关键词表，不处罚")
 		} else {
-			keywordCheckEnabled = true
-			needsReview = true
+			jobs = append(jobs, job{kind: "keyword", policy: jev.Policy{Keywords: st.Keywords}})
 		}
 	}
-
-	// Legacy AdEnabled and MessageCheckEnabled (always review mode if no JEV)
 	if st.AdEnabled {
-		needsReview = true
+		jobs = append(jobs, job{kind: "ad"})
 	}
-	if st.MessageCheckEnabled && stored.IsGroup() {
-		needsReview = true
-	}
-
-	if !needsReview {
-		return
-	}
-
-	// Semantic review - build judgment jobs
-	type job struct {
-		kind   string
-		module string
-		policy jev.Policy
-	}
-	var jobs []job
-
-	// Add review rule jobs (keyword kind for all review rules)
-	if len(result.ReviewRules) > 0 {
-		jobs = append(jobs, job{kind: "keyword", module: model.PenaltyMessage})
-	}
-
-	if keywordCheckEnabled {
-		jobs = append(jobs, job{kind: "keyword", module: model.PenaltyKeyword, policy: jev.Policy{Keywords: st.Keywords}})
-	}
-	if st.AdEnabled {
-		jobs = append(jobs, job{kind: "ad", module: model.PenaltyAd})
-	}
-	if st.MessageCheckEnabled && stored.IsGroup() {
-		jobs = append(jobs, job{kind: "mute_decision", module: model.PenaltyMessage})
+	if st.MessageCheckEnabled && stored.IsGroup() || result.NeedsReview {
+		var policy jev.Policy
+		for _, rule := range result.ReviewRules {
+			policy.Keywords = append(policy.Keywords, rule.Pattern)
+		}
+		jobs = append(jobs, job{kind: "mute_decision", policy: policy})
 	}
 
 	if len(jobs) == 0 {
@@ -218,10 +196,10 @@ func (s *Service) moderateText(ctx context.Context, chat tg.Chat, userID int64, 
 	bestDetail := ""
 	for _, j := range jobs {
 		res, err := s.judge().Judge(ctx, jev.Request{
-			Kind: j.kind, Text: text, ChatID: chat.ID, UserID: userID, Policy: j.policy,
+			Kind: j.kind, Text: text, ChatID: chat.ID, UserID: userID, Model: st.JEVModel, Policy: j.policy,
 		})
 		if err != nil {
-			s.modlog(chat.ID, userID, j.kind, "skipped_unavailable", err.Error())
+			s.modlog(chat.ID, userID, j.kind, "skipped_unavailable", judgmentError(err))
 			continue
 		}
 		detail := judgmentDetail(res)
@@ -230,7 +208,7 @@ func (s *Service) moderateText(ctx context.Context, chat tg.Chat, userID int64, 
 			s.modlog(chat.ID, userID, j.kind, "allowed", detail)
 		case "delete", "mute", "kick":
 			s.modlog(chat.ID, userID, j.kind, "verdict_"+res.Action, detail+" source=semantic_review")
-			if v := verdictFor(st, j.module, res.Action); v.stricter(best) {
+			if v := verdictFor(st, j.kind, res.Action); v.stricter(best) {
 				best = v
 				bestDetail = detail + " source=semantic_review"
 			}

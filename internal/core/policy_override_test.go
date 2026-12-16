@@ -361,3 +361,34 @@ func TestOverride_JoinRequestStillOnlyDeclines(t *testing.T) {
 		t.Fatalf("calls=%+v", w2.calls)
 	}
 }
+
+func TestRuleAllowAndDisabledFallback(t *testing.T) {
+	for _, kind := range []string{"nickname", "bio", "message"} {
+		t.Run(kind, func(t *testing.T) {
+			w := newPWWorld(t)
+			w.settings(pwG1, func(st *model.Settings) {
+				st.NicknameEnabled, st.BioEnabled, st.MessageCheckEnabled = kind == "nickname", kind == "bio", kind == "message"
+				st.Penalties[kind] = model.Penalty{Action: "ban"}
+				st.JEVModel = "group-one"
+				st.ModerationRules = []model.ModerationRule{profileRule("allow", kind, "正常", "allow")}
+			})
+			w.bio[pwTarget] = "正常"
+			check := func() {
+				if kind == "message" {
+					w.say(pwG1, "正常")
+				} else {
+					w.svc.judgeProfile(context.Background(), model.Chat{ID: pwG1, Type: "supergroup"}, tg.User{ID: pwTarget, FirstName: "正常"})
+				}
+			}
+			check()
+			if w.jevCount() != 0 || w.writes() != 0 || !w.logged(pwG1, "allowed") {
+				t.Fatal("放行规则应终止当前检查")
+			}
+			w.settings(pwG1, func(st *model.Settings) { st.ModerationRules[0].Disabled = true })
+			check()
+			if w.jevCount() != 1 || w.jreqs[0].Model != "group-one" || w.writes() != 0 {
+				t.Fatal("停用规则后应由本群模型判断一次")
+			}
+		})
+	}
+}
