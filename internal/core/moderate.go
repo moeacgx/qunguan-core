@@ -105,7 +105,7 @@ func (s *Service) evaluateProfile(ctx context.Context, st model.Settings, chatID
 	if err != nil {
 		return profileResult{detail: judgmentError(err)}
 	}
-	detail := judgmentDetail(res)
+	detail := "JEV · " + judgmentDetail(res)
 	switch res.Action {
 	case "allow", "none", "no_action":
 		return profileResult{"allow", detail}

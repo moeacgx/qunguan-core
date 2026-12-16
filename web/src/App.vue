@@ -17,6 +17,8 @@ const profileChecks = [
   { scope: "message", flag: "message_check_enabled", label: "发言检查" },
 ];
 const logs = ref([]);
+const joinReviews = computed(() => logs.value.filter(log => log.kind === "join_request"));
+const moderationLogs = computed(() => logs.value.filter(log => log.kind !== "join_request"));
 const audits = ref([]);
 const error = ref("");
 const notice = ref("");
@@ -792,7 +794,7 @@ onMounted(async () => {
 
           <fieldset v-if="!isChannel">
             <legend>入群申请审核</legend>
-            <JoinRequestScreening :draft="joinScreening" :error="joinFieldError" :disabled="readOnly" :chat-type="current.chat.type" :bot-can-invite="current.bot_can_invite_users ?? null" />
+            <JoinRequestScreening :reviews="joinReviews" @refresh="readChatRecords(current.chat.id, chatGeneration, chatController?.signal)" :draft="joinScreening" :error="joinFieldError" :disabled="readOnly" :chat-type="current.chat.type" :bot-can-invite="current.bot_can_invite_users ?? null" />
           </fieldset>
 
           <p v-if="isChannel" class="hint">频道支持关键词和广告识别。</p>
@@ -816,9 +818,9 @@ onMounted(async () => {
           <div>
             <h2>判断记录</h2>
             <ol>
-              <li v-for="a in logs" :key="a.id">
+              <li v-for="a in moderationLogs" :key="a.id">
                 <code>{{ a.kind }}</code> {{ a.outcome }} · {{ a.user_id }} <span>{{ a.detail }}</span>
-                <details v-if="a.user_id > 0 && !isChannel && !readOnly && current.bot_can_restrict && a.kind !== 'join_request'">
+                <details v-if="a.user_id > 0 && !isChannel && !readOnly && current.bot_can_restrict">
                   <summary>处理该成员</summary>
                   <div class="action-buttons">
                     <button type="button" @click="prepareAction('mute', a.user_id)">禁言</button>

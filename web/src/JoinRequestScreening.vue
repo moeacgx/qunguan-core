@@ -1,7 +1,9 @@
 <script setup>
 import { computed } from "vue";
 
+defineEmits(["refresh"]);
 const props = defineProps({
+  reviews: { type: Array, default: () => [] },
   draft: { type: Object, required: true },
   error: { type: String, default: "" },
   disabled: Boolean,
@@ -21,7 +23,7 @@ const blocked = computed(() => typeUnsupported.value || missingInvite.value);
   <div class="jr-box">
     <p class="jr-note">申请审核独立于入群验证：只处理需要管理员批准的入群申请，不影响已经入群的成员。</p>
     <label class="jr-toggle">
-      <span><strong>启用申请审核</strong><small>收到入群申请时，用 JEV 检查申请人的资料。</small></span>
+      <span><strong>启用申请审核</strong><small>沿用本群昵称和简介规则，未命中时由 JEV 复核。</small></span>
       <input v-model="draft.enabled" type="checkbox" :disabled="disabled" />
     </label>
     <fieldset class="jr-checks" :disabled="disabled || !draft.enabled">
@@ -37,11 +39,25 @@ const blocked = computed(() => typeUnsupported.value || missingInvite.value);
     <p v-if="typeUnsupported" class="jr-warn" role="status">申请审核只适用于超级群，当前群类型暂不支持。</p>
     <p v-else-if="missingInvite" class="jr-warn" role="status">机器人缺少“邀请用户”管理员权限，无法处理入群申请。请在 Telegram 中授予后刷新。</p>
     <p v-else-if="unknownInvite" class="jr-muted">暂未获取到机器人的邀请权限，保存后以服务器执行时的检查为准。</p>
-    <p v-if="draft.enabled && blocked" class="jr-muted">设置仍可保存，但在权限和群类型满足之前不会生效。</p>
+    <p v-if="draft.enabled && blocked" class="jr-muted">满足群类型和权限要求后才能开启。</p>
+    <section v-if="chatType === 'supergroup'" class="jr-history">
+      <div class="jr-toggle">
+        <strong>近期申请记录</strong>
+        <button class="btn-secondary" type="button" @click="$emit('refresh')">刷新记录</button>
+      </div>
+      <p v-if="!reviews.length" class="jr-muted">暂无近期申请记录</p>
+      <article v-for="review in reviews" :key="review.id">
+        <strong>申请人 {{ review.user_id }}</strong> · {{ new Date(review.at).toLocaleString('zh-CN') }}
+        <p>{{ review.detail }}</p>
+      </article>
+    </section>
   </div>
 </template>
 
 <style scoped>
+.jr-history { max-height: 360px; overflow-y: auto; }
+.jr-history article { padding: 10px 0; font-size: 13px; border-bottom: 1px solid #d6e2e9; }
+.jr-history article p { margin: 6px 0 0; white-space: pre-line; overflow-wrap: anywhere; line-height: 1.6; }
 .jr-box { display: grid; gap: 10px; }
 .jr-note, .jr-muted { margin: 0; font-size: 13px; color: #4b6076; }
 .jr-toggle { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 50px; border-bottom: 1px solid #d6e2e9; cursor: pointer; }

@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"qunguan/internal/model"
@@ -33,12 +34,7 @@ func (s *Service) onceJoinRequest(chatID, userID, date int64) bool {
 	return true
 }
 
-// onJoinRequest screens one chat_join_request. It is off unless the group turned
-// join_request_screening on. The only thing it can do is decline this one request,
-// and only on explicit evidence (a direct rule with a punishing action, or a live
-// JEV verdict of mute/kick). No evidence, a missing permission, a missing bio or
-// any lookup or JEV failure leaves the request for a human admin. It never
-// approves, never bans, never restricts.
+// 两项检查独立完成。仅拒绝有明确违规证据的本次申请，其他情况留给管理员。
 func (s *Service) onJoinRequest(ctx context.Context, r *tg.ChatJoinRequest) {
 	if r.From.ID == 0 || r.From.IsBot || r.Chat.ID == 0 {
 		return
@@ -75,31 +71,27 @@ func (s *Service) onJoinRequest(ctx context.Context, r *tg.ChatJoinRequest) {
 		return
 	}
 
-	var evidence string
+	nickname, bio := "未开启", "未开启"
+	var nicknameHit, bioHit bool
 	if scr.CheckNickname {
 		name := trim(r.From.FirstName + " " + r.From.LastName)
-		if name == "" {
-			s.modlog(chat.ID, r.From.ID, "nickname", "skipped_missing", "申请人没有可判断的昵称")
-		} else if why, hit := s.screenProfile(ctx, st, chat, r.From.ID, "nickname", name); hit {
-			evidence = why
+		nickname, nicknameHit = s.screenProfile(ctx, st, chat, r.From.ID, "nickname", name)
+	}
+	if scr.CheckBio {
+		text, _ := s.joinRequestBio(ctx, r)
+		bio, bioHit = s.screenProfile(ctx, st, chat, r.From.ID, "bio", text)
+	}
+	// 同一条记录包含两项依据，交错到达的申请也能对应到各自的结果。
+	detail := "昵称：" + nickname + "\n简介：" + bio
+	outcome, summary := "kept_manual", "留待人工审批"
+	if nicknameHit || bioHit {
+		if err := decliner.DeclineChatJoinRequest(ctx, chat.ID, r.From.ID); err != nil {
+			outcome, summary = "skipped_api", "拒绝申请失败，请人工确认"
+		} else {
+			outcome, summary = "declined", "已拒绝本次申请"
 		}
 	}
-	if evidence == "" && scr.CheckBio {
-		if bio, ok := s.joinRequestBio(ctx, r); !ok {
-			s.modlog(chat.ID, r.From.ID, "bio", "skipped_missing", "简介不可得，不据此拒绝")
-		} else if why, hit := s.screenProfile(ctx, st, chat, r.From.ID, "bio", bio); hit {
-			evidence = why
-		}
-	}
-	if evidence == "" {
-		s.modlog(chat.ID, r.From.ID, "join_request", "kept_manual", "没有明确违规证据，保留人工审批")
-		return
-	}
-	if err := decliner.DeclineChatJoinRequest(ctx, chat.ID, r.From.ID); err != nil {
-		s.modlog(chat.ID, r.From.ID, "join_request", "skipped_api", "拒绝申请失败，申请仍留给管理员")
-		return
-	}
-	s.modlog(chat.ID, r.From.ID, "join_request", "declined", evidence)
+	s.modlog(chat.ID, r.From.ID, "join_request", outcome, summary+"\n"+detail)
 }
 
 // joinRequestBio prefers the bio Telegram put in the request, then asks for the
@@ -116,16 +108,19 @@ func (s *Service) joinRequestBio(ctx context.Context, r *tg.ChatJoinRequest) (st
 }
 
 func (s *Service) screenProfile(ctx context.Context, st model.Settings, chat model.Chat, userID int64, kind, text string) (string, bool) {
+	if text == "" {
+		return "资料缺失或 Telegram 未提供，无法判断", false
+	}
 	result := s.evaluateProfile(ctx, st, chat.ID, userID, kind, text)
+	evidence := clip(strings.Join(strings.Fields(result.detail), " "), 220)
 	switch result.action {
 	case "kick", "mute":
-		return result.detail + " kind=" + kind, true
+		return "违规 · " + evidence, true
 	case "allow":
-		s.modlog(chat.ID, userID, kind, "allowed", result.detail)
+		return "放行 · " + evidence, false
 	case "delete":
-		s.modlog(chat.ID, userID, kind, "skipped_not_applicable", result.detail)
+		return "不确定，资料不适用删除消息 · " + evidence, false
 	default:
-		s.modlog(chat.ID, userID, kind, "skipped_unavailable", result.detail)
+		return "不确定 · " + evidence, false
 	}
-	return "", false
 }

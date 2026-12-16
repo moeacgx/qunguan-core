@@ -286,3 +286,24 @@ func TestJoinRequest_BotApplicantsAreIgnored(t *testing.T) {
 		t.Fatal("bot applicant was handled")
 	}
 }
+
+func TestJoinRequestShowsBothResultsAndMissingFields(t *testing.T) {
+	w := newPWWorld(t)
+	w.screening(pwG1, true, true, true)
+	w.screening(pwG2, true, true, true)
+	w.settings(pwG1, func(s *model.Settings) {
+		s.ModerationRules = []model.ModerationRule{profileRule("n1", "nickname", "引流", "kick")}
+	})
+	w.setJEV(jevSays("allow"))
+	w.request(joinRequestUpdate(t, pwG1, "supergroup", "引流", "正常简介", 1700000000))
+	detail := w.logDetail(pwG1, "declined")
+	if w.jevCount() != 1 || !strings.Contains(detail, "昵称：违规") || !strings.Contains(detail, "简介：放行 · JEV") {
+		t.Fatalf("缺少独立审核依据：%s", detail)
+	}
+	w.svc.jev = jev.Disabled{}
+	w.request(joinRequestUpdate(t, pwG2, "supergroup", "引流", "", 1700000001))
+	detail = w.logDetail(pwG2, "kept_manual")
+	if !strings.Contains(detail, "昵称：不确定") || !strings.Contains(detail, "简介：资料缺失") || w.count("declineChatJoinRequest") != 1 {
+		t.Fatalf("错误或缺失资料的结果不正确：%s", detail)
+	}
+}

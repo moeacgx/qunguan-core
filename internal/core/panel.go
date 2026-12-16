@@ -197,7 +197,8 @@ func (s *Service) renderScreen(acc Access, screen string) (string, *tg.InlineKey
 		scope := strings.TrimPrefix(screen, "rules-")
 		return s.renderRulesScreen(head, id, st, scope)
 	case "joinreq":
-		return renderJoinReqScreen(head, id, st.JoinRequestScreening, back)
+		text, kb := renderJoinReqScreen(head, id, st.JoinRequestScreening, back)
+		return text + s.recentJoinReviews(acc.Chat.ID), kb
 	default:
 		return s.home(acc, st)
 	}

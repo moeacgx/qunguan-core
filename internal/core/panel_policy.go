@@ -147,6 +147,26 @@ func renderJoinReqScreen(head, id string, j model.JoinRequestScreening, back tg.
 		btn(toggleText(j.Enabled, "📨 申请审核"), "jr:"+id+":en:"+boolBit(!j.Enabled)+":"+exp),
 		btn(toggleText(j.CheckNickname, "🪪 检查昵称"), "jr:"+id+":nk:"+boolBit(!j.CheckNickname)+":"+exp),
 		btn(toggleText(j.CheckBio, "📝 检查简介"), "jr:"+id+":bio:"+boolBit(!j.CheckBio)+":"+exp),
+		btn("🔄 刷新审核记录", "nav:"+id+":joinreq"),
 		back,
 	)
+}
+
+func (s *Service) recentJoinReviews(chatID int64) string {
+	var b strings.Builder
+	count := 0
+	for _, log := range s.store.Logs(chatID, 40) {
+		if log.Kind != "join_request" {
+			continue
+		}
+		fmt.Fprintf(&b, "\n\n<b>申请人 %d</b> · %s UTC\n%s", log.UserID, log.At.UTC().Format("01-02 15:04"), esc(clip(log.Detail, 550)))
+		count++
+		if count == 2 {
+			break
+		}
+	}
+	if count == 0 {
+		return "\n\n暂无近期申请记录"
+	}
+	return b.String()
 }
