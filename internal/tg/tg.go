@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"qunguan/internal/model"
@@ -106,6 +107,7 @@ type MessageEntity struct {
 type InlineButton struct {
 	Text         string `json:"text"`
 	CallbackData string `json:"callback_data,omitempty"`
+	URL          string `json:"url,omitempty"`
 }
 
 type InlineKeyboard struct {
@@ -127,13 +129,31 @@ type ChatMemberUpdated struct {
 	NewChatMember ChatMember `json:"new_chat_member"`
 }
 
+// ChatJoinRequest is Telegram's chat_join_request update: someone asked to join
+// a chat that approves requests. Bio is optional and often absent; From carries
+// no bio of its own.
+type ChatJoinRequest struct {
+	Chat       Chat   `json:"chat"`
+	From       User   `json:"from"`
+	UserChatID int64  `json:"user_chat_id"`
+	Date       int64  `json:"date"`
+	Bio        string `json:"bio"`
+}
+
+// JoinRequestAPI is the optional write side of join requests. The real client
+// implements it; code asserts for it so a client without it simply cannot decline.
+type JoinRequestAPI interface {
+	DeclineChatJoinRequest(ctx context.Context, chatID, userID int64) error
+}
+
 type Update struct {
-	UpdateID      int64              `json:"update_id"`
-	Message       *Message           `json:"message"`
-	ChannelPost   *Message           `json:"channel_post"`
-	CallbackQuery *CallbackQuery     `json:"callback_query"`
-	MyChatMember  *ChatMemberUpdated `json:"my_chat_member"`
-	ChatMember    *ChatMemberUpdated `json:"chat_member"`
+	UpdateID        int64              `json:"update_id"`
+	Message         *Message           `json:"message"`
+	ChannelPost     *Message           `json:"channel_post"`
+	CallbackQuery   *CallbackQuery     `json:"callback_query"`
+	MyChatMember    *ChatMemberUpdated `json:"my_chat_member"`
+	ChatMember      *ChatMemberUpdated `json:"chat_member"`
+	ChatJoinRequest *ChatJoinRequest   `json:"chat_join_request"`
 }
 
 type API interface {
@@ -157,6 +177,7 @@ type Client struct {
 	base  string
 	token string
 	http  *http.Client
+	mu    sync.RWMutex
 }
 
 func New(apiBase, token string) *Client {
@@ -167,8 +188,18 @@ func New(apiBase, token string) *Client {
 	}
 }
 
+// SetToken atomically updates the bot token (for token rotation)
+func (c *Client) SetToken(newToken string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.token = newToken
+}
+
 func (c *Client) endpoint(method string) string {
-	return c.base + "/bot" + c.token + "/" + method
+	c.mu.RLock()
+	token := c.token
+	c.mu.RUnlock()
+	return c.base + "/bot" + token + "/" + method
 }
 
 type apiError struct {
@@ -409,6 +440,10 @@ func (c *Client) UnbanChatMember(ctx context.Context, chatID, userID int64) erro
 	}, nil)
 }
 
+func (c *Client) DeclineChatJoinRequest(ctx context.Context, chatID, userID int64) error {
+	return c.call(ctx, "declineChatJoinRequest", map[string]any{"chat_id": chatID, "user_id": userID}, nil)
+}
+
 func (c *Client) DeleteMessage(ctx context.Context, chatID int64, messageID int) error {
 	return c.call(ctx, "deleteMessage", map[string]any{"chat_id": chatID, "message_id": messageID}, nil)
 }
@@ -425,9 +460,10 @@ func (c *Client) GetUpdates(ctx context.Context, offset int64, timeoutSec int) (
 	var out []Update
 	err := c.call(ctx, "getUpdates", map[string]any{
 		"offset": offset, "timeout": timeoutSec,
-		"allowed_updates": []string{"message", "channel_post", "callback_query", "my_chat_member", "chat_member"},
+		"allowed_updates": []string{"message", "channel_post", "callback_query", "my_chat_member", "chat_member", "chat_join_request"},
 	}, &out)
 	return out, err
 }
 
 var _ API = (*Client)(nil)
+var _ JoinRequestAPI = (*Client)(nil)

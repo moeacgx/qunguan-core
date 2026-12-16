@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"log/slog"
 	"net/url"
 	"os"
 	"strconv"
@@ -54,8 +55,9 @@ func Load() (Config, error) {
 		}
 		cfg.OwnerID = id
 	}
+	// Allow startup without token (will be set via web UI)
 	if cfg.Token == "" {
-		return cfg, fmt.Errorf("缺少 QG_BOT_TOKEN")
+		slog.Warn("QG_BOT_TOKEN 未设置，Bot 功能将在设置 Token 后可用")
 	}
 	if cfg.APIBase == "" {
 		return cfg, fmt.Errorf("QG_BOT_API_BASE is required")

@@ -546,7 +546,7 @@ func TestIssue2ChannelHasNoGroupEntry(t *testing.T) {
 	home := fake.last(v2Admin)
 	clickData(t, svc, home, "sel:"+strconv.FormatInt(v2G1, 10))
 	group := fake.last(v2Admin)
-	if !hasButton(group, "入群验证") {
+	if !hasButton(group, "🛡️ 入群验证") {
 		t.Fatalf("group home missing verify: %s buttons %v", group.text, buttonTexts(group))
 	}
 	clickData(t, svc, group, "list")
@@ -557,8 +557,10 @@ func TestIssue2ChannelHasNoGroupEntry(t *testing.T) {
 		t.Fatalf("channel home %s", ch.text)
 	}
 	for _, label := range []string{"入群验证", "欢迎语", "昵称检查", "简介检查", "发言检查", "开关群", "群权限", "成员处理"} {
-		if hasButton(ch, label) {
-			t.Fatalf("channel shows %s", label)
+		for _, got := range buttonTexts(ch) {
+			if strings.Contains(got, label) {
+				t.Fatalf("channel shows %s", got)
+			}
 		}
 	}
 	before := len(fake.answers)

@@ -23,7 +23,10 @@ type ChatView struct {
 	CanManage      bool           `json:"can_manage"`
 	BotCanRestrict bool           `json:"bot_can_restrict"`
 	BotCanDelete   bool           `json:"bot_can_delete"`
-	Role           string         `json:"role"`
+	// BotCanInviteUsers is the live can_invite_users of the bot, needed to decide
+	// join requests. It is false whenever the lookup did not return it.
+	BotCanInviteUsers bool   `json:"bot_can_invite_users"`
+	Role              string `json:"role"`
 }
 
 // Access checks the actor against live Telegram membership.
@@ -34,7 +37,8 @@ func (s *Service) Access(ctx context.Context, userID, chatID int64, need string)
 	if !ok {
 		return Access{}, missing("聊天不存在")
 	}
-	botMember, botErr := s.tg.GetChatMember(ctx, chatID, s.bot.ID)
+	identity := s.botIdentity()
+	botMember, botErr := s.tg.GetChatMember(ctx, chatID, identity.ID)
 	if botErr != nil {
 		if need == "view" && userID == s.owner {
 			return Access{Chat: chat, ReadOnly: true}, nil
@@ -151,12 +155,13 @@ func (s *Service) viewOf(acc Access) ChatView {
 		role = "owner_view"
 	}
 	return ChatView{
-		Chat:           acc.Chat,
-		Settings:       st,
-		ReadOnly:       acc.ReadOnly,
-		CanManage:      !acc.ReadOnly && acc.Member.IsManager() && acc.Bot.IsManager(),
-		BotCanRestrict: acc.Bot.Flags().CanRestrictMembers,
-		BotCanDelete:   acc.Bot.Flags().CanDeleteMessages,
-		Role:           role,
+		Chat:              acc.Chat,
+		Settings:          st,
+		ReadOnly:          acc.ReadOnly,
+		CanManage:         !acc.ReadOnly && acc.Member.IsManager() && acc.Bot.IsManager(),
+		BotCanRestrict:    acc.Bot.Flags().CanRestrictMembers,
+		BotCanDelete:      acc.Bot.Flags().CanDeleteMessages,
+		BotCanInviteUsers: acc.Bot.IsManager() && acc.Bot.Flags().CanInviteUsers,
+		Role:              role,
 	}
 }

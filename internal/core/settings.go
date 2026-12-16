@@ -25,13 +25,34 @@ type SettingsPatch struct {
 	NicknameEnabled     *bool
 	BioEnabled          *bool
 	MessageCheckEnabled *bool
+	ModerationRules     *[]model.ModerationRule
+	// ExpectedModerationRules is the snapshot of the rules the caller read and
+	// based ModerationRules on. It is required whenever ModerationRules is set.
+	ExpectedModerationRules *[]model.ModerationRule
+	// Policy carries the per-kind penalties and the join-request screening switch.
+	// Each part is merged into what is stored, so only changed items are written.
+	Policy PolicyPatch
+}
+
+// sameRules reports whether two rule lists are identical, order included.
+// Rules are checked in order, so a different order is a different list.
+func sameRules(a, b []model.ModerationRule) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func (p SettingsPatch) groupOnly() bool {
 	return p.WelcomeEnabled != nil || p.WelcomeText != nil || p.VerifyEnabled != nil ||
 		p.VerifyType != nil || p.VerifyTimeoutSec != nil || p.VerifyFailAction != nil ||
 		p.QAQuestion != nil || p.QAAnswers != nil || p.NicknameEnabled != nil ||
-		p.BioEnabled != nil || p.MessageCheckEnabled != nil
+		p.BioEnabled != nil || p.MessageCheckEnabled != nil || p.Policy.touchesPolicy()
 }
 
 func (s *Service) PatchSettings(ctx context.Context, actor, chatID int64, p SettingsPatch) (model.Settings, error) {
@@ -39,16 +60,47 @@ func (s *Service) PatchSettings(ctx context.Context, actor, chatID int64, p Sett
 	if err != nil {
 		return model.Settings{}, err
 	}
-	st := s.store.Settings(chatID)
 	if acc.Chat.IsChannel() && p.groupOnly() {
-		return st, denied("频道没有这项群功能")
+		return s.store.Settings(chatID), denied("频道没有这项群功能")
+	}
+	if p.Policy.enablesScreening() {
+		// Telegram only lets a bot decide join requests with can_invite_users. This is
+		// the live permission read by Access just now, not anything the page sent.
+		if acc.Chat.Type != "supergroup" {
+			return s.store.Settings(chatID), bad("只有超级群支持入群申请审核")
+		}
+		if !acc.Bot.Flags().CanInviteUsers {
+			return s.store.Settings(chatID), missingInviteUsers()
+		}
+	}
+	return s.store.UpdateSettings(chatID, func(st *model.Settings) error {
+		return applyPatch(st, p)
+	})
+}
+
+// applyPatch validates p and applies it to st. It runs inside the store lock, so
+// fields the patch does not mention keep whatever a concurrent writer saved.
+func applyPatch(st *model.Settings, p SettingsPatch) error {
+	// A whole-list rules write is only valid against the rules it was based on.
+	// This runs first and inside the store lock: on a mismatch nothing in the
+	// request, rules or other fields, is written.
+	if err := applyPolicy(st, p.Policy); err != nil {
+		return err
+	}
+	if p.ModerationRules != nil {
+		if p.ExpectedModerationRules == nil {
+			return baselineRequired()
+		}
+		if !sameRules(st.ModerationRules, *p.ExpectedModerationRules) {
+			return rulesConflict()
+		}
 	}
 	if p.WelcomeEnabled != nil {
 		st.WelcomeEnabled = *p.WelcomeEnabled
 	}
 	if p.WelcomeText != nil {
 		if utf8.RuneCountInString(*p.WelcomeText) > 1000 {
-			return st, bad("欢迎语太长")
+			return bad("欢迎语太长")
 		}
 		st.WelcomeText = *p.WelcomeText
 	}
@@ -60,24 +112,24 @@ func (s *Service) PatchSettings(ctx context.Context, actor, chatID int64, p Sett
 		case "image", "grid", "math", "qa":
 			st.VerifyType = *p.VerifyType
 		default:
-			return st, bad("不支持的验证类型")
+			return bad("不支持的验证类型")
 		}
 	}
 	if p.VerifyTimeoutSec != nil {
 		if *p.VerifyTimeoutSec < 1 || *p.VerifyTimeoutSec > 900 {
-			return st, bad("验证超时需在 1 到 900 秒")
+			return bad("验证超时需在 1 到 900 秒")
 		}
 		st.VerifyTimeoutSec = *p.VerifyTimeoutSec
 	}
 	if p.VerifyFailAction != nil {
 		if *p.VerifyFailAction != "kick" && *p.VerifyFailAction != "restrict" {
-			return st, bad("失败处理只能是踢出或保持限制")
+			return bad("失败处理只能是踢出或保持限制")
 		}
 		st.VerifyFailAction = *p.VerifyFailAction
 	}
 	if p.QAQuestion != nil {
 		if utf8.RuneCountInString(*p.QAQuestion) > 200 {
-			return st, bad("问题太长")
+			return bad("问题太长")
 		}
 		st.QAQuestion = strings.TrimSpace(*p.QAQuestion)
 	}
@@ -102,10 +154,14 @@ func (s *Service) PatchSettings(ctx context.Context, actor, chatID int64, p Sett
 	if p.MessageCheckEnabled != nil {
 		st.MessageCheckEnabled = *p.MessageCheckEnabled
 	}
-	if err := s.store.PutSettings(st); err != nil {
-		return st, err
+	if p.ModerationRules != nil {
+		rules, err := NormalizeModerationRules(*p.ModerationRules)
+		if err != nil {
+			return err
+		}
+		st.ModerationRules = rules
 	}
-	return st, nil
+	return nil
 }
 
 func cleanList(in []string, maxItems, maxRunes int) []string {
@@ -207,7 +263,7 @@ func (s *Service) checkPunishTarget(ctx context.Context, acc Access, actor, targ
 	if target == actor {
 		return bad("不能对自己执行")
 	}
-	if target == s.bot.ID {
+	if target == s.botIdentity().ID {
 		return bad("不能对机器人执行")
 	}
 	tm, err := s.tg.GetChatMember(ctx, acc.Chat.ID, target)

@@ -8,6 +8,7 @@ import (
 
 	"qunguan/internal/config"
 	"qunguan/internal/jev"
+	"qunguan/internal/owner"
 	"qunguan/internal/store"
 	"qunguan/internal/tg"
 )
@@ -16,6 +17,9 @@ import (
 type OpError struct {
 	Status int
 	Msg    string
+	// Code is a stable machine-readable reason for callers that must react to
+	// it (for example the web page re-reading after a rules conflict).
+	Code string
 }
 
 func (e *OpError) Error() string { return e.Msg }
@@ -25,12 +29,36 @@ func bad(msg string) error     { return &OpError{Status: http.StatusBadRequest, 
 func missing(msg string) error { return &OpError{Status: http.StatusNotFound, Msg: msg} }
 func unauth(msg string) error  { return &OpError{Status: http.StatusUnauthorized, Msg: msg} }
 
+// Codes of the precondition errors below.
+const (
+	CodeRulesBaselineRequired = "rules_baseline_required"
+	CodeRulesConflict         = "rules_conflict"
+)
+
+// baselineRequired: a rules write that carries no snapshot of the rules it was based on.
+func baselineRequired() error {
+	return &OpError{
+		Status: http.StatusPreconditionRequired, Code: CodeRulesBaselineRequired,
+		Msg: "保存规则需要带上读取时的规则快照（expected_moderation_rules），请重新读取后再保存",
+	}
+}
+
+// rulesConflict: the stored rules differ from the snapshot the caller based its change on.
+func rulesConflict() error {
+	return &OpError{
+		Status: http.StatusConflict, Code: CodeRulesConflict,
+		Msg: "规则已在别处被修改（例如 Telegram 私聊），本次保存没有写入任何内容。请重新读取后再改",
+	}
+}
+
 type Service struct {
 	store         *store.Store
 	tg            tg.API
 	jev           jev.Judge
+	jevMu         sync.RWMutex
 	owner         int64
 	bot           tg.User
+	botMu         sync.RWMutex
 	publicBase    string
 	token         string
 	localFixture  bool
@@ -41,7 +69,28 @@ type Service struct {
 	muteMu sync.Mutex
 	mu     sync.Mutex
 	joins  map[string]time.Time
-	http   *http.Client
+	// jrSeen remembers join requests already handled (guarded by mu), so a repeated
+	// update of the same request does nothing twice. Created on first use.
+	jrSeen       map[string]time.Time
+	http         *http.Client
+	ownerAuth    *owner.Auth
+	tokenManager *owner.TokenManager
+	tokenMu      sync.Mutex
+	activation   *owner.ActivationManager
+
+	// Lifecycle management
+	appCtx context.Context // Application-level context (not HTTP request context)
+
+	// Polling management
+	pollCancel context.CancelFunc
+	pollDone   chan struct{}
+	pollOffset int64
+	pollMu     sync.Mutex
+
+	// Expire management
+	expireCtx    context.Context
+	expireCancel context.CancelFunc
+	expireMu     sync.Mutex
 }
 
 type Options struct {
@@ -52,6 +101,20 @@ type Options struct {
 	SimSignURL    string
 	SimSignSecret string
 	Fixtures      []config.Fixture
+	APIBase       string          // For token validation
+	AppContext    context.Context // Application lifecycle context
+}
+
+func (s *Service) botIdentity() tg.User {
+	s.botMu.RLock()
+	defer s.botMu.RUnlock()
+	return s.bot
+}
+
+func (s *Service) setBotIdentity(bot tg.User) {
+	s.botMu.Lock()
+	s.bot = bot
+	s.botMu.Unlock()
 }
 
 func New(st *store.Store, api tg.API, judge jev.Judge, opt Options) (*Service, error) {
@@ -67,15 +130,68 @@ func New(st *store.Store, api tg.API, judge jev.Judge, opt Options) (*Service, e
 	return newWithBot(st, api, judge, me, opt), nil
 }
 
+// NewNoToken creates a service without validating token (bootstrap mode)
+func NewNoToken(st *store.Store, api tg.API, judge jev.Judge, opt Options) (*Service, error) {
+	if judge == nil {
+		judge = jev.Disabled{}
+	}
+	// Use dummy bot info, will be replaced when token is set
+	dummyBot := tg.User{
+		ID:        0,
+		Username:  "uninitialized",
+		FirstName: "Bot",
+		IsBot:     true,
+	}
+	return newWithBot(st, api, judge, dummyBot, opt), nil
+}
+
 func newWithBot(st *store.Store, api tg.API, judge jev.Judge, me tg.User, opt Options) *Service {
 	if judge == nil {
 		judge = jev.Disabled{}
 	}
+
+	// Initialize owner auth
+	creds := st.OwnerCredentials()
+	ownerAuth := owner.New(creds)
+
+	// Initialize token manager
+	tokenManager := owner.NewTokenManager(opt.Token, opt.APIBase)
+	if tokenState := st.BotTokenState(); tokenState != nil {
+		tokenManager.RestoreState(*tokenState)
+	} else {
+		// Initialize with current token
+		tokenManager.RestoreState(owner.TokenState{
+			Token:       opt.Token,
+			BotID:       me.ID,
+			BotUsername: me.Username,
+		})
+	}
+
+	// Initialize activation manager
+	activationState := st.ActivationState()
+	activationMgr := owner.NewActivationManager(activationState)
+
+	// Use provided AppContext or create a background one
+	appCtx := opt.AppContext
+	if appCtx == nil {
+		appCtx = context.Background()
+	}
+
+	// Persisted JEV config (saved by the owner) wins over the env-provided judge,
+	// the same way persisted token state wins over the env token.
+	if jc := st.JEVConfig(); jc != nil && jc.Configured && jc.BaseURL != "" && jc.Key != "" {
+		judge = jev.New(jc.BaseURL, jc.Key, jc.Model, time.Duration(jc.Timeout)*time.Millisecond)
+	}
+
 	return &Service{
 		store: st, tg: api, jev: judge, owner: opt.OwnerID, bot: me,
 		publicBase: opt.PublicBase, token: opt.Token, localFixture: opt.LocalFixture,
 		simSignURL: opt.SimSignURL, simSignSecret: opt.SimSignSecret, fixtures: opt.Fixtures,
-		joins: map[string]time.Time{},
-		http:  &http.Client{Timeout: 5 * time.Second},
+		joins:        map[string]time.Time{},
+		http:         &http.Client{Timeout: 5 * time.Second},
+		ownerAuth:    ownerAuth,
+		tokenManager: tokenManager,
+		activation:   activationMgr,
+		appCtx:       appCtx,
 	}
 }

@@ -1,0 +1,136 @@
+package core
+
+import (
+	"context"
+	"log/slog"
+	"time"
+
+	"qunguan/internal/tg"
+)
+
+// StartPolling 启动轮询，若已有轮询则先等待它退出。
+func (s *Service) StartPolling(ctx context.Context) {
+	s.pollMu.Lock()
+	defer s.pollMu.Unlock()
+	s.stopPollingLocked()
+	s.pollOffset = 0
+	s.startPollingLocked(ctx)
+}
+
+func (s *Service) startPollingLocked(ctx context.Context) {
+	pollCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	s.pollCancel = cancel
+	s.pollDone = done
+
+	go func() {
+		defer close(done)
+		s.poll(pollCtx)
+	}()
+	slog.Info("polling started")
+}
+
+// StopPolling 取消轮询并等待其退出。
+func (s *Service) StopPolling() {
+	s.pollMu.Lock()
+	defer s.pollMu.Unlock()
+	s.stopPollingLocked()
+}
+
+func (s *Service) stopPollingLocked() {
+	if s.pollCancel != nil {
+		s.pollCancel()
+		<-s.pollDone
+		s.pollCancel = nil
+		s.pollDone = nil
+		slog.Info("polling stopped")
+	}
+}
+
+// IsPolling 报告轮询协程是否仍在运行。
+func (s *Service) IsPolling() bool {
+	s.pollMu.Lock()
+	defer s.pollMu.Unlock()
+	select {
+	case <-s.pollDone:
+		return false
+	default:
+		return s.pollDone != nil
+	}
+}
+
+func (s *Service) poll(ctx context.Context) {
+	for ctx.Err() == nil {
+		updates, err := s.tg.GetUpdates(ctx, s.pollOffset, 25)
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			category, status := tg.ClassifyError(err)
+			slog.Warn("getUpdates failed", "category", category, "status", status)
+			continue
+		}
+		for _, u := range updates {
+			if ctx.Err() != nil {
+				return
+			}
+			if u.UpdateID >= s.pollOffset {
+				s.pollOffset = u.UpdateID + 1
+			}
+			s.HandleUpdate(ctx, u)
+		}
+	}
+}
+
+// StartExpire starts the expiration consumer if not already running
+func (s *Service) StartExpire(ctx context.Context) {
+	s.expireMu.Lock()
+	defer s.expireMu.Unlock()
+
+	// Stop existing expire if any
+	if s.expireCancel != nil {
+		s.expireCancel()
+		s.expireCancel = nil
+	}
+
+	// Create new context for expire
+	expireCtx, cancel := context.WithCancel(ctx)
+	s.expireCtx = expireCtx
+	s.expireCancel = cancel
+
+	// Start expire goroutine
+	go s.expireLoop(expireCtx)
+	slog.Info("expire consumer started")
+}
+
+// StopExpire stops the expiration consumer
+func (s *Service) StopExpire() {
+	s.expireMu.Lock()
+	defer s.expireMu.Unlock()
+
+	if s.expireCancel != nil {
+		s.expireCancel()
+		s.expireCancel = nil
+		slog.Info("expire consumer stopped")
+	}
+}
+
+// IsExpireRunning returns whether expire consumer is currently active
+func (s *Service) IsExpireRunning() bool {
+	s.expireMu.Lock()
+	defer s.expireMu.Unlock()
+	return s.expireCancel != nil
+}
+
+func (s *Service) expireLoop(ctx context.Context) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			s.Expire(ctx)
+		}
+	}
+}

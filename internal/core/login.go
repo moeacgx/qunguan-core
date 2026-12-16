@@ -63,6 +63,11 @@ func (s *Service) Logout(token string) {
 	_ = s.store.DeleteSession(token)
 }
 
+func (s *Service) GetSession(token string) (model.WebSession, bool) {
+	return s.store.Session(token)
+}
+
+
 func (s *Service) LocalFixtures() []map[string]any {
 	if !s.localFixture {
 		return nil

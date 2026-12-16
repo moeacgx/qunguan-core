@@ -33,9 +33,11 @@ func (s *Service) onMyChatMember(ctx context.Context, ev *tg.ChatMemberUpdated) 
 	if !removed {
 		s.syncAdmins(ctx, ch.ID)
 	}
+	s.refreshListsForChat(ctx, ch.ID)
 }
 
 func (s *Service) syncAdmins(ctx context.Context, chatID int64) {
+	botID := s.botIdentity().ID
 	admins, err := s.tg.GetChatAdministrators(ctx, chatID)
 	if err != nil {
 		slog.Warn("getChatAdministrators", "chat", chatID, "err", err)
@@ -57,7 +59,7 @@ func (s *Service) syncAdmins(ctx context.Context, chatID int64) {
 		}
 	}
 	for _, prev := range s.store.AdminsByChat(chatID) {
-		if seen[prev.UserID] || !prev.IsManager() || prev.UserID == s.bot.ID {
+		if seen[prev.UserID] || !prev.IsManager() || prev.UserID == botID {
 			continue
 		}
 		prev.Status = "member"
@@ -67,11 +69,12 @@ func (s *Service) syncAdmins(ctx context.Context, chatID int64) {
 }
 
 func (s *Service) onChatMember(ctx context.Context, ev *tg.ChatMemberUpdated) {
+	botID := s.botIdentity().ID
 	if ev.Chat.Type == "private" {
 		return
 	}
 	s.touchChat(ev.Chat)
-	if ev.NewChatMember.User.ID == s.bot.ID {
+	if ev.NewChatMember.User.ID == botID {
 		s.onMyChatMember(ctx, ev)
 		return
 	}
@@ -92,6 +95,15 @@ func (s *Service) onChatMember(ctx context.Context, ev *tg.ChatMemberUpdated) {
 		_ = s.store.AddAudit(ev.Chat.ID, user.ID, "member_left", next.Status)
 		if model.IsGroupType(ev.Chat.Type) {
 			s.cancelVerifyOnDeparture(ev.Chat.ID, user.ID)
+		}
+	}
+	// Whether this person gained or lost the right to manage is read from the event's
+	// own old and new member. The stored record may already be current (a web request
+	// refreshes it), so it cannot tell. Redraw only their open list, and only for a chat
+	// the bot is still in.
+	if ev.OldChatMember.IsManager() != next.IsManager() {
+		if c, ok := s.store.Chat(ev.Chat.ID); ok && !c.Removed {
+			s.refreshListFor(ctx, user.ID)
 		}
 	}
 	old := ev.OldChatMember.Status
@@ -136,7 +148,7 @@ func (s *Service) onceJoin(chatID, userID int64) bool {
 }
 
 func (s *Service) onJoin(ctx context.Context, chat tg.Chat, user tg.User) {
-	if user.IsBot || user.ID == s.bot.ID || !model.IsGroupType(chat.Type) {
+	if user.IsBot || user.ID == s.botIdentity().ID || !model.IsGroupType(chat.Type) {
 		return
 	}
 	if !s.onceJoin(chat.ID, user.ID) {

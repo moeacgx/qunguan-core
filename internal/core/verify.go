@@ -42,7 +42,8 @@ func (s *Service) startVerify(ctx context.Context, chat model.Chat, user tg.User
 	if st.VerifyTimeoutSec < 1 {
 		st.VerifyTimeoutSec = 60
 	}
-	bot, err := s.tg.GetChatMember(ctx, chat.ID, s.bot.ID)
+	identity := s.botIdentity()
+	bot, err := s.tg.GetChatMember(ctx, chat.ID, identity.ID)
 	if err != nil || !bot.Flags().CanRestrictMembers {
 		s.modlog(chat.ID, user.ID, "verify", "skipped_no_bot_permission", "不能限制成员，因此不启动验证")
 		return false
@@ -68,8 +69,8 @@ func (s *Service) startVerify(ctx context.Context, chat model.Chat, user tg.User
 		return true
 	}
 	text := mention(user) + " " + esc(ch.prompt)
-	if (st.VerifyType == "image" || st.VerifyType == "qa") && s.bot.Username != "" {
-		text = mention(user) + fmt.Sprintf(" 请在 %d 秒内<a href=\"https://t.me/%s?start=vf_%s\">私聊机器人答题</a>。", st.VerifyTimeoutSec, esc(s.bot.Username), id)
+	if (st.VerifyType == "image" || st.VerifyType == "qa") && identity.Username != "" {
+		text = mention(user) + fmt.Sprintf(" 请在 %d 秒内<a href=\"https://t.me/%s?start=vf_%s\">私聊机器人答题</a>。", st.VerifyTimeoutSec, esc(identity.Username), id)
 	}
 	var msg tg.Message
 	if len(ch.png) > 0 {
@@ -93,6 +94,12 @@ func (s *Service) startVerify(ctx context.Context, chat model.Chat, user tg.User
 		Status:    "pending", MessageID: msg.MessageID, FailAction: fail,
 		PriorPerms: snap.perms, PriorUntil: snap.until, PriorKnown: snap.known,
 		PriorRestricted: snap.restricted, AppliedUntil: until,
+	}
+	// An explicit verify_failure penalty is fixed now, so changing the group's
+	// setting later does not change a session already in flight.
+	if p, ok := st.Penalties[model.PenaltyVerifyFailure]; ok {
+		pc := p
+		v.FailPenalty = &pc
 	}
 	if err := s.store.PutVerify(v); err != nil {
 		_ = s.tg.DeleteMessage(ctx, chat.ID, msg.MessageID)
@@ -391,6 +398,10 @@ func (s *Service) finishVerify(ctx context.Context, v model.Verification, status
 }
 
 func (s *Service) applyVerifyFail(ctx context.Context, v model.Verification, status string) {
+	if v.FailPenalty != nil {
+		s.applyVerifyPenalty(ctx, v, status, *v.FailPenalty)
+		return
+	}
 	if v.FailAction == "kick" {
 		member, err := s.tg.GetChatMember(ctx, v.ChatID, v.UserID)
 		if err != nil || !stillOurLock(v, member) {
@@ -401,7 +412,11 @@ func (s *Service) applyVerifyFail(ctx context.Context, v model.Verification, sta
 			s.modlog(v.ChatID, v.UserID, "verify", "skipped_api", status+" 时踢出失败，没有改用其他处罚："+err.Error())
 			return
 		}
-		_ = s.tg.UnbanChatMember(ctx, v.ChatID, v.UserID)
+		if err := s.tg.UnbanChatMember(ctx, v.ChatID, v.UserID); err != nil {
+			s.modlog(v.ChatID, v.UserID, "verify", "punished_kick", status+" 已封禁但解除封禁失败，对方暂时不能重新加入")
+			_, _ = s.tg.SendMessage(ctx, v.ChatID, "验证未通过，已移出群，但解除封禁失败，暂时不能重新加入。请管理员手动解除。", nil)
+			return
+		}
 		s.modlog(v.ChatID, v.UserID, "verify", "punished_kick", status)
 		_, _ = s.tg.SendMessage(ctx, v.ChatID, "验证未通过，已移出群。可以再次加入。", nil)
 		return
@@ -410,11 +425,97 @@ func (s *Service) applyVerifyFail(ctx context.Context, v model.Verification, sta
 	_, _ = s.tg.SendMessage(ctx, v.ChatID, "验证未通过，发言仍受限。请联系管理员。", nil)
 }
 
+// applyVerifyPenalty carries out the group's explicit verify_failure penalty. It
+// acts only while our own verification lock is still the member's restriction and
+// the bot can still restrict; otherwise the member stays as the verification left
+// them and nothing is reported as a punishment.
+func (s *Service) applyVerifyPenalty(ctx context.Context, v model.Verification, status string, p model.Penalty) {
+	member, err := s.tg.GetChatMember(ctx, v.ChatID, v.UserID)
+	if err != nil || !stillOurLock(v, member) {
+		s.modlog(v.ChatID, v.UserID, "verify", "skipped_api", status+" 时无法确认原验证限制，不处罚")
+		return
+	}
+	identity := s.botIdentity()
+	bot, err := s.tg.GetChatMember(ctx, v.ChatID, identity.ID)
+	if err != nil {
+		s.modlog(v.ChatID, v.UserID, "verify", "skipped_unavailable", status+" 时无法确认机器人权限，不处罚")
+		return
+	}
+	if !bot.Flags().CanRestrictMembers {
+		s.modlog(v.ChatID, v.UserID, "verify", "skipped_no_bot_permission", status+" 时机器人没有限制成员的权限，保持验证限制")
+		return
+	}
+	switch p.Action {
+	case model.PenaltyKick:
+		if err := s.tg.BanChatMember(ctx, v.ChatID, v.UserID); err != nil {
+			s.modlog(v.ChatID, v.UserID, "verify", "skipped_api", status+" 时踢出失败，没有改用其他处罚："+err.Error())
+			return
+		}
+		if err := s.tg.UnbanChatMember(ctx, v.ChatID, v.UserID); err != nil {
+			s.modlog(v.ChatID, v.UserID, "verify", "punished_kick", status+" 已封禁但解除封禁失败，对方暂时不能重新加入")
+			_, _ = s.tg.SendMessage(ctx, v.ChatID, "验证未通过，已移出群，但解除封禁失败，暂时不能重新加入。请管理员手动解除。", nil)
+			return
+		}
+		s.modlog(v.ChatID, v.UserID, "verify", "punished_kick", status)
+		_, _ = s.tg.SendMessage(ctx, v.ChatID, "验证未通过，已移出群。可以再次加入。", nil)
+	case model.PenaltyBan:
+		if err := s.tg.BanChatMember(ctx, v.ChatID, v.UserID); err != nil {
+			s.modlog(v.ChatID, v.UserID, "verify", "skipped_api", status+" 时封禁失败，没有改用其他处罚："+err.Error())
+			return
+		}
+		s.modlog(v.ChatID, v.UserID, "verify", "punished_ban", status)
+		_, _ = s.tg.SendMessage(ctx, v.ChatID, "验证未通过，已移出群并禁止再次加入。", nil)
+	case model.PenaltyMute:
+		minutes := clampMuteMinutes(p.MuteMinutes)
+		if err := s.muteAfterVerify(ctx, v, minutes); err != nil {
+			s.modlog(v.ChatID, v.UserID, "verify", "skipped_api", status+" 时改为禁言失败，保持验证限制："+err.Error())
+			return
+		}
+		s.modlog(v.ChatID, v.UserID, "verify", "punished_mute", fmt.Sprintf("%s %d 分钟", status, minutes))
+		_, _ = s.tg.SendMessage(ctx, v.ChatID, fmt.Sprintf("验证未通过，已禁言 %d 分钟。", minutes), nil)
+	default:
+		s.modlog(v.ChatID, v.UserID, "verify", "skipped_unavailable", status+" 时处罚动作无法识别，保持验证限制")
+	}
+}
+
+// muteAfterVerify replaces the long verification lock with a mute of the
+// configured length. The record it keeps carries the permissions the member had
+// before verification, so a later unmute restores those and nothing wider. An
+// earlier restriction that is stricter than the mute is kept as it was.
+func (s *Service) muteAfterVerify(ctx context.Context, v model.Verification, minutes int) error {
+	s.muteMu.Lock()
+	defer s.muteMu.Unlock()
+	until := time.Now().Add(time.Duration(minutes) * time.Minute).Unix()
+	if v.PriorRestricted && v.PriorPerms == model.ClosedPermissions() && (v.PriorUntil == 0 || v.PriorUntil >= until) {
+		// They were already muted at least as long: put that back and leave it.
+		return s.tg.RestrictChatMember(ctx, v.ChatID, v.UserID, v.PriorPerms, v.PriorUntil)
+	}
+	if v.PriorRestricted && v.PriorUntil != 0 {
+		until = max(until, v.PriorUntil)
+	}
+	lock := model.MuteLock{
+		AppliedUntil: until, PriorRestricted: v.PriorRestricted,
+		PriorPerms: v.PriorPerms, PriorUntil: v.PriorUntil,
+	}
+	// Persist before calling Telegram: a lost response must not discard the snapshot.
+	if err := s.store.SetMuteLock(v.ChatID, v.UserID, lock); err != nil {
+		return fmt.Errorf("无法保存禁言前的权限")
+	}
+	if err := s.tg.RestrictChatMember(ctx, v.ChatID, v.UserID, model.ClosedPermissions(), until); err != nil {
+		_ = s.store.SetMuteLock(v.ChatID, v.UserID, model.MuteLock{})
+		return err
+	}
+	return nil
+}
+
 func (s *Service) Expire(ctx context.Context) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
 	for _, v := range s.store.DueVerifications(now) {
+		if ctx.Err() != nil {
+			return
+		}
 		s.finishVerify(ctx, v, "timeout")
 	}
 	var ready []model.Verification
@@ -426,6 +527,9 @@ func (s *Service) Expire(ctx context.Context) {
 		}
 	})
 	for _, v := range ready {
+		if ctx.Err() != nil {
+			return
+		}
 		v.Status = "passed"
 		if err := s.store.PutVerify(v); err != nil {
 			v.Status = verifyRestoreWaiting

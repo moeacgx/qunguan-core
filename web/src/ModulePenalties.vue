@@ -1,0 +1,75 @@
+<script setup>
+import { computed } from "vue";
+import { PENALTY_KEYS, MAX_MUTE_MINUTES } from "./penalty-baseline.js";
+
+const props = defineProps({
+  draft: { type: Object, required: true },
+  baseline: { type: Object, default: () => ({}) },
+  form: { type: Object, required: true },
+  errors: { type: Object, default: () => ({}) },
+  disabled: Boolean,
+  // true/false 来自群详情的 bot_can_restrict；null 表示没有具体群可核对（如新群默认模板）。
+  botCanRestrict: { type: Boolean, default: null },
+  modules: { type: Array, default: () => PENALTY_KEYS },
+});
+
+const catalog = {
+  verify_failure: { title: "入群验证失败", flag: "verify_enabled", trigger: "新成员在限时内未通过验证，或答错次数用尽时触发。" },
+  keyword: { title: "关键词", flag: "keyword_enabled", trigger: "消息命中上方词表，并经 JEV 判定违规时触发。" },
+  ad: { title: "广告", flag: "ad_enabled", trigger: "消息被 JEV 判定为推广或引流时触发。" },
+  nickname: { title: "昵称", flag: "nickname_enabled", trigger: "新成员的 Telegram 昵称被判定违规时触发。" },
+  bio: { title: "简介", flag: "bio_enabled", trigger: "新成员的个人简介被判定违规时触发；读取不到简介则跳过。" },
+  message: { title: "发言检查", flag: "message_check_enabled", trigger: "群内发言被 JEV 判定违规时触发。" },
+};
+const cards = computed(() => props.modules.map(key => ({ key, ...catalog[key], on: props.form[catalog[key].flag] === true, saved: !!props.baseline?.[key] })));
+
+function pick(key, action) {
+  props.draft[key].action = action;
+}
+const needsRestrict = key => props.botCanRestrict === false && props.draft[key].action !== "";
+</script>
+
+<template>
+  <div class="mp-list">
+    <p class="mp-note">JEV 只负责判定内容是否违规；违规后的处罚由下方“管理员处罚”决定，两者互相独立。</p>
+    <section v-for="card in cards" :key="card.key" class="mp-card" :class="{ 'mp-off': !card.on }" :aria-labelledby="`mp-${card.key}`">
+      <div class="mp-head">
+        <strong :id="`mp-${card.key}`">{{ card.title }}</strong>
+        <span class="mp-state" :class="{ 'mp-state-on': card.on }">{{ card.on ? "已启用" : "未启用" }}</span>
+      </div>
+      <p class="mp-trigger">{{ card.trigger }}</p>
+      <div class="mp-fields">
+        <label class="mp-field"><span>管理员处罚</span>
+          <select :value="draft[card.key].action" :disabled="disabled" @change="pick(card.key, $event.target.value)">
+            <option value="" :disabled="card.saved">{{ card.saved ? "请选择处罚" : "未设置（沿用原行为）" }}</option>
+            <option value="mute">禁言</option>
+            <option value="kick">踢出，可再次入群</option>
+            <option value="ban">封禁，直至解封</option>
+          </select>
+        </label>
+        <label v-if="draft[card.key].action === 'mute'" class="mp-field"><span>禁言时长（分钟）</span>
+          <input v-model.number="draft[card.key].mute_minutes" type="number" min="1" :max="MAX_MUTE_MINUTES" step="1" :disabled="disabled" />
+        </label>
+      </div>
+      <p v-if="errors[card.key]" class="mp-error" role="alert">{{ errors[card.key] }}</p>
+      <p v-if="needsRestrict(card.key)" class="mp-warn">机器人目前没有“限制成员”权限，该处罚暂时无法执行。</p>
+      <p v-if="!card.on && draft[card.key].action" class="mp-muted">该模块尚未启用，处罚会在启用后生效。</p>
+    </section>
+  </div>
+</template>
+
+<style scoped>
+.mp-list { display: grid; gap: 10px; }
+.mp-note { margin: 0; font-size: 13px; color: #4b6076; }
+.mp-card { display: grid; gap: 6px; padding: 11px 13px; border: 1px solid #d6e2e9; border-radius: 8px; background: #f7fafb; }
+.mp-off { background: #fafbfc; }
+.mp-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.mp-state { padding: 2px 8px; border-radius: 5px; background: #eaf0f4; color: #344f64; font-size: 12px; font-weight: 700; }
+.mp-state-on { background: #def2eb; color: #145c4b; }
+.mp-trigger, .mp-muted { margin: 0; font-size: 12px; color: #4b6076; }
+.mp-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; }
+.mp-field { display: grid; gap: 4px; font-size: 13px; font-weight: 600; }
+.mp-field select, .mp-field input { min-height: 44px; padding: 6px 10px; border: 1px solid #b2c2cd; border-radius: 7px; background: #fff; }
+.mp-error { margin: 0; color: #9d332d; font-size: 13px; }
+.mp-warn { margin: 0; color: #8a5a00; font-size: 13px; }
+</style>

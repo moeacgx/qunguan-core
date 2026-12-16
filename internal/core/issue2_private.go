@@ -41,7 +41,7 @@ func (s *Service) handlePrivateVerify(ctx context.Context, m *tg.Message, comman
 		}
 	default:
 		reply := m.ReplyToMessage
-		if reply == nil || reply.MessageID <= 0 || reply.From == nil || reply.From.ID != s.bot.ID {
+		if reply == nil || reply.MessageID <= 0 || reply.From == nil || reply.From.ID != s.botIdentity().ID {
 			return false
 		}
 		s.store.View(func(state *store.State) {

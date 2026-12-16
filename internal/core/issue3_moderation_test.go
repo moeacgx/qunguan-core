@@ -376,6 +376,7 @@ func (e *modEnv) settings(chat int64, st model.Settings) {
 	base.NicknameEnabled = st.NicknameEnabled
 	base.BioEnabled = st.BioEnabled
 	base.MessageCheckEnabled = st.MessageCheckEnabled
+	base.ModerationRules = append([]model.ModerationRule(nil), st.ModerationRules...)
 	if err := e.st.PutSettings(base); err != nil {
 		e.t.Fatal(err)
 	}
