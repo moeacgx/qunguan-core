@@ -62,11 +62,11 @@ func (w *reWorld) press(user int64, page reMsg, label string) string {
 
 func TestPolicyPanelButtonToWebReadbackAndBack(t *testing.T) {
 	w := newReWorld(t)
-	page := w.openPolicyPage(reX, reG1, "违规处罚")
-	if !strings.Contains(page.Text, "南港值班群") || !strings.Contains(page.Text, "ID：-1006001") || !strings.Contains(page.Text, "关键词：未设置") {
+	page := w.openPolicyPage(reX, reG1, "关键词")
+	if !strings.Contains(page.Text, "南港值班群") || !strings.Contains(page.Text, "ID：-1006001") || !strings.Contains(page.Text, "关键词：") {
 		t.Fatalf("penalty list: %s", page.Text)
 	}
-	if a := w.press(reX, page, "关键词"); a != "" {
+	if a := w.press(reX, page, "违规处置"); a != "" {
 		t.Fatalf("open kind: %s", a)
 	}
 	kind := w.panel(reX)
@@ -126,8 +126,8 @@ func TestPolicyPanelButtonToWebReadbackAndBack(t *testing.T) {
 
 func TestPolicyPanelStaleForeignAndRevokedButtonsWriteNothing(t *testing.T) {
 	w := newReWorld(t)
-	page := w.openPolicyPage(reX, reG1, "违规处罚")
-	w.press(reX, page, "广告识别")
+	page := w.openPolicyPage(reX, reG1, "广告识别")
+	w.press(reX, page, "违规处置")
 	kind := w.panel(reX)
 	data := w.btn(kind, "踢出可重进")
 

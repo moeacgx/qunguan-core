@@ -10,6 +10,11 @@ const config = ref({ local_fixture: false, fixtures: [], owner_configured: false
 const me = ref(null);
 const chats = ref([]);
 const current = ref(null);
+const profileChecks = [
+  { scope: "nickname", flag: "nickname_enabled", label: "昵称检查" },
+  { scope: "bio", flag: "bio_enabled", label: "简介检查" },
+  { scope: "message", flag: "message_check_enabled", label: "发言检查" },
+];
 const logs = ref([]);
 const audits = ref([]);
 const error = ref("");
@@ -755,6 +760,7 @@ onMounted(async () => {
               <input v-model="keywordText" placeholder="添加一个关键词" />
               <button type="button" @click="form.keywords = addWord(form.keywords, keywordText); keywordText = ''">添加</button>
             </div>
+            <ModulePenalties v-if="!isChannel" :modules="['keyword', 'ad']" :draft="penalties" :baseline="chatPenaltyBaseline" :form="form" :errors="penaltyFieldErrors" :disabled="readOnly" :bot-can-restrict="current.bot_can_restrict" />
           </fieldset>
 
           <fieldset v-if="!isChannel">
@@ -770,10 +776,6 @@ onMounted(async () => {
                 <option value="qa">问答</option>
               </select>
               <input type="number" min="1" max="900" v-model.number="form.verify_timeout_sec" :disabled="readOnly" />
-              <select v-model="form.verify_fail_action" :disabled="readOnly">
-                <option value="kick">失败踢出</option>
-                <option value="restrict">失败保持限制</option>
-              </select>
             </div>
             <input v-model="form.qa_question" :disabled="readOnly" placeholder="自定义问题" />
             <div class="pills">
@@ -783,19 +785,13 @@ onMounted(async () => {
               <input v-model="answerText" placeholder="可接受的答案" />
               <button type="button" @click="form.qa_answers = addWord(form.qa_answers, answerText); answerText = ''">添加</button>
             </div>
-            <p class="hint">问答没配对时不会拦人。模型不可用、简介拿不到，也不会当成违规。</p>
+            <ModulePenalties :modules="['verify_failure']" :draft="penalties" :baseline="chatPenaltyBaseline" :form="form" :errors="penaltyFieldErrors" :disabled="readOnly" :bot-can-restrict="current.bot_can_restrict" />
           </fieldset>
 
-          <fieldset v-if="!isChannel">
-            <legend>发言与资料</legend>
-            <label><input type="checkbox" v-model="form.nickname_enabled" :disabled="readOnly" /> 昵称</label>
-            <label><input type="checkbox" v-model="form.bio_enabled" :disabled="readOnly" /> 简介（拿不到就跳过）</label>
-            <label><input type="checkbox" v-model="form.message_check_enabled" :disabled="readOnly" /> 发言检查</label>
-          </fieldset>
-
-          <fieldset v-if="!isChannel">
-            <legend>管理员处罚</legend>
-            <ModulePenalties :draft="penalties" :baseline="chatPenaltyBaseline" :form="form" :errors="penaltyFieldErrors" :disabled="readOnly" :bot-can-restrict="current.bot_can_restrict" />
+          <fieldset v-for="item in isChannel ? [] : profileChecks" :key="item.scope">
+            <legend>{{ item.label }}</legend>
+            <label><input type="checkbox" v-model="form[item.flag]" :disabled="readOnly" /> 启用{{ item.label }}</label>
+            <ModulePenalties :modules="[item.scope]" :draft="penalties" :baseline="chatPenaltyBaseline" :form="form" :errors="penaltyFieldErrors" :disabled="readOnly" :bot-can-restrict="current.bot_can_restrict" />
           </fieldset>
 
           <fieldset v-if="!isChannel">

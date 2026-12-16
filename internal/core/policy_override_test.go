@@ -312,38 +312,29 @@ func TestOverride_ProfileHardRuleUsesModulePenaltyWithoutAskingJEV(t *testing.T)
 	})
 }
 
-func TestOverride_MessageRulesKeepTheirOwnActionAndOwnership(t *testing.T) {
-	t.Run("direct message rule is literal", func(t *testing.T) {
-		w := newPWWorld(t)
-		w.settings(pwG1, func(s *model.Settings) {
-			adOn(s)
-			s.ModerationRules = []model.ModerationRule{profileRule("m1", "message", "买", "mute")}
-			s.Penalties["ad"] = model.Penalty{Action: "ban"}
-			s.Penalties["keyword"] = model.Penalty{Action: "ban"}
-			s.Penalties["message"] = model.Penalty{Action: "ban"}
+func TestMessageRulesUseMessagePenalty(t *testing.T) {
+	for _, mode := range []string{"direct", "review"} {
+		t.Run(mode, func(t *testing.T) {
+			w := newPWWorld(t)
+			w.settings(pwG1, func(s *model.Settings) {
+				s.MessageCheckEnabled = true
+				r := profileRule("m1", "message", "买", "kick")
+				if mode == "review" {
+					r.Mode, r.Action = mode, ""
+				}
+				s.ModerationRules = []model.ModerationRule{r}
+				s.Penalties["keyword"] = model.Penalty{Action: "ban"}
+				s.Penalties["message"] = model.Penalty{Action: "mute", MuteMinutes: 37}
+			})
+			w.setJEV(jevSays("kick"))
+			w.say(pwG1, "买")
+			c, ok := w.last("restrictChatMember")
+			if !ok || w.count("banChatMember") != 0 || (mode == "direct" && w.jevCount() != 0) {
+				t.Fatalf("发言处罚不符，模型调用 %d 次，操作 %+v", w.jevCount(), w.calls)
+			}
+			muteUntilNear(t, c, 37)
 		})
-		w.say(pwG1, "买")
-		c, ok := w.last("restrictChatMember")
-		if !ok || w.count("banChatMember") != 0 || w.jevCount() != 0 {
-			t.Fatalf("jev=%d calls=%+v", w.jevCount(), w.calls)
-		}
-		muteUntilNear(t, c, 60)
-	})
-	t.Run("review rule verdict is not assigned to a module", func(t *testing.T) {
-		w := newPWWorld(t)
-		w.settings(pwG1, func(s *model.Settings) {
-			s.ModerationRules = []model.ModerationRule{{ID: "r1", Kind: "keyword", Pattern: "买", Scope: "message", Mode: "review"}}
-			s.Penalties["keyword"] = model.Penalty{Action: "ban"}
-			s.Penalties["message"] = model.Penalty{Action: "ban"}
-		})
-		w.setJEV(jevSays("mute"))
-		w.say(pwG1, "买")
-		c, ok := w.last("restrictChatMember")
-		if !ok || w.count("banChatMember") != 0 {
-			t.Fatalf("calls=%+v", w.calls)
-		}
-		muteUntilNear(t, c, 60)
-	})
+	}
 }
 
 func TestOverride_JoinRequestStillOnlyDeclines(t *testing.T) {

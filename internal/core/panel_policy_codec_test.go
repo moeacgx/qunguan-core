@@ -32,7 +32,7 @@ func TestPolicyScreensStayWithinCallbackLimit(t *testing.T) {
 	st := model.DefaultSettings(-1009999999999)
 	st.Penalties[model.PenaltyVerifyFailure] = model.Penalty{Action: model.PenaltyMute, MuteMinutes: model.MaxMuteMinutes}
 	back := btn("返回", "home:"+id)
-	_, list := renderPenaltyScreen("H", id, st, back)
+	list := two(penaltyButton(id, model.PenaltyVerifyFailure, st), back)
 	_, page := renderPenaltyKind("H", id, model.PenaltyVerifyFailure, st)
 	_, jr := renderJoinReqScreen("H", id, model.JoinRequestScreening{Enabled: true, CheckNickname: true, CheckBio: true}, back)
 	for _, kb := range []*tg.InlineKeyboard{list, page, jr} {
@@ -49,9 +49,11 @@ func TestPolicyScreensStayWithinCallbackLimit(t *testing.T) {
 func TestPolicyUnsetShowsNoInventedPenalty(t *testing.T) {
 	id := "-1005001"
 	st := model.DefaultSettings(-1005001)
-	text, _ := renderPenaltyScreen("H", id, st, btn("返回", "home:"+id))
-	if strings.Count(text, "未设置") != len(model.PenaltyKinds) || strings.Contains(text, "分钟") {
-		t.Fatalf("unset screen invents a penalty: %s", text)
+	for _, kind := range model.PenaltyKinds {
+		text, _ := renderPenaltyKind("H", id, kind, st)
+		if !strings.Contains(text, "未设置") || strings.Contains(text, "分钟") || penaltyPages[kind] == "" {
+			t.Fatalf("未配置的处置显示错误：%s", text)
+		}
 	}
 	_, page := renderPenaltyKind("H", id, model.PenaltyBio, st)
 	for _, d := range i5Data(page) {

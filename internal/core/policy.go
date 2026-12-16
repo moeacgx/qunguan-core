@@ -245,8 +245,6 @@ func penaltyKey(kind string) string {
 }
 
 // configuredPenalty is the group's explicit penalty for one detector module.
-// An empty module (a verdict that belongs to no module, such as one asked for by a
-// review-mode rule) never has one.
 func configuredPenalty(st model.Settings, module string) (verdict, bool) {
 	if module == "" {
 		return verdict{}, false

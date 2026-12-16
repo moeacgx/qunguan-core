@@ -267,8 +267,6 @@ func (s *Service) dispatchCallback(ctx context.Context, q *tg.CallbackQuery) err
 		return s.cbVerifyType(ctx, q, privateID, mid, strings.TrimPrefix(data, "vt:"))
 	case strings.HasPrefix(data, "to:"):
 		return s.cbTimeout(ctx, q, privateID, mid, strings.TrimPrefix(data, "to:"))
-	case strings.HasPrefix(data, "fa:"):
-		return s.cbFailAction(ctx, q, privateID, mid, strings.TrimPrefix(data, "fa:"))
 	case strings.HasPrefix(data, "og:"):
 		return s.cbOpen(ctx, q, privateID, mid, strings.TrimPrefix(data, "og:"), true)
 	case strings.HasPrefix(data, "cg:"):
@@ -384,25 +382,6 @@ func (s *Service) cbTimeout(ctx context.Context, q *tg.CallbackQuery, privateID 
 		next = 60
 	}
 	if _, err := s.PatchSettings(ctx, q.From.ID, chatID, SettingsPatch{VerifyTimeoutSec: &next}); err != nil {
-		return err
-	}
-	return s.showScreen(ctx, q.From.ID, privateID, mid, chatID, "verify")
-}
-
-func (s *Service) cbFailAction(ctx context.Context, q *tg.CallbackQuery, privateID int64, mid int, rest string) error {
-	chatID, err := parseChatID(rest)
-	if err != nil {
-		return bad("聊天无效")
-	}
-	cur, err := s.ChatDetail(ctx, q.From.ID, chatID)
-	if err != nil {
-		return err
-	}
-	next := "restrict"
-	if cur.Settings.VerifyFailAction == "restrict" {
-		next = "kick"
-	}
-	if _, err := s.PatchSettings(ctx, q.From.ID, chatID, SettingsPatch{VerifyFailAction: &next}); err != nil {
 		return err
 	}
 	return s.showScreen(ctx, q.From.ID, privateID, mid, chatID, "verify")

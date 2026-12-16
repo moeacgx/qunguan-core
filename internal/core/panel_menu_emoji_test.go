@@ -45,9 +45,8 @@ func TestPrivatePanelOutgoingMenusUseConsistentEmoji(t *testing.T) {
 		{"🪪 昵称检查", "📝 简介检查"},
 		{"💬 发言检查", "🔒 开关群"},
 		{"⚙️ 群权限", "📋 自定义规则"},
-		{"⚖️ 违规处罚", "📨 入群申请审核"},
-		{"👤 成员处理", "🔄 切换群组"},
-		{"↩️ 返回"},
+		{"📨 入群申请审核", "👤 成员处理"},
+		{"🔄 切换群组", "↩️ 返回"},
 	})
 	assertMenuCallbacks(t, home.Markup, [][]string{
 		{"nav:-1005001:verify", "nav:-1005001:welcome"},
@@ -55,9 +54,8 @@ func TestPrivatePanelOutgoingMenusUseConsistentEmoji(t *testing.T) {
 		{"nav:-1005001:nick", "nav:-1005001:bio"},
 		{"nav:-1005001:speech", "nav:-1005001:gate"},
 		{"nav:-1005001:perms", "nav:-1005001:rules"},
-		{"nav:-1005001:penalty", "nav:-1005001:joinreq"},
-		{"nav:-1005001:member", "list"},
-		{"list"},
+		{"nav:-1005001:joinreq", "nav:-1005001:member"},
+		{"list", "list"},
 	})
 	assertBound(t, home.Markup, i5G1)
 
@@ -91,7 +89,7 @@ func TestPrivatePanelSubmenuActionsUseEmojiWithoutChangingCallbacks(t *testing.T
 	verify := show("verify")
 	assertMenuButton(t, verify.Markup, "开启🛡️ 验证", "tg:-1005001:verify")
 	assertMenuButton(t, verify.Markup, "⏱️ 超时 60 秒", "to:-1005001")
-	assertMenuButton(t, verify.Markup, "⚠️ 失败踢出", "fa:-1005001")
+	assertMenuButton(t, verify.Markup, "⚖️ 违规处置 · 踢出", "pa:-1005001:verify_failure:v:v")
 	assertMenuButton(t, verify.Markup, "↩️ 返回", "home:-1005001")
 
 	welcome := show("welcome")
@@ -143,16 +141,13 @@ func TestPrivatePanelSubmenuActionsUseEmojiWithoutChangingCallbacks(t *testing.T
 	assertMenuButtonPrefix(t, edit.Markup, "⏭️ 保持当前内容", "mr:keep:-1005001:")
 	assertMenuButtonPrefix(t, edit.Markup, "❌ 取消", "mr:cancel:-1005001:")
 
-	penalties := show("penalty")
-	assertMenuButton(t, penalties.Markup, "🛡️ 验证失败", "pa:-1005001:verify_failure:v:v")
-	assertMenuButton(t, penalties.Markup, "🔑 关键词", "pa:-1005001:keyword:v:v")
-	assertMenuButton(t, penalties.Markup, "↩️ 返回", "home:-1005001")
-	world.click(i5A, i5A, penalties.MessageID, "pa:-1005001:verify_failure:v:v")
+	verify = show("verify")
+	world.click(i5A, i5A, verify.MessageID, "pa:-1005001:verify_failure:v:v")
 	penalty := world.panel(i5A)
 	assertMenuButton(t, penalty.Markup, "🔇 禁言 10 分钟", "pa:-1005001:verify_failure:m10:n")
 	assertMenuButton(t, penalty.Markup, "👢 踢出可重进", "pa:-1005001:verify_failure:k:n")
 	assertMenuButton(t, penalty.Markup, "🚫 封禁至解封", "pa:-1005001:verify_failure:b:n")
-	assertMenuButton(t, penalty.Markup, "↩️ 返回", "nav:-1005001:penalty")
+	assertMenuButton(t, penalty.Markup, "↩️ 返回", "nav:-1005001:verify")
 
 	joinreq := show("joinreq")
 	assertMenuButton(t, joinreq.Markup, "开启📨 申请审核", "jr:-1005001:en:1:000")

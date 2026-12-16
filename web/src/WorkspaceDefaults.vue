@@ -35,9 +35,9 @@ const verificationTypes = [
 const switches = [
   ["keyword_enabled", "关键词检查", "用下方词表辅助模型判断。"],
   ["ad_enabled", "广告识别", "识别消息中的推广和引流内容。"],
-  ["nickname_enabled", "昵称检查", "检查新成员的 Telegram 昵称。"],
-  ["bio_enabled", "简介检查", "获取不到简介时跳过。"],
-  ["message_check_enabled", "发言检查", "对群消息启用内容判断。"],
+  ["nickname_enabled", "昵称检查", "检查新成员的 Telegram 昵称。", "nickname"],
+  ["bio_enabled", "简介检查", "获取不到简介时跳过。", "bio"],
+  ["message_check_enabled", "发言检查", "对群消息启用内容判断。", "message"],
 ];
 
 function ruleKey(rule) {
@@ -235,7 +235,6 @@ onMounted(loadDefaults);
           <div class="ow-field-grid ow-verify-grid">
             <label class="ow-field"><span>验证方式</span><select v-model="defaults.verify_type" :disabled="!defaults.verify_enabled"><option v-for="[value, label] in verificationTypes" :key="value" :value="value">{{ label }}</option></select></label>
             <label class="ow-field"><span>超时（秒）</span><input v-model.number="defaults.verify_timeout_sec" :disabled="!defaults.verify_enabled" type="number" min="1" max="900" required /></label>
-            <label class="ow-field"><span>失败处理</span><select v-model="defaults.verify_fail_action" :disabled="!defaults.verify_enabled"><option value="kick">踢出群组</option><option value="restrict">保持限制</option></select></label>
           </div>
           <div v-if="defaults.verify_type === 'qa'" class="ow-field-group">
             <label class="ow-field"><span>自定义问题</span><input type="text" v-model="defaults.qa_question" maxlength="200" required /></label>
@@ -245,21 +244,23 @@ onMounted(loadDefaults);
               <div class="ow-inline-field"><input id="ow-answer" type="text" v-model="answer" @keydown.enter.prevent="addEntry(defaults.qa_answers, answer); answer = ''" /><button class="ow-button" type="button" @click="addEntry(defaults.qa_answers, answer); answer = ''">添加答案</button></div>
             </div>
           </div>
+          <ModulePenalties :modules="['verify_failure']" :draft="penalties" :baseline="penaltyBaseline" :form="defaults" :errors="penaltyFieldErrors" :disabled="saving" :bot-can-restrict="null" />
         </section>
 
         <section class="ow-panel ow-form-panel" aria-labelledby="ow-content-title">
           <div class="ow-section-heading"><span class="ow-icon-tile"><WorkspaceIcon name="filter" /></span><div><h2 id="ow-content-title">关键词与反垃圾</h2><p>为新群开启的内容检查项。</p></div></div>
-          <label v-for="[key, label, hint] in switches" :key="key" class="ow-toggle"><span><strong>{{ label }}</strong><small>{{ hint }}</small></span><input type="checkbox" v-model="defaults[key]" /></label>
+          <label v-for="[key, label, hint] in switches.slice(0, 2)" :key="key" class="ow-toggle"><span><strong>{{ label }}</strong><small>{{ hint }}</small></span><input type="checkbox" v-model="defaults[key]" /></label>
           <div class="ow-field">
             <label for="ow-keyword">关键词词表</label>
             <ul v-if="defaults.keywords.length" class="ow-chips"><li v-for="(item, index) in defaults.keywords" :key="item">{{ item }}<button type="button" :aria-label="`移除关键词 ${item}`" @click="defaults.keywords.splice(index, 1)"><WorkspaceIcon name="close" /></button></li></ul>
             <div class="ow-inline-field"><input id="ow-keyword" type="text" v-model="keyword" @keydown.enter.prevent="addEntry(defaults.keywords, keyword); keyword = ''" /><button type="button" class="ow-button" @click="addEntry(defaults.keywords, keyword); keyword = ''">添加关键词</button></div>
           </div>
+          <ModulePenalties :modules="['keyword', 'ad']" :draft="penalties" :baseline="penaltyBaseline" :form="defaults" :errors="penaltyFieldErrors" :disabled="saving" :bot-can-restrict="null" />
         </section>
 
-        <section class="ow-panel ow-form-panel" aria-labelledby="ow-penalty-title">
-          <div class="ow-section-heading"><span class="ow-icon-tile"><WorkspaceIcon name="defaults" /></span><div><h2 id="ow-penalty-title">管理员处罚</h2><p>每个检查模块单独设置违规后的处罚，新群首次接入时复制。</p></div></div>
-          <ModulePenalties :draft="penalties" :baseline="penaltyBaseline" :form="defaults" :errors="penaltyFieldErrors" :disabled="saving" :bot-can-restrict="null" />
+        <section v-for="[key, label, hint, scope] in switches.slice(2)" :key="key" class="ow-panel ow-form-panel">
+          <label class="ow-toggle"><span><strong>{{ label }}</strong><small>{{ hint }}</small></span><input type="checkbox" v-model="defaults[key]" /></label>
+          <ModulePenalties :modules="[scope]" :draft="penalties" :baseline="penaltyBaseline" :form="defaults" :errors="penaltyFieldErrors" :disabled="saving" :bot-can-restrict="null" />
         </section>
 
         <section class="ow-panel ow-form-panel" aria-labelledby="ow-join-title">

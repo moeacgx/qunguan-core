@@ -146,17 +146,18 @@ func (s *Service) moderateText(ctx context.Context, chat tg.Chat, userID int64, 
 	// Check hard rules first
 	result := eng.Match(text, "message")
 	if result.Matched != nil {
-		action := result.Matched.Action
+		v := verdictFor(st, model.PenaltyMessage, result.Matched.Action)
+		action := v.action
 		detail := fmt.Sprintf("rule_id=%s source=direct", result.RuleID)
 		s.modlog(chat.ID, userID, "rule_match", "verdict_"+action, detail)
 
 		// Channel restrictions
-		if stored.IsChannel() && (action == "mute" || action == "kick") {
+		if stored.IsChannel() && action != "delete" {
 			s.modlog(chat.ID, userID, "channel", "skipped_not_applicable", "频道不执行禁言或踢出。"+detail)
 			return
 		}
 
-		s.executeVerdict(ctx, stored, userID, messageID, verdict{action: action}, detail)
+		s.executeVerdict(ctx, stored, userID, messageID, v, detail)
 		return
 	}
 
@@ -189,15 +190,14 @@ func (s *Service) moderateText(ctx context.Context, chat tg.Chat, userID int64, 
 	// Semantic review - build judgment jobs
 	type job struct {
 		kind   string
-		module string // the module whose explicit penalty answers this job; "" for none
+		module string
 		policy jev.Policy
 	}
 	var jobs []job
 
 	// Add review rule jobs (keyword kind for all review rules)
 	if len(result.ReviewRules) > 0 {
-		// A review rule belongs to no module: its verdict keeps the model's own action.
-		jobs = append(jobs, job{kind: "keyword"})
+		jobs = append(jobs, job{kind: "keyword", module: model.PenaltyMessage})
 	}
 
 	if keywordCheckEnabled {

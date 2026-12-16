@@ -19,7 +19,7 @@ const catalog = {
   ad: { title: "广告", flag: "ad_enabled", trigger: "消息被 JEV 判定为推广或引流时触发。" },
   nickname: { title: "昵称", flag: "nickname_enabled", trigger: "新成员的 Telegram 昵称被判定违规时触发。" },
   bio: { title: "简介", flag: "bio_enabled", trigger: "新成员的个人简介被判定违规时触发；读取不到简介则跳过。" },
-  message: { title: "发言检查", flag: "message_check_enabled", trigger: "群内发言被 JEV 判定违规时触发。" },
+  message: { title: "发言检查", flag: "message_check_enabled", trigger: "发言规则或模型判定违规时触发。" },
 };
 const cards = computed(() => props.modules.map(key => ({ key, ...catalog[key], on: props.form[catalog[key].flag] === true, saved: !!props.baseline?.[key] })));
 
@@ -31,7 +31,6 @@ const needsRestrict = key => props.botCanRestrict === false && props.draft[key].
 
 <template>
   <div class="mp-list">
-    <p class="mp-note">JEV 只负责判定内容是否违规；违规后的处罚由下方“管理员处罚”决定，两者互相独立。</p>
     <section v-for="card in cards" :key="card.key" class="mp-card" :class="{ 'mp-off': !card.on }" :aria-labelledby="`mp-${card.key}`">
       <div class="mp-head">
         <strong :id="`mp-${card.key}`">{{ card.title }}</strong>
@@ -39,9 +38,9 @@ const needsRestrict = key => props.botCanRestrict === false && props.draft[key].
       </div>
       <p class="mp-trigger">{{ card.trigger }}</p>
       <div class="mp-fields">
-        <label class="mp-field"><span>管理员处罚</span>
+        <label class="mp-field"><span>违规处置</span>
           <select :value="draft[card.key].action" :disabled="disabled" @change="pick(card.key, $event.target.value)">
-            <option value="" :disabled="card.saved">{{ card.saved ? "请选择处罚" : "未设置（沿用原行为）" }}</option>
+            <option value="" :disabled="card.saved">{{ card.saved ? "请选择处罚" : card.key === "verify_failure" ? (form.verify_fail_action === "restrict" ? "保持限制" : "默认踢出") : "按规则或模型判定" }}</option>
             <option value="mute">禁言</option>
             <option value="kick">踢出，可再次入群</option>
             <option value="ban">封禁，直至解封</option>
@@ -60,7 +59,6 @@ const needsRestrict = key => props.botCanRestrict === false && props.draft[key].
 
 <style scoped>
 .mp-list { display: grid; gap: 10px; }
-.mp-note { margin: 0; font-size: 13px; color: #4b6076; }
 .mp-card { display: grid; gap: 6px; padding: 11px 13px; border: 1px solid #d6e2e9; border-radius: 8px; background: #f7fafb; }
 .mp-off { background: #fafbfc; }
 .mp-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }

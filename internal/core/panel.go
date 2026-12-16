@@ -125,7 +125,7 @@ func (s *Service) showScreen(ctx context.Context, userID, privateChat int64, mes
 
 func groupOnly(screen string) bool {
 	switch screen {
-	case "verify", "welcome", "nick", "bio", "speech", "gate", "perms", "member", "penalty", "joinreq":
+	case "verify", "welcome", "nick", "bio", "speech", "gate", "perms", "member", "joinreq":
 		return true
 	default:
 		return false
@@ -137,7 +137,7 @@ func groupOnly(screen string) bool {
 var panelScreens = map[string]struct{}{
 	"home": {}, "verify": {}, "welcome": {}, "keyword": {}, "ad": {},
 	"nick": {}, "bio": {}, "speech": {}, "gate": {}, "perms": {}, "member": {}, "rules": {},
-	"penalty": {}, "joinreq": {},
+	"joinreq": {},
 }
 
 func (s *Service) renderScreen(acc Access, screen string) (string, *tg.InlineKeyboard) {
@@ -147,8 +147,8 @@ func (s *Service) renderScreen(acc Access, screen string) (string, *tg.InlineKey
 	back := btn("↩️ 返回", "home:"+id)
 	switch screen {
 	case "verify":
-		body := head + fmt.Sprintf("\n\n入群验证：%s\n类型：%s\n超时：%d 秒\n失败：%s\n问答：%s",
-			onOff(st.VerifyEnabled), verifyLabel(st.VerifyType), st.VerifyTimeoutSec, failLabel(st.VerifyFailAction), qaState(st))
+		body := head + fmt.Sprintf("\n\n入群验证：%s\n类型：%s\n超时：%d 秒\n问答：%s",
+			onOff(st.VerifyEnabled), verifyLabel(st.VerifyType), st.VerifyTimeoutSec, qaState(st))
 		return body, two(
 			btn(toggleText(st.VerifyEnabled, "🛡️ 验证"), "tg:"+id+":verify"),
 			btn("⏱️ 超时 "+strconv.Itoa(st.VerifyTimeoutSec)+" 秒", "to:"+id),
@@ -156,7 +156,7 @@ func (s *Service) renderScreen(acc Access, screen string) (string, *tg.InlineKey
 			btn(markIcon(st.VerifyType == "grid", "🔲", "网格"), "vt:"+id+":grid"),
 			btn(markIcon(st.VerifyType == "math", "➗", "算术"), "vt:"+id+":math"),
 			btn(markIcon(st.VerifyType == "qa", "❓", "问答"), "vt:"+id+":qa"),
-			btn("⚠️ 失败"+failLabel(st.VerifyFailAction), "fa:"+id),
+			penaltyButton(id, model.PenaltyVerifyFailure, st),
 			back,
 		)
 	case "welcome":
@@ -172,19 +172,27 @@ func (s *Service) renderScreen(acc Access, screen string) (string, *tg.InlineKey
 		)
 	case "keyword":
 		body := head + fmt.Sprintf("\n\n关键词：%s（%d）\n词表在管理页修改。判断走模型接口；超时、缺词或接口故障都不会处罚。", onOff(st.KeywordEnabled), len(st.Keywords))
-		return body, two(btn(toggleText(st.KeywordEnabled, "🔑 关键词"), "tg:"+id+":keyword"), back)
+		toggle := btn(toggleText(st.KeywordEnabled, "🔑 关键词"), "tg:"+id+":keyword")
+		if acc.Chat.IsChannel() {
+			return body, two(toggle, back)
+		}
+		return body, two(toggle, penaltyButton(id, model.PenaltyKeyword, st), back)
 	case "ad":
 		body := head + "\n\n广告识别：" + onOff(st.AdEnabled) + "\n由模型接口判断。接口不可用时不删消息。"
-		return body, two(btn(toggleText(st.AdEnabled, "🚫 广告识别"), "tg:"+id+":ad"), back)
+		toggle := btn(toggleText(st.AdEnabled, "🚫 广告识别"), "tg:"+id+":ad")
+		if acc.Chat.IsChannel() {
+			return body, two(toggle, back)
+		}
+		return body, two(toggle, penaltyButton(id, model.PenaltyAd, st), back)
 	case "nick":
-		body := head + "\n\n昵称检查：" + onOff(st.NicknameEnabled) + "\n只在模型给出禁言或踢出时执行。没有昵称或接口失败都不处罚。"
-		return body, two(btn(toggleText(st.NicknameEnabled, "🪪 昵称检查"), "tg:"+id+":nick"), back)
+		body := head + "\n\n昵称检查：" + onOff(st.NicknameEnabled) + "\n没有昵称或接口失败时跳过。"
+		return body, two(btn(toggleText(st.NicknameEnabled, "🪪 昵称检查"), "tg:"+id+":nick"), penaltyButton(id, model.PenaltyNickname, st), back)
 	case "bio":
 		body := head + "\n\n简介检查：" + onOff(st.BioEnabled) + "\n拿不到简介就跳过，不会当成违规。"
-		return body, two(btn(toggleText(st.BioEnabled, "📝 简介检查"), "tg:"+id+":bio"), back)
+		return body, two(btn(toggleText(st.BioEnabled, "📝 简介检查"), "tg:"+id+":bio"), penaltyButton(id, model.PenaltyBio, st), back)
 	case "speech":
-		body := head + "\n\n发言检查：" + onOff(st.MessageCheckEnabled) + "\n由模型决定是否禁言。失败不处罚。"
-		return body, two(btn(toggleText(st.MessageCheckEnabled, "💬 发言检查"), "tg:"+id+":speech"), back)
+		body := head + "\n\n发言检查：" + onOff(st.MessageCheckEnabled) + "\n仅在明确违规时执行处置。"
+		return body, two(btn(toggleText(st.MessageCheckEnabled, "💬 发言检查"), "tg:"+id+":speech"), penaltyButton(id, model.PenaltyMessage, st), back)
 	case "gate":
 		state := "开启"
 		if st.GroupClosed {
@@ -210,8 +218,6 @@ func (s *Service) renderScreen(acc Access, screen string) (string, *tg.InlineKey
 		return body, two(back)
 	case "rules":
 		return s.renderRulesScreen(head, id, st, back)
-	case "penalty":
-		return renderPenaltyScreen(head, id, st, back)
 	case "joinreq":
 		return renderJoinReqScreen(head, id, st.JoinRequestScreening, back)
 	default:
@@ -246,7 +252,6 @@ func (s *Service) home(acc Access, st model.Settings) (string, *tg.InlineKeyboar
 		btn("🔒 开关群", "nav:"+id+":gate"),
 		btn("⚙️ 群权限", "nav:"+id+":perms"),
 		btn("📋 自定义规则", "nav:"+id+":rules"),
-		btn("⚖️ 违规处罚", "nav:"+id+":penalty"),
 		btn("📨 入群申请审核", "nav:"+id+":joinreq"),
 		btn("👤 成员处理", "nav:"+id+":member"),
 		btn("🔄 切换群组", "list"),

@@ -11,8 +11,8 @@ import (
 // The same identity reads it back over HTTP; group B and the other kinds stay unset.
 func TestPolicyPanelAdMute30MinutesReadbackAndIsolation(t *testing.T) {
 	w := newReWorld(t)
-	page := w.openPolicyPage(reX, reG1, "违规处罚")
-	if a := w.press(reX, page, "广告识别"); a != "" {
+	page := w.openPolicyPage(reX, reG1, "广告识别")
+	if a := w.press(reX, page, "违规处置"); a != "" {
 		t.Fatalf("open ad kind: %s", a)
 	}
 	kind := w.panel(reX)

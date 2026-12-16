@@ -511,7 +511,7 @@ func TestIssue5StartSelectAndGrid(t *testing.T) {
 	}
 	assertCols(t, home.Markup)
 	assertBound(t, home.Markup, i5G1)
-	want := []string{"🛡️ 入群验证", "👋 欢迎语", "🔑 关键词", "🚫 广告识别", "🪪 昵称检查", "📝 简介检查", "💬 发言检查", "🔒 开关群", "⚙️ 群权限", "📋 自定义规则", "⚖️ 违规处罚", "📨 入群申请审核", "👤 成员处理", "🔄 切换群组", "↩️ 返回"}
+	want := []string{"🛡️ 入群验证", "👋 欢迎语", "🔑 关键词", "🚫 广告识别", "🪪 昵称检查", "📝 简介检查", "💬 发言检查", "🔒 开关群", "⚙️ 群权限", "📋 自定义规则", "📨 入群申请审核", "👤 成员处理", "🔄 切换群组", "↩️ 返回"}
 	if got := i5Texts(home.Markup); strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("group grid:\n got %v\n want %v", got, want)
 	}

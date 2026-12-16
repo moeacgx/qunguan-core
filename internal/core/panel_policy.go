@@ -90,16 +90,22 @@ func parsePenaltyCode(c string) (*model.Penalty, bool) {
 	return &p, true
 }
 
-func renderPenaltyScreen(head, id string, st model.Settings, back tg.InlineButton) (string, *tg.InlineKeyboard) {
-	var b strings.Builder
-	b.WriteString(head + "\n\n违规处罚（每项单独设置）")
-	var items []tg.InlineButton
-	for _, kind := range model.PenaltyKinds {
-		b.WriteString("\n" + penaltyLabels[kind] + "：" + penaltyText(penaltyOf(st, kind)))
-		items = append(items, btn(penaltyLabels[kind], "pa:"+id+":"+kind+":v:v"))
+var penaltyPages = map[string]string{
+	model.PenaltyVerifyFailure: "verify",
+	model.PenaltyNickname:      "nick",
+	model.PenaltyBio:           "bio",
+	model.PenaltyMessage:       "speech",
+	model.PenaltyKeyword:       "keyword",
+	model.PenaltyAd:            "ad",
+}
+
+func penaltyButton(id, kind string, st model.Settings) tg.InlineButton {
+	cur := penaltyOf(st, kind)
+	label := penaltyText(cur)
+	if cur == nil && kind == model.PenaltyVerifyFailure {
+		label = failLabel(st.VerifyFailAction)
 	}
-	items = append(items, back)
-	return b.String(), two(items...)
+	return btn("⚖️ 违规处置 · "+label, "pa:"+id+":"+kind+":v:v")
 }
 
 func renderPenaltyKind(head, id, kind string, st model.Settings) (string, *tg.InlineKeyboard) {
@@ -117,7 +123,7 @@ func renderPenaltyKind(head, id, kind string, st model.Settings) (string, *tg.In
 	if cur != nil {
 		items = append(items, btn("🔄 恢复未设置", "pa:"+id+":"+kind+":n:"+exp))
 	}
-	items = append(items, btn("↩️ 返回", "nav:"+id+":penalty"))
+	items = append(items, btn("↩️ 返回", "nav:"+id+":"+penaltyPages[kind]))
 	return text, two(items...)
 }
 
