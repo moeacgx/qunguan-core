@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref } from "vue";
 import OwnerWorkspace from "./OwnerWorkspace.vue";
 import { copyRules, rulePatch } from "./rule-baseline.js";
+import CheckRules from "./CheckRules.vue";
 import ModulePenalties from "./ModulePenalties.vue";
 import JoinRequestScreening from "./JoinRequestScreening.vue";
 import { copyPenalties, penaltyDraft, penaltyPatch, penaltyErrors, joinDraft, joinPatch, joinError, saveFailure } from "./penalty-baseline.js";
@@ -19,8 +20,7 @@ const logs = ref([]);
 const audits = ref([]);
 const error = ref("");
 const notice = ref("");
-const targetId = ref("");
-const minutes = ref(60);
+const acting = ref(false);
 const keywordText = ref("");
 const answerText = ref("");
 
@@ -290,8 +290,6 @@ async function openChat(id, reload = false) {
     current.value = null;
     error.value = "";
     notice.value = "";
-    targetId.value = "";
-    minutes.value = 60;
     confirmAction.value = null;
     chatSaving.value = false;
     chatConflict.value = false;
@@ -396,23 +394,6 @@ function addWord(list, text) {
   return [...list, v];
 }
 
-// Moderation rule helpers
-function addModerationRule(list) {
-  const newRule = {
-    id: `rule_${crypto.randomUUID().replaceAll("-", "").slice(0, 26)}`,
-    kind: "keyword",
-    pattern: "",
-    scope: "message",
-    mode: "direct",
-    action: "mute",
-  };
-  return [...list, newRule];
-}
-
-function removeModerationRule(list, id) {
-  return list.filter(r => r.id !== id);
-}
-
 async function act(path, body) {
   const generation = chatGeneration;
   const id = current.value.chat.id;
@@ -424,7 +405,6 @@ async function act(path, body) {
       body: JSON.stringify(body || {}),
     });
     if (generation !== chatGeneration) return;
-    if (path === "/open" || path === "/close") current.value.settings.group_closed = path === "/close";
     notice.value = "已执行";
     confirmAction.value = null;
     readChatRecords(id, generation, chatController?.signal);
@@ -433,14 +413,22 @@ async function act(path, body) {
   }
 }
 
-function prepareAction(type, params, label) {
-  confirmAction.value = { type, params, label };
+function prepareAction(type, target) {
+  const labels = { mute: "禁言", unmute: "解除禁言", kick: "踢出，允许再次加入", ban: "封禁，禁止再次加入" };
+  const params = { target_id: target };
+  if (type === "mute") params.minutes = 60;
+  confirmAction.value = { type: `/${type}`, params, label: labels[type], chat: current.value.chat.id };
 }
 
-function executeConfirmedAction() {
-  if (!confirmAction.value) return;
+async function executeConfirmedAction() {
+  if (acting.value || !confirmAction.value || confirmAction.value.chat !== current.value?.chat.id) return;
   const { type, params } = confirmAction.value;
-  act(type, params);
+  acting.value = true;
+  try {
+    await act(type, params);
+  } finally {
+    acting.value = false;
+  }
 }
 
 function typeLabel(t) {
@@ -588,12 +576,13 @@ onMounted(async () => {
             <p v-if="confirmAction.params.target_id">
               <strong>目标用户 ID：</strong>{{ confirmAction.params.target_id }}
             </p>
-            <p v-if="confirmAction.params.minutes">
-              <strong>禁言时长：</strong>{{ confirmAction.params.minutes }} 分钟
-            </p>
+            <label v-if="confirmAction.type === '/mute'">禁言时长（分钟）
+              <input v-model.number="confirmAction.params.minutes" type="number" min="1" max="40000" required />
+            </label>
+            <p v-if="error" role="alert">{{ error }}</p>
           </div>
           <div class="modal-actions">
-            <button class="btn-primary" @click="executeConfirmedAction">确认执行</button>
+            <button class="btn-primary" :disabled="acting || (confirmAction.type === '/mute' && !(Number.isInteger(confirmAction.params.minutes) && confirmAction.params.minutes >= 1 && confirmAction.params.minutes <= 40000))" @click="executeConfirmedAction">确认执行</button>
             <button class="btn-secondary" @click="confirmAction = null">取消</button>
           </div>
         </div>
@@ -694,7 +683,7 @@ onMounted(async () => {
             <div class="feature">
               <span class="feature-icon">✅</span>
               <h3>内容审核</h3>
-              <p>入群验证、关键词检查、成员管理</p>
+              <p>入群验证、关键词检查、违规处置</p>
             </div>
           </div>
         </div>
@@ -797,6 +786,7 @@ onMounted(async () => {
           <fieldset v-for="item in isChannel ? [] : profileChecks" :key="item.scope">
             <legend>{{ item.label }}</legend>
             <label><input type="checkbox" v-model="form[item.flag]" :disabled="readOnly" /> 启用{{ item.label }}</label>
+            <CheckRules :rules="form.moderation_rules" :scope="item.scope" :disabled="readOnly" :penalty="penalties[item.scope].action" />
             <ModulePenalties :modules="[item.scope]" :draft="penalties" :baseline="chatPenaltyBaseline" :form="form" :errors="penaltyFieldErrors" :disabled="readOnly" :bot-can-restrict="current.bot_can_restrict" />
           </fieldset>
 
@@ -805,53 +795,7 @@ onMounted(async () => {
             <JoinRequestScreening :draft="joinScreening" :error="joinFieldError" :disabled="readOnly" :chat-type="current.chat.type" :bot-can-invite="current.bot_can_invite_users ?? null" />
           </fieldset>
 
-          <fieldset v-if="!isChannel">
-            <legend>本地硬规则</legend>
-            <p class="field-note">本地规则优先于 JEV 复核。设置命中即处理或提交 JEV 复核。</p>
-            <div class="rules-container">
-              <div v-for="(rule, idx) in form.moderation_rules" :key="rule.id" class="rule-card">
-                <div class="rule-header">
-                  <label><input type="checkbox" v-model="rule.disabled" :true-value="true" :false-value="false" :disabled="readOnly" /> 停用</label>
-                  <select v-model="rule.kind" class="rule-select" :disabled="readOnly">
-                    <option value="keyword">关键词</option>
-                    <option value="domain">域名</option>
-                  </select>
-                  <input v-model="rule.pattern" placeholder="输入规则内容" class="rule-input" :disabled="readOnly" />
-                  <button v-if="!readOnly" type="button" class="btn-icon" @click="form.moderation_rules = removeModerationRule(form.moderation_rules, rule.id)" title="删除规则">×</button>
-                </div>
-                <div class="rule-row">
-                  <div class="form-group">
-                    <label class="small-label">检查范围</label>
-                    <select v-model="rule.scope" :disabled="readOnly">
-                      <option value="message">发言</option>
-                      <option value="nickname">昵称</option>
-                      <option value="bio">简介</option>
-                    </select>
-                  </div>
-                  <div class="form-group">
-                    <label class="small-label">处理方式</label>
-                    <select v-model="rule.mode" :disabled="readOnly" @change="(e) => { if (rule.mode === 'review') rule.action = ''; }">
-                      <option value="direct">命中即处理</option>
-                      <option value="review">JEV 复核</option>
-                    </select>
-                  </div>
-                  <div v-if="rule.mode === 'direct'" class="form-group">
-                    <label class="small-label">处罚</label>
-                    <select v-model="rule.action" :disabled="readOnly">
-                      <option value="">-- 选择处罚 --</option>
-                      <option value="allow">明确放行</option>
-                      <option value="delete">删除</option>
-                      <option value="mute">限制发言</option>
-                      <option value="kick">踢出</option>
-                    </select>
-                  </div>
-                </div>
-              </div>
-            </div>
-            <button v-if="!readOnly" type="button" class="btn-secondary" @click="form.moderation_rules = addModerationRule(form.moderation_rules)">➕ 添加规则</button>
-          </fieldset>
-
-          <p v-if="isChannel" class="hint">频道只保留关键词和广告识别。入群验证、欢迎、禁言、踢人、开关群都不在这里。</p>
+          <p v-if="isChannel" class="hint">频道支持关键词和广告识别。</p>
           <button v-if="!readOnly" type="submit" :disabled="chatConflict">{{ chatSaving ? '正在保存…' : `保存到「${current.chat.title || '未命名'}」` }}</button>
           <p v-else class="hint">当前是只读。所有者可以查看，但不能代替管理员改设置。</p>
           <div v-if="chatConflict" class="error" role="alert">
@@ -860,82 +804,6 @@ onMounted(async () => {
           </div>
           </fieldset>
         </form>
-
-        <div v-if="!isChannel && !readOnly" class="ops">
-          <h2>成员与群状态</h2>
-          <div class="actions-grid">
-            <div class="action-group">
-              <label for="target-id">目标用户 ID</label>
-              <input
-                id="target-id"
-                v-model="targetId"
-                type="number"
-                placeholder="输入用户 ID"
-              />
-            </div>
-            <div class="action-group">
-              <label for="mute-minutes">禁言时长（分钟）</label>
-              <input
-                id="mute-minutes"
-                type="number"
-                v-model.number="minutes"
-                min="1"
-              />
-            </div>
-          </div>
-          <div class="action-buttons">
-            <button
-              type="button"
-              class="btn-warning"
-              :disabled="!targetId"
-              @click="prepareAction('/mute', { target_id: Number(targetId), minutes }, `禁言用户 ${targetId}，时长 ${minutes} 分钟`)"
-            >
-              禁言
-            </button>
-            <button
-              type="button"
-              class="btn-primary"
-              :disabled="!targetId"
-              @click="prepareAction('/unmute', { target_id: Number(targetId) }, `解除用户 ${targetId} 的禁言`)"
-            >
-              解除禁言
-            </button>
-            <button
-              type="button"
-              class="btn-danger"
-              :disabled="!targetId"
-              @click="prepareAction('/kick', { target_id: Number(targetId) }, `踢出用户 ${targetId}`)"
-            >
-              踢出
-            </button>
-          </div>
-          <div class="group-status">
-            <p class="status-label">
-              群发言状态：
-              <span :class="current.settings.group_closed ? 'status-closed' : 'status-open'">
-                {{ current.settings.group_closed ? "已关闭" : "正常开启" }}
-              </span>
-            </p>
-            <div class="action-buttons">
-              <button
-                type="button"
-                class="btn-danger"
-                :disabled="current.settings.group_closed"
-                @click="prepareAction('/close', {}, `关闭群 ${current.chat.title} 的发言权限`)"
-              >
-                关闭群发言
-              </button>
-              <button
-                type="button"
-                class="btn-primary"
-                :disabled="!current.settings.group_closed"
-                @click="prepareAction('/open', {}, `恢复群 ${current.chat.title} 的发言权限`)"
-              >
-                恢复发言
-              </button>
-            </div>
-          </div>
-        </div>
 
         <p v-if="chatRecordsError" role="alert" class="error">{{ chatRecordsError }}</p>
         <div class="split">
@@ -948,7 +816,18 @@ onMounted(async () => {
           <div>
             <h2>判断记录</h2>
             <ol>
-              <li v-for="a in logs" :key="a.id"><code>{{ a.kind }}</code> {{ a.outcome }} <span>{{ a.detail }}</span></li>
+              <li v-for="a in logs" :key="a.id">
+                <code>{{ a.kind }}</code> {{ a.outcome }} · {{ a.user_id }} <span>{{ a.detail }}</span>
+                <details v-if="a.user_id > 0 && !isChannel && !readOnly && current.bot_can_restrict && a.kind !== 'join_request'">
+                  <summary>处理该成员</summary>
+                  <div class="action-buttons">
+                    <button type="button" @click="prepareAction('mute', a.user_id)">禁言</button>
+                    <button type="button" @click="prepareAction('unmute', a.user_id)">解除禁言</button>
+                    <button type="button" @click="prepareAction('kick', a.user_id)">踢出</button>
+                    <button type="button" class="btn-danger" @click="prepareAction('ban', a.user_id)">封禁</button>
+                  </div>
+                </details>
+              </li>
             </ol>
           </div>
         </div>
@@ -1992,55 +1871,11 @@ textarea {
   background: transparent;
 }
 
-/* Operations */
-.ops {
-  margin-top: 32px;
-  padding-top: 24px;
-  border-top: 2px solid var(--line);
-}
-
-.actions-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 16px;
-  margin-bottom: 16px;
-}
-
-.action-group label {
-  display: block;
-  margin-bottom: 8px;
-  font-weight: 500;
-  font-size: 14px;
-}
-
 .action-buttons {
   display: flex;
   gap: 12px;
   flex-wrap: wrap;
   margin-bottom: 20px;
-}
-
-.group-status {
-  margin-top: 24px;
-  padding: 16px;
-  background: rgba(0, 0, 0, 0.02);
-  border-radius: 6px;
-}
-
-.status-label {
-  font-size: 15px;
-  margin: 0 0 12px 0;
-  font-weight: 500;
-}
-
-.status-open {
-  color: var(--green);
-  font-weight: 600;
-}
-
-.status-closed {
-  color: var(--red);
-  font-weight: 600;
 }
 
 /* Logs */
@@ -2062,6 +1897,7 @@ textarea {
 }
 
 .split li {
+  overflow-wrap: anywhere;
   margin-bottom: 8px;
   font-size: 13px;
   line-height: 1.5;
@@ -2077,93 +1913,6 @@ textarea {
   color: var(--text-secondary);
   margin-top: 4px;
   font-style: italic;
-}
-
-/* Moderation Rules */
-.rules-container {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  margin: 12px 0;
-  max-height: 400px;
-  overflow-y: auto;
-}
-
-.rule-card {
-  background: #f9fafb;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.rule-header {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-
-.rule-select,
-.rule-input {
-  font-size: 13px;
-  padding: 6px 8px;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  background: white;
-}
-
-.rule-select {
-  width: 100px;
-  min-width: 100px;
-}
-
-.rule-input {
-  flex: 1;
-}
-
-.btn-icon {
-  background: none;
-  border: 1px solid #ddd;
-  border-radius: 4px;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  cursor: pointer;
-  color: var(--red);
-  font-weight: bold;
-  transition: all 0.2s ease;
-}
-
-.btn-icon:hover {
-  background: #ffe6e6;
-  border-color: var(--red);
-}
-
-.rule-row {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
-  gap: 8px;
-}
-
-.small-label {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-secondary);
-  display: block;
-  margin-bottom: 4px;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-}
-
-.rule-row select {
-  font-size: 13px;
-  padding: 6px 8px;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  background: white;
-  width: 100%;
 }
 
 @media (max-width: 860px) {
@@ -2185,9 +1934,6 @@ textarea {
     grid-template-columns: repeat(2, 1fr);
   }
 
-  .rule-row {
-    grid-template-columns: 1fr;
-  }
 }
 
 @media (max-width: 760px) {

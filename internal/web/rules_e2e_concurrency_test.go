@@ -37,7 +37,7 @@ func TestRuleE2E_ConcurrentWebWritesAreNotOverwritten(t *testing.T) {
 	// (a) Add: the Web page adds a rule after the wizard started. Both survive.
 	page := w.rulesPage(reX, reG1)
 	prompt := w.startAdd(reX, page)
-	confirm := w.fillAdd(reX, prompt, "私聊新增", "关键词", "消息内容", "删除消息")
+	confirm := w.fillAdd(reX, prompt, "私聊新增", "关键词", "删除消息")
 	cur := w.webRules(reX, reG1)
 	w.putRules(reX, reG1, append(cur, model.ModerationRule{ID: "w_added", Kind: "keyword", Pattern: "网页新增", Scope: "message", Mode: "direct", Action: "kick"}))
 	if a := w.click(reX, confirm.MessageID, w.btn(confirm, "确认提交")); a != "" {
@@ -52,7 +52,7 @@ func TestRuleE2E_ConcurrentWebWritesAreNotOverwritten(t *testing.T) {
 	page = w.panel(reX)
 	detail := w.openDetail(reX, page, "旧甲")
 	_ = w.click(reX, detail.MessageID, w.btn(detail, "编辑"))
-	confirm = w.fillAdd(reX, w.panel(reX), "私聊改甲", "关键词", "消息内容", "删除消息")
+	confirm = w.fillAdd(reX, w.panel(reX), "私聊改甲", "关键词", "删除消息")
 	cur = w.webRules(reX, reG1)
 	cur[0].Pattern = "网页改过"
 	w.putRules(reX, reG1, cur)

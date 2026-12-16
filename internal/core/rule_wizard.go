@@ -19,11 +19,11 @@ import (
 // Callback data (all under 64 bytes, ':' separated):
 //
 //	mr:v:<chat>:<ruleID>            show one rule
-//	mr:add:<chat>                   start adding a rule
+//	mr:add:<chat>:<scope>                   start adding a rule
 //	mr:ed:<chat>:<ruleID>           start editing a rule
 //	mr:del:<chat>:<ruleID>          start deleting a rule (asks again)
 //	mr:keep|cancel|confirm|dy:<chat>:<session>
-//	mr:mk|ms|ma:<chat>:<session>:<value>
+//	mr:mk|ma:<chat>:<session>:<value>
 //
 // Rules are addressed by their stable ID, never by list position. Every wizard
 // button carries the session token stored in the user's panel. Starting another
@@ -134,16 +134,18 @@ func oneEach(items ...tg.InlineButton) *tg.InlineKeyboard {
 	return &tg.InlineKeyboard{InlineKeyboard: rows}
 }
 
-// renderRulesScreen is the "自定义规则" page. Every button on it has a handler.
-func (s *Service) renderRulesScreen(head, id string, st model.Settings, back tg.InlineButton) (string, *tg.InlineKeyboard) {
-	rules := st.ModerationRules
-	if len(rules) == 0 {
-		body := head + "\n\n自定义规则\n还没有规则。点「新增规则」添加。"
-		return body, oneEach(btn("➕ 新增规则", "mr:add:"+id), back)
+// 每个功能只展示自己的规则，修改仍按稳定 ID 在整组规则上合并。
+func (s *Service) renderRulesScreen(head, id string, st model.Settings, scope string) (string, *tg.InlineKeyboard) {
+	back := btn("↩️ 返回", "nav:"+id+":"+penaltyPages[scope])
+	var rules []model.ModerationRule
+	for _, r := range st.ModerationRules {
+		if r.Scope == scope {
+			rules = append(rules, r)
+		}
 	}
 	var b strings.Builder
 	b.WriteString(head)
-	b.WriteString(fmt.Sprintf("\n\n自定义规则（%d）", len(rules)))
+	b.WriteString(fmt.Sprintf("\n\n%s规则（%d）", ruleScopeLabel(scope), len(rules)))
 	var items []tg.InlineButton
 	for i, r := range rules {
 		if i >= ruleListLimit {
@@ -157,7 +159,7 @@ func (s *Service) renderRulesScreen(head, id string, st model.Settings, back tg.
 		b.WriteString("\n" + n + ". " + ruleKindLabel(r.Kind) + " · " + ruleScopeLabel(r.Scope) + " · " + ruleActionLabel(r) + "：" + esc(clip(r.Pattern, 40)))
 		items = append(items, btn("📋 "+n+". "+ruleKindLabel(r.Kind)+" "+clip(r.Pattern, 12), "mr:v:"+id+":"+r.ID))
 	}
-	items = append(items, btn("➕ 新增规则", "mr:add:"+id), back)
+	items = append(items, btn("➕ 新增规则", "mr:add:"+id+":"+scope), back)
 	return b.String(), oneEach(items...)
 }
 
@@ -212,20 +214,17 @@ func ruleWizardView(title string, p model.Panel) (string, *tg.InlineKeyboard) {
 			btn("🔤 关键词", fmt.Sprintf(pre, "mk")+":keyword"),
 			btn("🌐 域名", fmt.Sprintf(pre, "mk")+":domain"),
 			cancel)
-	case "scope":
-		return head + "请选择应用范围：", oneEach(
-			btn("💬 消息内容", fmt.Sprintf(pre, "ms")+":message"),
-			btn("👤 用户昵称", fmt.Sprintf(pre, "ms")+":nickname"),
-			btn("📝 个人简介", fmt.Sprintf(pre, "ms")+":bio"),
-			cancel)
 	case "action":
-		return head + "请选择处理动作。已配置模块处置时，违规按该模块的选择执行。", oneEach(
+		choices := []tg.InlineButton{
 			btn("✅ 明确放行", fmt.Sprintf(pre, "ma")+":allow"),
 			btn("🔍 JEV 复核", fmt.Sprintf(pre, "ma")+":review"),
-			btn("🗑️ 删除消息", fmt.Sprintf(pre, "ma")+":delete"),
 			btn("🔇 禁言", fmt.Sprintf(pre, "ma")+":mute"),
 			btn("🚫 踢出", fmt.Sprintf(pre, "ma")+":kick"),
-			cancel)
+		}
+		if d.Scope == "message" {
+			choices = append(choices, btn("🗑️ 删除消息", fmt.Sprintf(pre, "ma")+":delete"))
+		}
+		return head + ruleScopeLabel(d.Scope) + "规则。请选择处理动作。已配置模块处置时，违规按该模块的选择执行。", oneEach(append(choices, cancel)...)
 	case "confirm":
 		title := "确认提交规则"
 		if p.RuleOp == "edit" {
@@ -243,7 +242,7 @@ func ruleWizardView(title string, p model.Panel) (string, *tg.InlineKeyboard) {
 				"\n类型：" + ruleKindLabel(r.Kind) + "\n范围：" + ruleScopeLabel(r.Scope) + "\n动作：" + ruleActionLabel(r),
 			oneEach(btn("🗑️ 确认删除", fmt.Sprintf(pre, "dy")), cancel)
 	}
-	return head + "编辑已结束。", oneEach(btn("↩️ 返回规则列表", "nav:"+id+":rules"))
+	return head + "编辑已结束。", oneEach(btn("↩️ 返回", "home:"+id))
 }
 
 func (s *Service) cbModerateRule(ctx context.Context, q *tg.CallbackQuery, privateID int64, mid int, rest string) error {
@@ -267,14 +266,14 @@ func (s *Service) cbModerateRule(ctx context.Context, q *tg.CallbackQuery, priva
 	case "v":
 		return s.showRuleDetail(ctx, uid, privateID, mid, chatID, arg)
 	case "add":
-		return s.startRule(ctx, uid, privateID, mid, chatID, "add", "")
+		return s.startRule(ctx, uid, privateID, mid, chatID, "add", arg)
 	case "on", "off":
 		return s.setRuleEnabled(ctx, q, privateID, mid, chatID, arg, f[0] == "on")
 	case "ed":
 		return s.startRule(ctx, uid, privateID, mid, chatID, "edit", arg)
 	case "del":
 		return s.startRule(ctx, uid, privateID, mid, chatID, "delete", arg)
-	case "keep", "mk", "ms", "ma", "confirm", "dy", "cancel":
+	case "keep", "mk", "ma", "confirm", "dy", "cancel":
 		return s.ruleStep(ctx, uid, privateID, mid, chatID, f[0], arg, val)
 	default:
 		return bad("按钮已失效")
@@ -300,7 +299,7 @@ func (s *Service) showRuleDetail(ctx context.Context, uid, privateID int64, mid 
 		btn("✏️ 编辑", "mr:ed:"+id+":"+r.ID),
 		btn(label, "mr:"+switchAction+":"+id+":"+r.ID),
 	}
-	items = append(items, btn("🗑️ 删除", "mr:del:"+id+":"+r.ID), btn("↩️ 返回规则列表", "nav:"+id+":rules"))
+	items = append(items, btn("🗑️ 删除", "mr:del:"+id+":"+r.ID), btn("↩️ 返回规则列表", "nav:"+id+":rules-"+r.Scope))
 	s.present(ctx, uid, privateID, mid, ruleDetailText(s.chatTitle(chatID), r), oneEach(items...), chatID)
 	return nil
 }
@@ -325,8 +324,12 @@ func (s *Service) setRuleEnabled(ctx context.Context, q *tg.CallbackQuery, priva
 
 // startRule opens a wizard for add, edit or delete after a live permission check.
 func (s *Service) startRule(ctx context.Context, uid, privateID int64, mid int, chatID int64, op, ruleID string) error {
-	if _, err := s.Access(ctx, uid, chatID, "settings"); err != nil {
+	acc, err := s.Access(ctx, uid, chatID, "settings")
+	if err != nil {
 		return err
+	}
+	if acc.Chat.IsChannel() {
+		return denied("频道没有这项群功能")
 	}
 	rules := s.store.Settings(chatID).ModerationRules
 	var draft, orig *model.ModerationRule
@@ -335,7 +338,11 @@ func (s *Service) startRule(ctx context.Context, uid, privateID int64, mid int, 
 		if len(rules) >= maxModerationRules {
 			return bad("规则数量已达上限")
 		}
-		draft = &model.ModerationRule{}
+		if !validRuleChoice(ruleID, "nickname", "bio", "message") {
+			return bad("请从对应功能打开规则列表")
+		}
+		draft = &model.ModerationRule{Scope: ruleID}
+		ruleID = ""
 	default:
 		i, ok := findRule(rules, ruleID)
 		if !ok {
@@ -430,8 +437,8 @@ func (s *Service) ruleStep(ctx context.Context, uid, privateID int64, mid int, c
 			return bad("按钮已失效，请重新开始")
 		}
 		if action == "cancel" {
-			resetRuleState(p)
 			cur = *p
+			resetRuleState(p)
 			return nil
 		}
 		if !time.Now().Before(p.RuleExpiresAt) {
@@ -455,21 +462,12 @@ func (s *Service) ruleStep(ctx context.Context, uid, privateID int64, mid int, c
 				return bad("不支持的规则类型")
 			}
 			d.Kind = val
-			p.RuleStep = "scope"
-		case "ms":
-			if p.RuleStep != "scope" || d == nil || d.Kind == "" {
-				return bad("按钮已失效，请重新开始")
-			}
-			if !validRuleChoice(val, "message", "nickname", "bio") {
-				return bad("不支持的应用范围")
-			}
-			d.Scope = val
 			p.RuleStep = "action"
 		case "ma":
 			if p.RuleStep != "action" || d == nil || d.Scope == "" {
 				return bad("按钮已失效，请重新开始")
 			}
-			if !validRuleChoice(val, "delete", "mute", "kick", "allow", "review") {
+			if (val == "delete" && d.Scope != "message") || !validRuleChoice(val, "delete", "mute", "kick", "allow", "review") {
 				return bad("不支持的处理动作")
 			}
 			d.Mode, d.Action = "direct", val
@@ -491,7 +489,14 @@ func (s *Service) ruleStep(ctx context.Context, uid, privateID int64, mid int, c
 		return bad("规则编辑已过期，请重新开始")
 	}
 	if action == "cancel" {
-		return s.showScreen(ctx, uid, privateID, mid, chatID, "rules")
+		rule := cur.RuleDraft
+		if rule == nil {
+			rule = cur.RuleOrig
+		}
+		if rule == nil {
+			return bad("规则已失效，请重新打开")
+		}
+		return s.showScreen(ctx, uid, privateID, mid, chatID, "rules-"+rule.Scope)
 	}
 	text, kb := ruleWizardView(s.chatTitle(chatID), cur)
 	s.present(ctx, uid, privateID, mid, text, kb, chatID)
@@ -559,7 +564,11 @@ func (s *Service) commitWizard(ctx context.Context, uid, privateID int64, mid in
 	if err != nil {
 		return err
 	}
-	return s.showScreen(ctx, uid, privateID, mid, chatID, "rules")
+	scope := final.Scope
+	if orig != nil {
+		scope = orig.Scope
+	}
+	return s.showScreen(ctx, uid, privateID, mid, chatID, "rules-"+scope)
 }
 
 // applyRuleChange applies one wizard change to the rules as they are now. An

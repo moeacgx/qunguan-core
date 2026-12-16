@@ -267,12 +267,6 @@ func (s *Service) dispatchCallback(ctx context.Context, q *tg.CallbackQuery) err
 		return s.cbVerifyType(ctx, q, privateID, mid, strings.TrimPrefix(data, "vt:"))
 	case strings.HasPrefix(data, "to:"):
 		return s.cbTimeout(ctx, q, privateID, mid, strings.TrimPrefix(data, "to:"))
-	case strings.HasPrefix(data, "og:"):
-		return s.cbOpen(ctx, q, privateID, mid, strings.TrimPrefix(data, "og:"), true)
-	case strings.HasPrefix(data, "cg:"):
-		return s.cbOpen(ctx, q, privateID, mid, strings.TrimPrefix(data, "cg:"), false)
-	case strings.HasPrefix(data, "pm:"):
-		return s.cbPerm(ctx, q, privateID, mid, strings.TrimPrefix(data, "pm:"))
 	case strings.HasPrefix(data, "mr:"):
 		return s.cbModerateRule(ctx, q, privateID, mid, strings.TrimPrefix(data, "mr:"))
 	case strings.HasPrefix(data, "pa:"):
@@ -385,31 +379,4 @@ func (s *Service) cbTimeout(ctx context.Context, q *tg.CallbackQuery, privateID 
 		return err
 	}
 	return s.showScreen(ctx, q.From.ID, privateID, mid, chatID, "verify")
-}
-
-func (s *Service) cbOpen(ctx context.Context, q *tg.CallbackQuery, privateID int64, mid int, rest string, open bool) error {
-	chatID, err := parseChatID(rest)
-	if err != nil {
-		return bad("聊天无效")
-	}
-	if err := s.SetGroupOpen(ctx, q.From.ID, chatID, open); err != nil {
-		return err
-	}
-	return s.showScreen(ctx, q.From.ID, privateID, mid, chatID, "gate")
-}
-
-func (s *Service) cbPerm(ctx context.Context, q *tg.CallbackQuery, privateID int64, mid int, rest string) error {
-	chatID, code, err := splitChatRest(rest)
-	if err != nil {
-		return err
-	}
-	cur, err := s.ChatDetail(ctx, q.From.ID, chatID)
-	if err != nil {
-		return err
-	}
-	perms := permSet(cur.Settings.MemberPerms, code, !permOn(cur.Settings.MemberPerms, code))
-	if err := s.SetMemberPerms(ctx, q.From.ID, chatID, perms); err != nil {
-		return err
-	}
-	return s.showScreen(ctx, q.From.ID, privateID, mid, chatID, "perms")
 }

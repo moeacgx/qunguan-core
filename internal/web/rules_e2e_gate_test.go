@@ -139,7 +139,7 @@ func TestRuleE2E_EveryRuleButtonWorksAndFits(t *testing.T) {
 	}
 	check(prompt)
 	w.say(reX, "按钮检查", prompt.MessageID)
-	for _, label := range []string{"域名", "用户昵称", "禁言"} {
+	for _, label := range []string{"域名", "禁言"} {
 		p := w.panel(reX)
 		check(p)
 		if a := w.click(reX, p.MessageID, w.btn(p, label)); a != "" {

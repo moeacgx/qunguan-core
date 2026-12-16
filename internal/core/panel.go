@@ -125,7 +125,7 @@ func (s *Service) showScreen(ctx context.Context, userID, privateChat int64, mes
 
 func groupOnly(screen string) bool {
 	switch screen {
-	case "verify", "welcome", "nick", "bio", "speech", "gate", "perms", "member", "joinreq":
+	case "verify", "welcome", "nick", "bio", "speech", "rules-message", "rules-nickname", "rules-bio", "joinreq":
 		return true
 	default:
 		return false
@@ -136,7 +136,7 @@ func groupOnly(screen string) bool {
 // Anything else is rejected instead of being rendered as a home screen.
 var panelScreens = map[string]struct{}{
 	"home": {}, "verify": {}, "welcome": {}, "keyword": {}, "ad": {},
-	"nick": {}, "bio": {}, "speech": {}, "gate": {}, "perms": {}, "member": {}, "rules": {},
+	"nick": {}, "bio": {}, "speech": {}, "rules-message": {}, "rules-nickname": {}, "rules-bio": {},
 	"joinreq": {},
 }
 
@@ -186,38 +186,16 @@ func (s *Service) renderScreen(acc Access, screen string) (string, *tg.InlineKey
 		return body, two(toggle, penaltyButton(id, model.PenaltyAd, st), back)
 	case "nick":
 		body := head + "\n\n昵称检查：" + onOff(st.NicknameEnabled) + "\n没有昵称或接口失败时跳过。"
-		return body, two(btn(toggleText(st.NicknameEnabled, "🪪 昵称检查"), "tg:"+id+":nick"), penaltyButton(id, model.PenaltyNickname, st), back)
+		return body, two(btn(toggleText(st.NicknameEnabled, "🪪 昵称检查"), "tg:"+id+":nick"), penaltyButton(id, model.PenaltyNickname, st), btn("📋 检查规则", "nav:"+id+":rules-nickname"), back)
 	case "bio":
 		body := head + "\n\n简介检查：" + onOff(st.BioEnabled) + "\n拿不到简介就跳过，不会当成违规。"
-		return body, two(btn(toggleText(st.BioEnabled, "📝 简介检查"), "tg:"+id+":bio"), penaltyButton(id, model.PenaltyBio, st), back)
+		return body, two(btn(toggleText(st.BioEnabled, "📝 简介检查"), "tg:"+id+":bio"), penaltyButton(id, model.PenaltyBio, st), btn("📋 检查规则", "nav:"+id+":rules-bio"), back)
 	case "speech":
 		body := head + "\n\n发言检查：" + onOff(st.MessageCheckEnabled) + "\n仅在明确违规时执行处置。"
-		return body, two(btn(toggleText(st.MessageCheckEnabled, "💬 发言检查"), "tg:"+id+":speech"), penaltyButton(id, model.PenaltyMessage, st), back)
-	case "gate":
-		state := "开启"
-		if st.GroupClosed {
-			state = "已关闭，恢复时会用关闭前保存的成员权限"
-		}
-		body := head + "\n\n群状态：" + state
-		return body, two(
-			btn("🔒 关闭群发言", "cg:"+id),
-			btn("🔓 恢复关闭前权限", "og:"+id),
-			back,
-		)
-	case "perms":
-		body := head + "\n\n成员权限。关闭群期间只保存，重新开启才生效。"
-		items := []tg.InlineButton{}
-		for _, f := range permFields {
-			on := permOn(st.MemberPerms, f.code)
-			items = append(items, btn(markIcon(on, f.icon, f.label), "pm:"+id+":"+f.code))
-		}
-		items = append(items, back)
-		return body, two(items...)
-	case "member":
-		body := head + "\n\n在群里回复对方后发送 /mute、/unmute 或 /kick。也可以 /mute 用户ID 分钟。\n管理页可以按用户 ID 操作。这里不放不会执行的按钮。"
-		return body, two(back)
-	case "rules":
-		return s.renderRulesScreen(head, id, st, back)
+		return body, two(btn(toggleText(st.MessageCheckEnabled, "💬 发言检查"), "tg:"+id+":speech"), penaltyButton(id, model.PenaltyMessage, st), btn("📋 检查规则", "nav:"+id+":rules-message"), back)
+	case "rules-message", "rules-nickname", "rules-bio":
+		scope := strings.TrimPrefix(screen, "rules-")
+		return s.renderRulesScreen(head, id, st, scope)
 	case "joinreq":
 		return renderJoinReqScreen(head, id, st.JoinRequestScreening, back)
 	default:
@@ -228,7 +206,7 @@ func (s *Service) renderScreen(acc Access, screen string) (string, *tg.InlineKey
 func (s *Service) home(acc Access, st model.Settings) (string, *tg.InlineKeyboard) {
 	id := itoa(acc.Chat.ID)
 	if acc.Chat.IsChannel() {
-		text := s.head(acc, st) + fmt.Sprintf("\n\n关键词：%s（%d）\n广告识别：%s\n频道不提供入群验证、欢迎、禁言、踢人、开关群或昵称检查。",
+		text := s.head(acc, st) + fmt.Sprintf("\n\n关键词：%s（%d）\n广告识别：%s",
 			onOff(st.KeywordEnabled), len(st.Keywords), onOff(st.AdEnabled))
 		return text, two(
 			btn("🔑 关键词", "nav:"+id+":keyword"),
@@ -237,10 +215,10 @@ func (s *Service) home(acc Access, st model.Settings) (string, *tg.InlineKeyboar
 			btn("↩️ 返回", "list"),
 		)
 	}
-	text := s.head(acc, st) + fmt.Sprintf("\n\n验证：%s（%s）\n欢迎：%s\n关键词：%s（%d）\n广告：%s\n昵称：%s\n简介：%s\n发言检查：%s\n群状态：%s\n规则：%d",
+	text := s.head(acc, st) + fmt.Sprintf("\n\n验证：%s（%s）\n欢迎：%s\n关键词：%s（%d）\n广告：%s\n昵称：%s\n简介：%s\n发言检查：%s",
 		onOff(st.VerifyEnabled), verifyLabel(st.VerifyType), onOff(st.WelcomeEnabled),
 		onOff(st.KeywordEnabled), len(st.Keywords), onOff(st.AdEnabled),
-		onOff(st.NicknameEnabled), onOff(st.BioEnabled), onOff(st.MessageCheckEnabled), openLabel(st.GroupClosed), len(st.ModerationRules))
+		onOff(st.NicknameEnabled), onOff(st.BioEnabled), onOff(st.MessageCheckEnabled))
 	return text, two(
 		btn("🛡️ 入群验证", "nav:"+id+":verify"),
 		btn("👋 欢迎语", "nav:"+id+":welcome"),
@@ -249,11 +227,7 @@ func (s *Service) home(acc Access, st model.Settings) (string, *tg.InlineKeyboar
 		btn("🪪 昵称检查", "nav:"+id+":nick"),
 		btn("📝 简介检查", "nav:"+id+":bio"),
 		btn("💬 发言检查", "nav:"+id+":speech"),
-		btn("🔒 开关群", "nav:"+id+":gate"),
-		btn("⚙️ 群权限", "nav:"+id+":perms"),
-		btn("📋 自定义规则", "nav:"+id+":rules"),
 		btn("📨 入群申请审核", "nav:"+id+":joinreq"),
-		btn("👤 成员处理", "nav:"+id+":member"),
 		btn("🔄 切换群组", "list"),
 		btn("↩️ 返回", "list"),
 	)
@@ -333,82 +307,6 @@ func qaState(st model.Settings) string {
 		return "未配置，开启后也不会误拦"
 	}
 	return "已配置"
-}
-
-func openLabel(closed bool) string {
-	if closed {
-		return "关闭"
-	}
-	return "开启"
-}
-
-type permField struct{ code, label, icon string }
-
-var permFields = []permField{
-	{"sm", "发言", "💬"}, {"ph", "图片", "🖼️"}, {"vi", "视频", "🎬"}, {"do", "文件", "📎"},
-	{"au", "音频", "🎵"}, {"vo", "语音", "🎤"}, {"ot", "贴纸", "🏷️"}, {"po", "投票", "📊"},
-	{"wp", "链接预览", "🔗"}, {"in", "邀请", "👥"}, {"pi", "置顶", "📌"}, {"ci", "改资料", "ℹ️"},
-}
-
-func permOn(p model.Permissions, code string) bool {
-	switch code {
-	case "sm":
-		return p.CanSendMessages
-	case "ph":
-		return p.CanSendPhotos
-	case "vi":
-		return p.CanSendVideos
-	case "do":
-		return p.CanSendDocuments
-	case "au":
-		return p.CanSendAudios
-	case "vo":
-		return p.CanSendVoiceNotes
-	case "ot":
-		return p.CanSendOtherMessages
-	case "po":
-		return p.CanSendPolls
-	case "wp":
-		return p.CanAddWebPagePreviews
-	case "in":
-		return p.CanInviteUsers
-	case "pi":
-		return p.CanPinMessages
-	case "ci":
-		return p.CanChangeInfo
-	default:
-		return false
-	}
-}
-
-func permSet(p model.Permissions, code string, on bool) model.Permissions {
-	switch code {
-	case "sm":
-		p.CanSendMessages = on
-	case "ph":
-		p.CanSendPhotos = on
-	case "vi":
-		p.CanSendVideos = on
-	case "do":
-		p.CanSendDocuments = on
-	case "au":
-		p.CanSendAudios = on
-	case "vo":
-		p.CanSendVoiceNotes = on
-	case "ot":
-		p.CanSendOtherMessages = on
-	case "po":
-		p.CanSendPolls = on
-	case "wp":
-		p.CanAddWebPagePreviews = on
-	case "in":
-		p.CanInviteUsers = on
-	case "pi":
-		p.CanPinMessages = on
-	case "ci":
-		p.CanChangeInfo = on
-	}
-	return p
 }
 
 func parseChatID(s string) (int64, error) {

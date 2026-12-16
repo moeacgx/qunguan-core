@@ -51,6 +51,7 @@ func New(svc *core.Service, local bool, owner int64) http.Handler {
 	mux.HandleFunc("POST /api/chats/{id}/mute", s.mute)
 	mux.HandleFunc("POST /api/chats/{id}/unmute", s.unmute)
 	mux.HandleFunc("POST /api/chats/{id}/kick", s.kick)
+	mux.HandleFunc("POST /api/chats/{id}/ban", s.ban)
 	mux.HandleFunc("POST /api/chats/{id}/open", s.open)
 	mux.HandleFunc("POST /api/chats/{id}/close", s.close)
 	mux.HandleFunc("PUT /api/chats/{id}/perms", s.perms)
@@ -487,6 +488,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) mute(w http.ResponseWriter, r *http.Request)   { s.punish(w, r, "mute") }
 func (s *Server) unmute(w http.ResponseWriter, r *http.Request) { s.punish(w, r, "unmute") }
+func (s *Server) ban(w http.ResponseWriter, r *http.Request)    { s.punish(w, r, "ban") }
 func (s *Server) kick(w http.ResponseWriter, r *http.Request)   { s.punish(w, r, "kick") }
 
 func (s *Server) punish(w http.ResponseWriter, r *http.Request, kind string) {
@@ -508,6 +510,8 @@ func (s *Server) punish(w http.ResponseWriter, r *http.Request, kind string) {
 		err = s.svc.Mute(r.Context(), u.ID, id, body.Target, body.Minutes)
 	case "unmute":
 		err = s.svc.Unmute(r.Context(), u.ID, id, body.Target)
+	case "ban":
+		err = s.svc.Ban(r.Context(), u.ID, id, body.Target)
 	case "kick":
 		err = s.svc.Kick(r.Context(), u.ID, id, body.Target)
 	}

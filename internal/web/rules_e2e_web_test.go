@@ -42,7 +42,7 @@ func TestRuleE2E_WebPutRulesVisibleInPrivateAndReadBack(t *testing.T) {
 
 	// The private chat shows what the Web page wrote, and can open one by ID.
 	page := w.rulesPage(reX, reG1)
-	if !strings.Contains(page.Text, "加群领奖") || !strings.Contains(page.Text, "bad.example") {
+	if !strings.Contains(page.Text, "加群领奖") || strings.Contains(page.Text, "bad.example") {
 		t.Fatalf("private page does not show web rules: %s", page.Text)
 	}
 	detail := w.openDetail(reX, page, "加群领奖")
@@ -50,7 +50,7 @@ func TestRuleE2E_WebPutRulesVisibleInPrivateAndReadBack(t *testing.T) {
 		t.Fatalf("detail: %s", detail.Text)
 	}
 	// 复核规则也可在私聊编辑、停用和删除。
-	page = w.rulesPage(reX, reG1)
+	page = w.rulesFor(reX, reG1, "简介检查")
 	review := w.openDetail(reX, page, "bad.example")
 	if _, ok := dataOf(review.Markup, "编辑"); !ok {
 		t.Fatalf("复核规则缺少编辑入口: %+v", review.Markup)

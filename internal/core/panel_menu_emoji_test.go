@@ -43,18 +43,14 @@ func TestPrivatePanelOutgoingMenusUseConsistentEmoji(t *testing.T) {
 		{"🛡️ 入群验证", "👋 欢迎语"},
 		{"🔑 关键词", "🚫 广告识别"},
 		{"🪪 昵称检查", "📝 简介检查"},
-		{"💬 发言检查", "🔒 开关群"},
-		{"⚙️ 群权限", "📋 自定义规则"},
-		{"📨 入群申请审核", "👤 成员处理"},
+		{"💬 发言检查", "📨 入群申请审核"},
 		{"🔄 切换群组", "↩️ 返回"},
 	})
 	assertMenuCallbacks(t, home.Markup, [][]string{
 		{"nav:-1005001:verify", "nav:-1005001:welcome"},
 		{"nav:-1005001:keyword", "nav:-1005001:ad"},
 		{"nav:-1005001:nick", "nav:-1005001:bio"},
-		{"nav:-1005001:speech", "nav:-1005001:gate"},
-		{"nav:-1005001:perms", "nav:-1005001:rules"},
-		{"nav:-1005001:joinreq", "nav:-1005001:member"},
+		{"nav:-1005001:speech", "nav:-1005001:joinreq"},
 		{"list", "list"},
 	})
 	assertBound(t, home.Markup, i5G1)
@@ -108,17 +104,8 @@ func TestPrivatePanelSubmenuActionsUseEmojiWithoutChangingCallbacks(t *testing.T
 		assertMenuButton(t, page.Markup, "↩️ 返回", "home:-1005001")
 	}
 
-	gate := show("gate")
-	assertMenuButton(t, gate.Markup, "🔒 关闭群发言", "cg:-1005001")
-	assertMenuButton(t, gate.Markup, "🔓 恢复关闭前权限", "og:-1005001")
-	assertMenuButton(t, gate.Markup, "↩️ 返回", "home:-1005001")
-
-	perms := show("perms")
-	assertMenuButton(t, perms.Markup, "● 发言", "pm:-1005001:sm")
-	assertMenuButton(t, perms.Markup, "↩️ 返回", "home:-1005001")
-
-	member := show("member")
-	assertMenuButton(t, member.Markup, "↩️ 返回", "home:-1005001")
+	speech := show("speech")
+	assertMenuButton(t, speech.Markup, "📋 检查规则", "nav:-1005001:rules-message")
 
 	if _, err := world.st.UpdateSettings(i5G1, func(st *model.Settings) error {
 		st.ModerationRules = []model.ModerationRule{{ID: "emoji-rule", Kind: "domain", Pattern: "example.com", Scope: "message", Mode: "direct", Action: "delete"}}
@@ -126,16 +113,16 @@ func TestPrivatePanelSubmenuActionsUseEmojiWithoutChangingCallbacks(t *testing.T
 	}); err != nil {
 		t.Fatalf("seed moderation rule: %v", err)
 	}
-	rules := show("rules")
+	rules := show("rules-message")
 	assertMenuButton(t, rules.Markup, "📋 1. 域名 example.com", "mr:v:-1005001:emoji-rule")
-	assertMenuButton(t, rules.Markup, "➕ 新增规则", "mr:add:-1005001")
-	assertMenuButton(t, rules.Markup, "↩️ 返回", "home:-1005001")
+	assertMenuButton(t, rules.Markup, "➕ 新增规则", "mr:add:-1005001:message")
+	assertMenuButton(t, rules.Markup, "↩️ 返回", "nav:-1005001:speech")
 
 	world.click(i5A, i5A, rules.MessageID, "mr:v:-1005001:emoji-rule")
 	detail := world.panel(i5A)
 	assertMenuButton(t, detail.Markup, "✏️ 编辑", "mr:ed:-1005001:emoji-rule")
 	assertMenuButton(t, detail.Markup, "🗑️ 删除", "mr:del:-1005001:emoji-rule")
-	assertMenuButton(t, detail.Markup, "↩️ 返回规则列表", "nav:-1005001:rules")
+	assertMenuButton(t, detail.Markup, "↩️ 返回规则列表", "nav:-1005001:rules-message")
 	world.click(i5A, i5A, detail.MessageID, "mr:ed:-1005001:emoji-rule")
 	edit := world.panel(i5A)
 	assertMenuButtonPrefix(t, edit.Markup, "⏭️ 保持当前内容", "mr:keep:-1005001:")

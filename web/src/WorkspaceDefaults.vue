@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref } from "vue";
 import WorkspaceIcon from "./WorkspaceIcon.vue";
 import { copyRules, rulePatch } from "./rule-baseline.js";
+import CheckRules from "./CheckRules.vue";
 import ModulePenalties from "./ModulePenalties.vue";
 import JoinRequestScreening from "./JoinRequestScreening.vue";
 import { copyPenalties, penaltyDraft, penaltyPatch, penaltyErrors, joinDraft, joinPatch, joinError, saveFailure } from "./penalty-baseline.js";
@@ -26,9 +27,6 @@ const readingConflictRules = ref(false);
 const feedback = ref(null);
 const keyword = ref("");
 const answer = ref("");
-const newRuleKeys = new WeakMap();
-let ruleSequence = 0;
-
 const verificationTypes = [
   ["image", "图片"], ["grid", "网格"], ["math", "算术"], ["qa", "问答"],
 ];
@@ -39,12 +37,6 @@ const switches = [
   ["bio_enabled", "简介检查", "获取不到简介时跳过。", "bio"],
   ["message_check_enabled", "发言检查", "对群消息启用内容判断。", "message"],
 ];
-
-function ruleKey(rule) {
-  if (rule.id) return rule.id;
-  if (!newRuleKeys.has(rule)) newRuleKeys.set(rule, ++ruleSequence);
-  return newRuleKeys.get(rule);
-}
 
 function snapshot() {
   return {
@@ -260,6 +252,7 @@ onMounted(loadDefaults);
 
         <section v-for="[key, label, hint, scope] in switches.slice(2)" :key="key" class="ow-panel ow-form-panel">
           <label class="ow-toggle"><span><strong>{{ label }}</strong><small>{{ hint }}</small></span><input type="checkbox" v-model="defaults[key]" /></label>
+          <CheckRules :rules="defaults.moderation_rules" :scope="scope" :disabled="saving" :penalty="penalties[scope].action" />
           <ModulePenalties :modules="[scope]" :draft="penalties" :baseline="penaltyBaseline" :form="defaults" :errors="penaltyFieldErrors" :disabled="saving" :bot-can-restrict="null" />
         </section>
 
@@ -268,22 +261,6 @@ onMounted(loadDefaults);
           <JoinRequestScreening :draft="joinScreening" :error="joinFieldError" :disabled="saving" chat-type="" :bot-can-invite="null" />
         </section>
 
-        <section class="ow-panel ow-form-panel" aria-labelledby="ow-rules-title">
-          <div class="ow-section-heading"><span class="ow-icon-tile"><WorkspaceIcon name="system" /></span><div><h2 id="ow-rules-title">本地硬规则</h2><p>匹配后直接处理，或交给 JEV 复核。</p></div></div>
-          <p v-if="!defaults.moderation_rules.length" class="ow-muted">尚未添加本地规则。</p>
-          <div v-for="(rule, index) in defaults.moderation_rules" :key="ruleKey(rule)" class="ow-rule">
-            <div class="ow-rule-heading"><strong>规则 {{ index + 1 }}</strong><button type="button" class="ow-button ow-icon-button" :aria-label="`移除规则 ${index + 1}`" @click="defaults.moderation_rules.splice(index, 1)"><WorkspaceIcon name="close" /></button></div>
-            <label><input type="checkbox" v-model="rule.disabled" /> 停用</label>
-            <label class="ow-field"><span>匹配内容</span><input type="text" v-model="rule.pattern" maxlength="128" required /></label>
-            <div class="ow-field-grid">
-              <label class="ow-field"><span>类型</span><select v-model="rule.kind"><option value="keyword">关键词</option><option value="domain">域名</option></select></label>
-              <label class="ow-field"><span>检查范围</span><select v-model="rule.scope"><option value="message">发言</option><option value="nickname">昵称</option><option value="bio">简介</option></select></label>
-              <label class="ow-field"><span>处理方式</span><select v-model="rule.mode" @change="rule.action = rule.mode === 'review' ? '' : 'mute'"><option value="direct">命中即处理</option><option value="review">JEV 复核</option></select></label>
-              <label v-if="rule.mode === 'direct'" class="ow-field"><span>处罚</span><select v-model="rule.action"><option value="allow">明确放行</option><option value="delete">删除</option><option value="mute">限制发言</option><option value="kick">踢出</option></select></label>
-            </div>
-          </div>
-          <button type="button" class="ow-button" :disabled="defaults.moderation_rules.length >= 200" @click="defaults.moderation_rules.push({ id: '', kind: 'keyword', pattern: '', scope: 'message', mode: 'direct', action: 'mute' })"><WorkspaceIcon name="plus" /> 添加规则</button>
-        </section>
       </div>
 
       <div class="ow-save-strip">

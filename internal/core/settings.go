@@ -50,7 +50,7 @@ func sameRules(a, b []model.ModerationRule) bool {
 }
 
 func (p SettingsPatch) groupOnly() bool {
-	return p.JEVModel != nil || p.WelcomeEnabled != nil || p.WelcomeText != nil || p.VerifyEnabled != nil ||
+	return p.ModerationRules != nil || p.JEVModel != nil || p.WelcomeEnabled != nil || p.WelcomeText != nil || p.VerifyEnabled != nil ||
 		p.VerifyType != nil || p.VerifyTimeoutSec != nil || p.VerifyFailAction != nil ||
 		p.QAQuestion != nil || p.QAAnswers != nil || p.NicknameEnabled != nil ||
 		p.BioEnabled != nil || p.MessageCheckEnabled != nil || p.Policy.touchesPolicy()
@@ -243,6 +243,14 @@ func clampMuteMinutes(minutes int) int {
 }
 
 func (s *Service) Kick(ctx context.Context, actor, chatID, target int64) error {
+	return s.removeMember(ctx, actor, chatID, target, true)
+}
+
+func (s *Service) Ban(ctx context.Context, actor, chatID, target int64) error {
+	return s.removeMember(ctx, actor, chatID, target, false)
+}
+
+func (s *Service) removeMember(ctx context.Context, actor, chatID, target int64, allowRejoin bool) error {
 	acc, err := s.Access(ctx, actor, chatID, "restrict")
 	if err != nil {
 		return err
@@ -251,7 +259,14 @@ func (s *Service) Kick(ctx context.Context, actor, chatID, target int64) error {
 		return err
 	}
 	if err := s.tg.BanChatMember(ctx, chatID, target); err != nil {
-		return bad("踢出接口失败，没有改用其他处罚")
+		if allowRejoin {
+			return bad("踢出接口失败，没有改用其他处罚")
+		}
+		return bad("封禁失败，请检查机器人权限")
+	}
+	if !allowRejoin {
+		s.modlog(chatID, target, "ban", "punished_ban", fmt.Sprintf("操作者 %d", actor))
+		return nil
 	}
 	if err := s.tg.UnbanChatMember(ctx, chatID, target); err != nil {
 		s.modlog(chatID, target, "kick", "punished_kick", "已封禁但解除封禁失败，对方暂时不能重新加入")

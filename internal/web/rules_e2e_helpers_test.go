@@ -389,17 +389,15 @@ func rule(kind, pattern, scope, action string) map[string]any {
 	return map[string]any{"kind": kind, "pattern": pattern, "scope": scope, "mode": "direct", "action": action}
 }
 
-// rulesPage walks /start -> choose group -> 自定义规则 as a real private chat.
 func (w *reWorld) rulesPage(user, chat int64) reMsg {
+	return w.rulesFor(user, chat, "发言检查")
+}
+
+func (w *reWorld) rulesFor(user, chat int64, label string) reMsg {
 	w.t.Helper()
-	w.say(user, "/start", 0)
-	p := w.panel(user)
-	if a := w.click(user, p.MessageID, "sel:"+strconv.FormatInt(chat, 10)); a != "" {
-		w.t.Fatalf("select group refused: %s", a)
-	}
-	p = w.panel(user)
-	if a := w.click(user, p.MessageID, w.btn(p, "自定义规则")); a != "" {
-		w.t.Fatalf("open rules refused: %s", a)
+	page := w.openPolicyPage(user, chat, label)
+	if a := w.press(user, page, "检查规则"); a != "" {
+		w.t.Fatalf("打开%s的规则失败：%s", label, a)
 	}
 	return w.panel(user)
 }
@@ -413,12 +411,12 @@ func (w *reWorld) startAdd(user int64, page reMsg) reMsg {
 	return w.panel(user)
 }
 
-// fillAdd replies the pattern and picks kind, scope and action by their labels.
+// fillAdd replies the pattern and picks kind and action by their labels.
 // It returns the confirmation screen without confirming.
-func (w *reWorld) fillAdd(user int64, prompt reMsg, pattern, kind, scope, action string) reMsg {
+func (w *reWorld) fillAdd(user int64, prompt reMsg, pattern, kind, action string) reMsg {
 	w.t.Helper()
 	w.say(user, pattern, prompt.MessageID)
-	for _, label := range []string{kind, scope, action} {
+	for _, label := range []string{kind, action} {
 		p := w.panel(user)
 		if a := w.click(user, p.MessageID, w.btn(p, label)); a != "" {
 			w.t.Fatalf("choose %s refused: %s", label, a)

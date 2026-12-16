@@ -68,7 +68,7 @@ func TestRuleE2E_OldButtonsStopWorking(t *testing.T) {
 	prompt = w.startAdd(reX, page)
 	w.say(reX, "第一份", prompt.MessageID)
 	oldKind := w.btn(w.panel(reX), "域名")
-	if a := w.click(reX, prompt.MessageID, "mr:add:"+ids(reG1)); a != "" {
+	if a := w.click(reX, prompt.MessageID, "mr:add:"+ids(reG1)+":message"); a != "" {
 		t.Fatalf("restart refused: %s", a)
 	}
 	w.mustRefuse(w.click(reX, prompt.MessageID, oldKind), "a button of the replaced wizard")
@@ -94,7 +94,7 @@ func TestRuleE2E_OldButtonsStopWorking(t *testing.T) {
 	w.say(reY, "/start", 0)
 	yMsg := w.panel(reY)
 	w.mustRefuse(w.click(reY, yMsg.MessageID, "mr:confirm:"+ids(reG1)+":"+sess), "another admin using my session token")
-	w.mustRefuse(w.click(reX, confirm.MessageID, "mr:add:"+ids(reG2)), "adding a rule to a group I do not manage")
+	w.mustRefuse(w.click(reX, confirm.MessageID, "mr:add:"+ids(reG2)+":message"), "adding a rule to a group I do not manage")
 	if n := len(w.webRules(reY, reG2)); n != g2Before {
 		t.Fatalf("group B changed: %d -> %d", g2Before, n)
 	}

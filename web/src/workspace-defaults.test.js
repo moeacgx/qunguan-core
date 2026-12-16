@@ -11,6 +11,7 @@ const { descriptor } = parse(source, { filename });
 const script = compileScript(descriptor, { id: filename }).content
   .replace('"vue"', JSON.stringify(import.meta.resolve("vue")))
   .replace('"./WorkspaceIcon.vue"', '"data:text/javascript,export default {}"')
+  .replace('"./CheckRules.vue"', '"data:text/javascript,export default {}"')
   .replace('"./ModulePenalties.vue"', '"data:text/javascript,export default {}"')
   .replace('"./JoinRequestScreening.vue"', '"data:text/javascript,export default {}"')
   .replace('"./penalty-baseline.js"', JSON.stringify(new URL("./penalty-baseline.js", import.meta.url)))

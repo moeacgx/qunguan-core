@@ -13,7 +13,7 @@ func (w *reWorld) toConfirm(user, chat int64, pattern string) reMsg {
 	w.t.Helper()
 	page := w.rulesPage(user, chat)
 	prompt := w.startAdd(user, page)
-	return w.fillAdd(user, prompt, pattern, "关键词", "消息内容", "删除消息")
+	return w.fillAdd(user, prompt, pattern, "关键词", "删除消息")
 }
 
 func (w *reWorld) noRules(chat int64, why string) {

@@ -120,7 +120,7 @@ func TestRuleE2E_StepButtonCannotRenewADraftThatExpiredDuringAccess(t *testing.T
 	if a := <-ans; !strings.Contains(a, "过期") {
 		t.Fatalf("answer %q", a)
 	}
-	if !w.wizardGone(reX) || w.sentSince(mark, "请选择应用范围") {
+	if !w.wizardGone(reX) || w.sentSince(mark, "请选择处理动作") {
 		t.Fatalf("an expired draft moved to the next step or was renewed: %+v", w.panelState(reX))
 	}
 }
