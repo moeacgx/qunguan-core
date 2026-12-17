@@ -212,7 +212,7 @@ func (m *menuQueue) offer(ctx context.Context, s *Service, u tg.Update) bool {
 		}
 	}
 	m.seen[q.ID] = now
-	text := "已收到"
+	var text string
 	id := q.From.ID
 	switch {
 	case id <= 0 || q.Message == nil || q.Message.Chat.Type != "private" || q.Message.Chat.ID != id || q.Message.MessageID <= 0 || q.Message.Date <= 0 || !strings.HasPrefix(q.Data, "p:") || len(q.Data) > 64:
@@ -232,7 +232,7 @@ func (m *menuQueue) offer(ctx context.Context, s *Service, u tg.Update) bool {
 	m.wg.Go(func() {
 		ack, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
-		if err := s.tg.AnswerCallbackQuery(ack, q.ID, text, text != "已收到"); err != nil {
+		if err := s.tg.AnswerCallbackQuery(ack, q.ID, text, text != ""); err != nil {
 			slog.Warn("按钮回执失败", "id", q.ID, "err", err)
 		}
 	})
