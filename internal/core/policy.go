@@ -53,13 +53,15 @@ func joinRequestConflict() error {
 
 // JoinRequestScreeningPatch carries only the fields the caller changed.
 type JoinRequestScreeningPatch struct {
-	Enabled       *bool `json:"enabled"`
-	CheckNickname *bool `json:"check_nickname"`
-	CheckBio      *bool `json:"check_bio"`
+	NicknameDirectOnly *bool `json:"nickname_direct_only"`
+	BioDirectOnly      *bool `json:"bio_direct_only"`
+	Enabled            *bool `json:"enabled"`
+	CheckNickname      *bool `json:"check_nickname"`
+	CheckBio           *bool `json:"check_bio"`
 }
 
 func (p JoinRequestScreeningPatch) empty() bool {
-	return p.Enabled == nil && p.CheckNickname == nil && p.CheckBio == nil
+	return p.Enabled == nil && p.CheckNickname == nil && p.CheckBio == nil && p.NicknameDirectOnly == nil && p.BioDirectOnly == nil
 }
 
 // PolicyPatch is the penalties / join-request part of a settings or global
@@ -181,6 +183,12 @@ func mergeJoinRequestScreening(cur model.JoinRequestScreening, patch *JoinReques
 	}
 	if patch.CheckBio != nil {
 		next.CheckBio = *patch.CheckBio
+	}
+	if patch.NicknameDirectOnly != nil {
+		next.NicknameDirectOnly = *patch.NicknameDirectOnly
+	}
+	if patch.BioDirectOnly != nil {
+		next.BioDirectOnly = *patch.BioDirectOnly
 	}
 	if err := ValidateJoinRequestScreening(next); err != nil {
 		return cur, err

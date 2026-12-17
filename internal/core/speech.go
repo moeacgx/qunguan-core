@@ -14,6 +14,9 @@ import (
 )
 
 func validateSpeech(value model.SpeechChecks) (model.SpeechChecks, error) {
+	if !validMessageMode(value.MessageMode) {
+		return value, bad("消息检查方式无效")
+	}
 	if value.RequireChannel > 0 {
 		return value, bad("订阅频道需填写负数频道 ID，0 表示关闭")
 	}
@@ -33,7 +36,7 @@ func validateSpeech(value model.SpeechChecks) (model.SpeechChecks, error) {
 }
 
 func sameSpeech(a, b model.SpeechChecks) bool {
-	return a.ProfileChecks == b.ProfileChecks && a.RequireChannel == b.RequireChannel &&
+	return a.SpeechContent == b.SpeechContent && a.RequireChannel == b.RequireChannel &&
 		a.ReminderDeleteSec == b.ReminderDeleteSec && slices.Equal(a.NicknameWords, b.NicknameWords)
 }
 
@@ -114,19 +117,22 @@ func renderSpeech(head, id string, st model.Settings, back tg.InlineButton) (str
 	checks := st.SpeechChecks
 	suffix := ":" + speechFingerprint(checks)
 	prefix := "sc:" + id + ":"
-	body := menuBody(head, "成员发言时，检查消息和已选资料。读取不到个人简介时跳过该项。", st.MessageCheckEnabled)
-	active := []string{"消息"}
+	body := menuBody(head, "直接规则优先。选「直接＋JEV」时，无直接命中再交给模型。简介缺失时跳过。", st.MessageCheckEnabled)
+	var active []string
 	for _, item := range []struct {
 		enabled bool
 		label   string
 	}{
-		{st.RequireAvatar, "头像"}, {st.RequireUsername, "用户名"}, {checks.CheckNickname, "昵称"}, {checks.CheckBio, "个人简介"}, {checks.RequireChannel != 0, "频道订阅"},
+		{messageMode(st) != checkOff, "消息"}, {st.RequireAvatar, "头像"}, {st.RequireUsername, "用户名"}, {checks.CheckNickname, "昵称"}, {checks.CheckBio, "个人简介"}, {checks.RequireChannel != 0, "频道订阅"},
 	} {
 		if item.enabled {
 			active = append(active, item.label)
 		}
 	}
 	if st.MessageCheckEnabled {
+		if len(active) == 0 {
+			active = append(active, "未选常规检查项")
+		}
 		body += "\n<b>生效项：</b>" + strings.Join(active, "、")
 	} else {
 		body += "\n本页已暂停，保留下方选择。"
@@ -139,14 +145,12 @@ func renderSpeech(head, id string, st model.Settings, back tg.InlineButton) (str
 	if checks.RequireChannel != 0 {
 		body += "\n<b>须订阅频道：</b>" + itoa(checks.RequireChannel)
 	}
-	field := func(label, key string, on bool) []tg.InlineButton {
-		return switchRow(id, label, on, prefix+key+":1"+suffix, prefix+key+":0"+suffix)
-	}
 	return body, keyboard(statusRow(id, "speech", st.MessageCheckEnabled),
+		modeRow(id, "消息", messageMode(st), prefix+"message:", suffix),
+		modeRow(id, "昵称", profileMode(checks.CheckNickname, checks.NicknameDirectOnly), prefix+"nick:", suffix),
+		modeRow(id, "个人简介", profileMode(checks.CheckBio, checks.BioDirectOnly), prefix+"bio:", suffix),
 		toggleRow(id, "必须有头像", "avatar", st.RequireAvatar),
 		toggleRow(id, "必须有用户名", "username", st.RequireUsername),
-		field("检查昵称", "nick", checks.CheckNickname),
-		field("检查个人简介", "bio", checks.CheckBio),
 		row(btn(mark(checks.RequireChannel != 0, "📢 订阅频道"), prefix+"channel:input"+suffix), rulesButton(id, "speech")),
 		row(penaltiesButton(id, "speech"), btn("♻️ 提醒时长", prefix+"delete:input"+suffix)),
 		row(back),
@@ -165,28 +169,28 @@ func (s *Service) cbSpeechChecks(ctx context.Context, q *tg.CallbackQuery, priva
 	if err := s.policyTarget(q, privateID, mid, chatID); err != nil {
 		return err
 	}
-	if _, err := s.Access(ctx, q.From.ID, chatID, "settings"); err != nil {
-		return err
-	}
-	if p[1] == "last" {
-		return bad("该按钮已失效，请重新打开发言检查")
-	}
 	expected := s.store.Settings(chatID).SpeechChecks
 	if speechFingerprint(expected) != p[3] {
 		return settingsConflict()
 	}
 	next := expected
 	switch p[1] {
-	case "nick", "bio":
-		if p[2] != "0" && p[2] != "1" {
-			return bad("按钮无效")
+	case "message", "nick", "bio":
+		if !validCheckMode(p[2]) {
+			return bad("检查方式无效")
 		}
-		if p[1] == "nick" {
-			next.CheckNickname = p[2] == "1"
-		} else {
-			next.CheckBio = p[2] == "1"
+		switch p[1] {
+		case "message":
+			next.MessageMode = p[2]
+		case "nick":
+			next.CheckNickname, next.NicknameDirectOnly = p[2] != checkOff, p[2] == checkDirect
+		case "bio":
+			next.CheckBio, next.BioDirectOnly = p[2] != checkOff, p[2] == checkDirect
 		}
 	case "channel", "words", "delete":
+		if _, err := s.Access(ctx, q.From.ID, chatID, "settings"); err != nil {
+			return err
+		}
 		raw, _ := json.Marshal(expected)
 		return s.promptToolInput(ctx, q.From.ID, privateID, chatID, "speech-"+p[1], string(raw))
 	default:

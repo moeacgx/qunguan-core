@@ -92,8 +92,8 @@ func TestPrivatePanelSubmenuActionsShowSelectedValues(t *testing.T) {
 
 	verify := show("verify")
 	assertMenuRows(t, verify.Markup, [][]string{
-		{"检查昵称：", "开启", "✅ 关闭"},
-		{"检查个人简介：", "开启", "✅ 关闭"},
+		{"昵称：", "✅ 关闭", "仅直接", "直接＋JEV"},
+		{"个人简介：", "✅ 关闭", "仅直接", "直接＋JEV"},
 		{"🔇 违禁词规则", "⚖️ 设置处罚"},
 		{"答题验证：", "开启", "✅ 关闭"},
 		{"模式：", "✅ 算术", "图片", "网格", "问答"},
@@ -148,9 +148,10 @@ func TestPrivatePanelSubmenuActionsShowSelectedValues(t *testing.T) {
 	assertMenuButton(t, penalty.Markup, "🔙 返回", "nav:-1005001:verify")
 
 	joinreq := show("joinreq")
-	assertMenuButton(t, joinreq.Markup, "开启", "jr:-1005001:en:1:000")
-	assertMenuButton(t, joinreq.Markup, "开启", "jr:-1005001:nk:1:000")
-	assertMenuButton(t, joinreq.Markup, "开启", "jr:-1005001:bio:1:000")
+	snapshot := settingsFingerprint(model.JoinRequestScreening{})
+	assertMenuButton(t, joinreq.Markup, "开启", "jr:-1005001:en:1:"+snapshot)
+	assertMenuButton(t, joinreq.Markup, "仅直接", "jr:-1005001:nk:direct:"+snapshot)
+	assertMenuButton(t, joinreq.Markup, "直接＋JEV", "jr:-1005001:bio:jev:"+snapshot)
 	assertMenuButton(t, joinreq.Markup, "🔙 返回", "home:-1005001")
 }
 

@@ -89,7 +89,7 @@ func ruleScopeLabel(sc string) string {
 
 func ruleActionLabel(r model.ModerationRule) string {
 	if r.Mode == "review" {
-		return "智能复核"
+		return "JEV 复核"
 	}
 	switch r.Action {
 	case "allow":
@@ -129,8 +129,7 @@ func rulesButton(id, origin string) tg.InlineButton {
 }
 
 // 只记录每位管理员自己的导航位置，绝不从筛选条件推断已有规则的作用域。
-func (s *Service) ruleMenu(uid, chatID int64, screen, args string) (string, *tg.InlineKeyboard, error) {
-	st := s.store.Settings(chatID)
+func (s *Service) ruleMenu(uid, chatID int64, screen, args string, st model.Settings) (string, *tg.InlineKeyboard, error) {
 	var view model.RuleListView
 	err := s.store.UpdatePanel(uid, func(p *model.Panel) error {
 		if p.SelectedChat != chatID || p.PrivateChatID != uid {
@@ -207,7 +206,7 @@ func renderRulesScreen(id string, st model.Settings, view model.RuleListView) (s
 		scope = "message"
 	}
 	kb := keyboard(filters, row(btn("➕ 新增规则", "mr:add:"+id+":"+scope)))
-	body := fmt.Sprintf("<b>%s</b>\n\n为关键词或域名选择检查范围和处理方式。点击已有规则可修改。\n按顺序采用首条直接命中的规则，其余交给模型复核。\n\n共 %d 条 · 已启用 %d 条 · 第 %d/%d 页", panelScreens["rules"], len(rules), enabled, page+1, last+1)
+	body := fmt.Sprintf("<b>%s</b>\n\n为关键词或域名选择检查范围和处理方式。点击已有规则可修改。\n首条直接命中优先。仅「直接＋JEV」在未直接命中时复核。\n\n共 %d 条 · 已启用 %d 条 · 第 %d/%d 页", panelScreens["rules"], len(rules), enabled, page+1, last+1)
 	for _, r := range rules[page*ruleListLimit : min(len(rules), (page+1)*ruleListLimit)] {
 		status, action := "✅", ruleActionLabel(r)
 		if r.Disabled {
@@ -247,10 +246,14 @@ func ruleEffect(st model.Settings, r model.ModerationRule) string {
 	if r.Disabled {
 		return "已停用，所有流程都会跳过这条规则。"
 	}
+	if r.Scope != "message" && r.Action == "delete" {
+		return "旧动作不适用于资料，请编辑后重新选择。"
+	}
+	review := r.Mode == "review"
 	var locations []string
 	var appliesToRequest bool
 	if r.Scope == "message" {
-		if st.MessageCheckEnabled {
+		if st.MessageCheckEnabled && messageMode(st) != checkOff && (!review || messageMode(st) == checkJEV) {
 			locations = append(locations, "发言")
 		}
 	} else {
@@ -259,18 +262,21 @@ func ruleEffect(st model.Settings, r model.ModerationRule) string {
 		if r.Scope == "bio" {
 			speech, apply, join = st.SpeechChecks.CheckBio, j.CheckBio, st.BioEnabled
 		}
-		if st.MessageCheckEnabled && speech {
+		if st.MessageCheckEnabled && speech && (!review || !st.SpeechChecks.DirectOnly(r.Scope)) {
 			locations = append(locations, "发言")
 		}
-		appliesToRequest = j.Enabled && apply
+		appliesToRequest = j.Enabled && apply && (!review || !j.DirectOnly(r.Scope))
 		if appliesToRequest {
 			locations = append(locations, "申请审核")
 		}
-		if join {
+		if join && (!review || !st.ProfileReview.DirectOnly(r.Scope)) {
 			locations = append(locations, "进群")
 		}
 	}
 	if len(locations) == 0 {
+		if review {
+			return "当前没有流程对该项启用 JEV 复核。"
+		}
 		return "对应检查均已关闭，开启后才生效。"
 	}
 	text := "生效位置 · " + strings.Join(locations, "、")
@@ -278,7 +284,7 @@ func ruleEffect(st model.Settings, r model.ModerationRule) string {
 		return text + "\n命中后放行本项。"
 	}
 	if r.Mode == "review" {
-		text += "\n交给模型复核，无法判断时跳过该项。"
+		text += "\n交给 JEV 复核，无法判断时跳过该项。"
 	}
 	if appliesToRequest {
 		text += "\n申请审核仅拒绝本次明确违规的申请。"
@@ -338,7 +344,7 @@ func (s *Service) ruleWizardView(p model.Panel) (string, *tg.InlineKeyboard) {
 		return head + "<b>" + title + "</b>\n" + ruleSummary(st, *d), keyboard(
 			row(btn("✏️ 修改内容", key("pattern"))),
 			row(rowLabel(id, "类型"), btn(mark(d.Kind == "keyword", "关键词"), key("mk")+":keyword"), btn(mark(d.Kind == "domain", "域名"), key("mk")+":domain")),
-			scopes, row(action("allow", "明确放行"), action("review", "智能复核")), penalties,
+			scopes, row(action("allow", "明确放行"), action("review", "JEV 复核")), penalties,
 			row(btn("下一步 · 核对规则", key("next"))), row(cancel))
 	}
 	return head + "编辑已过期，请重新打开。", oneEach(btn("🔙 返回", "nav:"+id+":rules"))
@@ -404,7 +410,14 @@ func (s *Service) showRuleDetail(ctx context.Context, uid, privateID int64, mid 
 		row(btn("🗑️ 删除", "mr:del:"+id+":"+r.ID)),
 		row(btn("🔙 返回规则列表", "nav:"+id+":rules")),
 	)
-	s.present(ctx, uid, privateID, mid, "<b>📋 规则详情</b> · "+esc(clip(s.chatTitle(chatID), 16))+"\n\n"+ruleSummary(st, r), kb, chatID)
+	if a := actionOf(ctx); a != nil {
+		a.renderVersion = &st.UpdatedAt
+	}
+	text := "<b>📋 规则详情</b> · " + esc(clip(s.chatTitle(chatID), 16)) + "\n\n" + ruleSummary(st, r)
+	if r.Mode == "review" {
+		text += s.modelSummary(st, "rules")
+	}
+	s.present(ctx, uid, privateID, mid, text, kb, chatID)
 	return nil
 }
 

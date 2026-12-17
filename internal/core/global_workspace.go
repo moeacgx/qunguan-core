@@ -278,6 +278,9 @@ func (s *Service) putGlobalDefaults(defaults model.GlobalDefaults, expected *[]m
 		return bad("问题太长")
 	}
 
+	if !validMessageMode(defaults.SpeechChecks.MessageMode) {
+		return bad("消息检查方式无效")
+	}
 	keepRules := checked && defaults.ModerationRules == nil
 	if !keepRules {
 		var previous []model.ModerationRule

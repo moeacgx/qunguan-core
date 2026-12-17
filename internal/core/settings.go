@@ -11,6 +11,9 @@ import (
 )
 
 type SettingsPatch struct {
+	ExpectedUpdatedAt               *time.Time
+	NicknameDirectOnly              *bool
+	BioDirectOnly                   *bool
 	NewMemberRestriction            *model.NewMemberRestriction
 	ExpectedNewMemberRestriction    *model.NewMemberRestriction
 	AntiSpam                        *model.AntiSpam
@@ -66,7 +69,8 @@ func sameRules(a, b []model.ModerationRule) bool {
 }
 
 func (p SettingsPatch) groupOnly() bool {
-	return p.NewMemberRestriction != nil || p.AntiSpam != nil || p.SpeechChecks != nil || p.NightMode != nil ||
+	return p.NicknameDirectOnly != nil || p.BioDirectOnly != nil ||
+		p.NewMemberRestriction != nil || p.AntiSpam != nil || p.SpeechChecks != nil || p.NightMode != nil ||
 		p.MemberStatisticsEnabled != nil || p.StatisticsEnabled != nil || p.ControlAccess != nil ||
 		p.ModerationRules != nil || p.JEVModel != nil || p.WelcomeEnabled != nil || p.WelcomeText != nil || p.VerifyEnabled != nil ||
 		p.VerifyType != nil || p.VerifyTimeoutSec != nil || p.VerifyFailAction != nil ||
@@ -153,6 +157,9 @@ func (s *Service) PatchSettings(ctx context.Context, actor, chatID int64, p Sett
 // applyPatch validates p and applies it to st. It runs inside the store lock, so
 // fields the patch does not mention keep whatever a concurrent writer saved.
 func applyPatch(st *model.Settings, p SettingsPatch) error {
+	if p.ExpectedUpdatedAt != nil && !st.UpdatedAt.Equal(*p.ExpectedUpdatedAt) {
+		return settingsConflict()
+	}
 	if p.NewMemberRestriction != nil {
 		if p.ExpectedNewMemberRestriction == nil || st.NewMemberRestriction == nil || *p.ExpectedNewMemberRestriction != *st.NewMemberRestriction {
 			return settingsConflict()
@@ -298,6 +305,12 @@ func applyPatch(st *model.Settings, p SettingsPatch) error {
 	}
 	if p.RequireUsername != nil {
 		st.RequireUsername = *p.RequireUsername
+	}
+	if p.NicknameDirectOnly != nil {
+		st.NicknameDirectOnly = *p.NicknameDirectOnly
+	}
+	if p.BioDirectOnly != nil {
+		st.BioDirectOnly = *p.BioDirectOnly
 	}
 	if p.MessageCheckEnabled != nil {
 		st.MessageCheckEnabled = *p.MessageCheckEnabled
