@@ -140,11 +140,16 @@ type CallbackQuery struct {
 }
 
 type ChatMemberUpdated struct {
-	Chat          Chat       `json:"chat"`
-	From          User       `json:"from"`
-	Date          int64      `json:"date"`
-	OldChatMember ChatMember `json:"old_chat_member"`
-	NewChatMember ChatMember `json:"new_chat_member"`
+	InviteLink *struct {
+		Creator User `json:"creator"`
+	} `json:"invite_link"`
+	ViaJoinRequest          bool       `json:"via_join_request"`
+	ViaChatFolderInviteLink bool       `json:"via_chat_folder_invite_link"`
+	Chat                    Chat       `json:"chat"`
+	From                    User       `json:"from"`
+	Date                    int64      `json:"date"`
+	OldChatMember           ChatMember `json:"old_chat_member"`
+	NewChatMember           ChatMember `json:"new_chat_member"`
 }
 
 // ChatJoinRequest is Telegram's chat_join_request update: someone asked to join

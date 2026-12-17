@@ -5,6 +5,7 @@ import { copyRules, rulePatch } from "./rule-baseline.js";
 import CheckRules from "./CheckRules.vue";
 import ModulePenalties from "./ModulePenalties.vue";
 import JoinRequestScreening from "./JoinRequestScreening.vue";
+import GroupStatistics from "./GroupStatistics.vue";
 import { copyPenalties, penaltyDraft, penaltyPatch, penaltyErrors, joinDraft, joinPatch, joinError, saveFailure } from "./penalty-baseline.js";
 
 const config = ref({ local_fixture: false, fixtures: [], owner_configured: false, needs_first_time_setup: false });
@@ -81,6 +82,7 @@ const form = reactive({
   require_avatar: false,
   require_username: false,
   control_access: "all",
+  statistics_enabled: false,
   jev_model: "",
   moderation_rules: [],
 });
@@ -262,6 +264,7 @@ function fillForm(s) {
   form.require_avatar = !!s.require_avatar;
   form.require_username = !!s.require_username;
   form.control_access = s.control_access || "all";
+  form.statistics_enabled = !!s.statistics_enabled;
   chatRuleBaseline.value = copyRules(s.moderation_rules);
   form.moderation_rules = copyRules(s.moderation_rules);
   chatPenaltyBaseline.value = copyPenalties(s.penalties);
@@ -355,6 +358,10 @@ function settingsBody() {
     if (form.control_access !== (current.value.settings.control_access || "all")) {
       body.control_access = form.control_access;
       body.expected_control_access = current.value.settings.control_access || "all";
+    }
+    if (form.statistics_enabled !== !!current.value.settings.statistics_enabled) {
+      body.statistics_enabled = form.statistics_enabled;
+      body.expected_statistics_enabled = !!current.value.settings.statistics_enabled;
     }
     for (const key of ["require_avatar", "require_username"]) {
       if (form[key] !== !!current.value.settings[key]) body[key] = form[key];
@@ -775,6 +782,12 @@ onMounted(async () => {
               <button type="button" @click="form.keywords = addWord(form.keywords, keywordText); keywordText = ''">添加</button>
             </div>
             <ModulePenalties v-if="!isChannel" :modules="['keyword', 'ad']" :draft="penalties" :baseline="chatPenaltyBaseline" :form="form" :errors="penaltyFieldErrors" :disabled="readOnly" :bot-can-restrict="current.bot_can_restrict" />
+          </fieldset>
+
+          <fieldset v-if="!isChannel">
+            <legend>群组统计</legend>
+            <label><input type="checkbox" v-model="form.statistics_enabled" :disabled="readOnly" /> 开启群组统计</label>
+            <GroupStatistics :key="current.chat.id" :chat-id="current.chat.id" :request="api" />
           </fieldset>
 
           <fieldset v-if="!isChannel">

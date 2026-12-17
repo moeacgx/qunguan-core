@@ -10,6 +10,7 @@ import (
 )
 
 func (s *Service) HandleUpdate(ctx context.Context, u tg.Update) {
+	s.recordStatistics(u)
 	switch {
 	case u.Message != nil:
 		s.onMessage(ctx, u.Message)
@@ -285,6 +286,8 @@ func (s *Service) dispatchCallback(ctx context.Context, q *tg.CallbackQuery) err
 		return s.cbJoinRequest(ctx, q, privateID, mid, strings.TrimPrefix(data, "jr:"))
 	case strings.HasPrefix(data, "ca:"):
 		return s.cbControl(ctx, q, privateID, mid, strings.TrimPrefix(data, "ca:"))
+	case strings.HasPrefix(data, "gs:"):
+		return s.cbStatistics(ctx, q, privateID, mid, strings.TrimPrefix(data, "gs:"))
 	default:
 		return bad("无法识别的按钮")
 	}
