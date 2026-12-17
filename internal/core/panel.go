@@ -175,23 +175,25 @@ func (s *Service) showScreen(ctx context.Context, userID, privateChat int64, mes
 	if acc.Chat.IsChannel() && groupOnly(screen) {
 		return denied("频道没有这项群功能")
 	}
-	version := s.store.Settings(chatID).UpdatedAt
+	settings := s.store.Settings(chatID)
+	version := settings.UpdatedAt
 	var text string
 	var kb *tg.InlineKeyboard
 	if screen == "rules" || screen == "penalties" {
 		if acc.ReadOnly {
 			return denied("只读账号无法管理规则或处罚")
 		}
-		text, kb, err = s.ruleMenu(userID, chatID, screen, args)
+		text, kb, err = s.ruleMenu(userID, chatID, screen, args, settings)
 		if err != nil {
 			return err
 		}
 	} else {
-		text, kb = s.renderScreen(acc, screen)
+		text, kb = s.renderScreen(acc, screen, settings)
 	}
 	if a := actionOf(ctx); a != nil {
 		a.renderVersion = &version
 	}
+	text += s.modelSummary(settings, screen)
 	if acc.ReadOnly {
 		if screen != "home" {
 			text = "👁 只读 · " + text
@@ -222,11 +224,10 @@ var panelScreens = map[string]string{
 	"legacy": "📁 原有词表与处罚", "penalties": "⚖️ 本群处罚",
 }
 
-func (s *Service) renderScreen(acc Access, screen string) (string, *tg.InlineKeyboard) {
+func (s *Service) renderScreen(acc Access, screen string, st model.Settings) (string, *tg.InlineKeyboard) {
 	if screen == "home" {
 		return panelHome(acc)
 	}
-	st := s.store.Settings(acc.Chat.ID)
 	head := "<b>" + panelScreens[screen] + "</b>"
 	id := itoa(acc.Chat.ID)
 	back := btn("🔙 返回", "home:"+id)
@@ -289,8 +290,8 @@ func renderVerify(head, id string, st model.Settings, back tg.InlineButton) (str
 		times = append(times, btn(mark(st.VerifyTimeoutSec == seconds, strconv.Itoa(minutes)+"分钟"), "to:"+id+":"+strconv.Itoa(seconds)))
 	}
 	return body, keyboard(
-		toggleRow(id, "检查昵称", "nick", st.NicknameEnabled),
-		toggleRow(id, "检查个人简介", "bio", st.BioEnabled),
+		modeRow(id, "昵称", profileMode(st.NicknameEnabled, st.NicknameDirectOnly), "tg:"+id+":nick:", ""),
+		modeRow(id, "个人简介", profileMode(st.BioEnabled, st.BioDirectOnly), "tg:"+id+":bio:", ""),
 		row(rulesButton(id, "verify"), penaltiesButton(id, "verify")),
 		toggleRow(id, "答题验证", "verify", st.VerifyEnabled),
 		modes,

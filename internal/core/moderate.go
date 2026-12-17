@@ -92,10 +92,16 @@ func judgmentError(err error) string {
 	return reason
 }
 
-func (s *Service) evaluateProfile(ctx context.Context, st model.Settings, chatID, userID int64, kind, text string) profileResult {
+func (s *Service) evaluateProfile(ctx context.Context, st model.Settings, chatID, userID int64, kind, text string, directOnly bool) profileResult {
 	match := ruleengine.New(st.ModerationRules).Match(text, kind)
 	if rule := match.Matched; rule != nil {
+		if rule.Action == "delete" {
+			return profileResult{"not_applicable", "旧规则仅删除消息，资料不适用 · rule_id=" + rule.ID}
+		}
 		return profileResult{rule.Action, fmt.Sprintf("命中%s「%s」 rule_id=%s source=direct", ruleKindLabel(rule.Kind), rule.Pattern, rule.ID)}
+	}
+	if directOnly {
+		return profileResult{"allow", "仅直接规则 · 未命中"}
 	}
 	keywords := st.Keywords
 	if len(match.ReviewRules) > 0 {
@@ -123,7 +129,7 @@ func (s *Service) evaluateProfile(ctx context.Context, st model.Settings, chatID
 }
 
 func (s *Service) applyProfile(ctx context.Context, st model.Settings, chat model.Chat, userID int64, kind, text string) string {
-	v, detail := s.profileVerdict(ctx, st, chat.ID, userID, kind, text)
+	v, detail := s.profileVerdict(ctx, st, chat.ID, userID, kind, text, st.ProfileReview)
 	if v.action == "" {
 		return ""
 	}
@@ -131,13 +137,15 @@ func (s *Service) applyProfile(ctx context.Context, st model.Settings, chat mode
 }
 
 // 进群和发言共享单项判定，资料本身没有可删除的消息。
-func (s *Service) profileVerdict(ctx context.Context, st model.Settings, chatID, userID int64, kind, text string) (verdict, string) {
+func (s *Service) profileVerdict(ctx context.Context, st model.Settings, chatID, userID int64, kind, text string, review model.ProfileReview) (verdict, string) {
 	if text == "" {
 		s.modlog(chatID, userID, kind, "skipped_missing", ruleScopeLabel(kind)+"不可得，跳过该项")
 		return verdict{}, ""
 	}
-	result := s.evaluateProfile(ctx, st, chatID, userID, kind, text)
+	result := s.evaluateProfile(ctx, st, chatID, userID, kind, text, review.DirectOnly(kind))
 	switch result.action {
+	case "not_applicable":
+		s.modlog(chatID, userID, kind, "skipped_not_applicable", result.detail)
 	case "":
 		s.modlog(chatID, userID, kind, "skipped_unavailable", result.detail)
 	case "allow":
@@ -202,7 +210,7 @@ func (s *Service) moderateMessage(ctx context.Context, st model.Settings, m *tg.
 			messageID = 0
 		}
 		check := func(kind, text string) {
-			v, reason := s.profileVerdict(ctx, st, stored.ID, userID, kind, text)
+			v, reason := s.profileVerdict(ctx, st, stored.ID, userID, kind, text, st.SpeechChecks.ProfileReview)
 			if v.stricter(best) {
 				best, detail = v, reason
 			}
@@ -228,7 +236,7 @@ func (s *Service) moderateMessage(ctx context.Context, st model.Settings, m *tg.
 
 func (s *Service) messageVerdict(ctx context.Context, st model.Settings, chat model.Chat, userID int64, text string) (verdict, string) {
 	var result ruleengine.MatchResult
-	if st.MessageCheckEnabled || chat.IsChannel() {
+	if st.MessageCheckEnabled && messageMode(st) != checkOff || chat.IsChannel() {
 		result = ruleengine.New(st.ModerationRules).Match(text, "message")
 	}
 	if result.Matched != nil {
@@ -260,7 +268,7 @@ func (s *Service) messageVerdict(ctx context.Context, st model.Settings, chat mo
 	if st.AdEnabled {
 		jobs = append(jobs, job{kind: "ad"})
 	}
-	if st.MessageCheckEnabled && chat.IsGroup() || result.NeedsReview {
+	if st.MessageCheckEnabled && chat.IsGroup() && messageMode(st) == checkJEV || chat.IsChannel() && result.NeedsReview {
 		var policy jev.Policy
 		for _, rule := range result.ReviewRules {
 			policy.Keywords = append(policy.Keywords, rule.Pattern)

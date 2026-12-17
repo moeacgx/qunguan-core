@@ -23,7 +23,8 @@ func (s *Service) HandleUpdate(ctx context.Context, u tg.Update) {
 			if text == "" {
 				text = trim(m.Caption)
 			}
-			s.checkSpam(ctx, m, true, s.store.Settings(m.Chat.ID), text, false)
+			st := s.store.Settings(m.Chat.ID)
+			s.checkSpam(ctx, m, true, st, text, skipSpamAI(st, text))
 		}
 	case u.ChannelPost != nil:
 		s.onChannelPost(ctx, u.ChannelPost)
@@ -75,6 +76,13 @@ func (s *Service) onPrivate(ctx context.Context, m *tg.Message) {
 	s.showList(ctx, m.From.ID, m.Chat.ID, 0)
 }
 
+func skipSpamAI(st model.Settings, text string) bool {
+	if !st.AntiSpam.Filters["ai"] || !st.MessageCheckEnabled || messageMode(st) == checkOff || text == "" {
+		return false
+	}
+	return ruleengine.New(st.ModerationRules).Match(text, "message").Matched != nil
+}
+
 func (s *Service) onGroupMessage(ctx context.Context, m *tg.Message) {
 	s.touchChat(m.Chat)
 	if m.From != nil {
@@ -117,13 +125,7 @@ func (s *Service) onGroupMessage(ctx context.Context, m *tg.Message) {
 		return
 	}
 	// AI 反垃圾和广告识别共用广告模型，显式发言规则先于模型执行。
-	skipAI := false
-	if st.AntiSpam.Filters["ai"] && st.MessageCheckEnabled && text != "" && !slices.Contains(st.AntiSpam.Allow, m.From.ID) {
-		if result := ruleengine.New(st.ModerationRules).Match(text, "message"); result.Matched != nil {
-			skipAI = true
-		}
-	}
-	if s.checkSpam(ctx, m, false, st, text, skipAI) {
+	if s.checkSpam(ctx, m, false, st, text, skipSpamAI(st, text)) {
 		return
 	}
 	checkProfile := st.MessageCheckEnabled && (st.RequireAvatar || st.RequireUsername || st.SpeechChecks.CheckNickname || st.SpeechChecks.CheckBio ||
@@ -379,7 +381,11 @@ func (s *Service) cbToggle(ctx context.Context, q *tg.CallbackQuery, privateID i
 		return err
 	}
 	key, setting, explicit := strings.Cut(key, ":")
-	if explicit && setting != "0" && setting != "1" {
+	if key == "nick" || key == "bio" {
+		if !validCheckMode(setting) {
+			return bad("检查方式已失效，请重新打开进群验证")
+		}
+	} else if explicit && setting != "0" && setting != "1" {
 		return bad("按钮无效")
 	}
 	if !explicit && key != "welcome_reset" {
@@ -389,6 +395,7 @@ func (s *Service) cbToggle(ctx context.Context, q *tg.CallbackQuery, privateID i
 		return err
 	}
 	value := setting == "1"
+	enabled, directOnly := setting != checkOff, setting == checkDirect
 	p := SettingsPatch{}
 	screen := key
 	switch key {
@@ -408,10 +415,10 @@ func (s *Service) cbToggle(ctx context.Context, q *tg.CallbackQuery, privateID i
 	case "ad":
 		p.AdEnabled = &value
 	case "nick":
-		p.NicknameEnabled = &value
+		p.NicknameEnabled, p.NicknameDirectOnly = &enabled, &directOnly
 		screen = "verify"
 	case "bio":
-		p.BioEnabled = &value
+		p.BioEnabled, p.BioDirectOnly = &enabled, &directOnly
 		screen = "verify"
 	case "avatar":
 		p.RequireAvatar = &value
