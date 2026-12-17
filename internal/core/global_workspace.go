@@ -347,8 +347,8 @@ func (s *Service) GetJEVConfig() *model.JEVConfig {
 	jevCfg := s.store.JEVConfig()
 	if jevCfg == nil {
 		return &model.JEVConfig{
-			Model:   "jev-guard",
-			Timeout: 1500,
+			Model:   jev.DefaultModel,
+			Timeout: jev.DefaultTimeoutMS,
 		}
 	}
 
@@ -359,12 +359,6 @@ func (s *Service) GetJEVConfig() *model.JEVConfig {
 	}
 	return &cfg
 }
-
-const (
-	jevDefaultModel   = "jev-guard"
-	jevDefaultTimeout = 1500
-	jevMaxTimeout     = 10000
-)
 
 // jevTarget is a cleaned JEV endpoint. The connectivity test and the save path
 // both build it with normalizeJEVTarget, so the two cannot disagree on URL
@@ -380,10 +374,10 @@ func normalizeJEVTarget(baseURL, modelStr string, timeout int) (jevTarget, error
 	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	modelStr = strings.TrimSpace(modelStr)
 	if modelStr == "" {
-		modelStr = jevDefaultModel
+		modelStr = jev.DefaultModel
 	}
-	if timeout <= 0 || timeout > jevMaxTimeout {
-		timeout = jevDefaultTimeout
+	if timeout <= 0 || timeout > jev.MaxTimeoutMS {
+		timeout = jev.DefaultTimeoutMS
 	}
 
 	parsedURL, err := url.Parse(baseURL)
@@ -491,16 +485,18 @@ func (s *Service) putJEVConfigInternal(ctx context.Context, baseURL, key, modelS
 		Timeout:    t.timeoutMS,
 		Configured: true,
 	}
+	// 持久化与热切换保持相同顺序。耗时的连通测试在锁外完成。
+	s.jevMu.Lock()
+	defer s.jevMu.Unlock()
 	if err := s.store.PutJEVConfig(cfg); err != nil {
 		slog.Error("failed to save JEV config", "err", err)
 		// Keep old config and running client
 		return unauth("JEV 配置保存失败")
 	}
 
-	// Reinitialize JEV client with new config
-	s.jevMu.Lock()
+	s.jevRevision++
+	s.lastJudgments = nil
 	s.jev = jev.New(t.baseURL, key, t.model, time.Duration(t.timeoutMS)*time.Millisecond)
-	s.jevMu.Unlock()
 
 	slog.Info("JEV client reinitialized", "host", t.host, "model", t.model, "timeout_ms", t.timeoutMS)
 	return nil

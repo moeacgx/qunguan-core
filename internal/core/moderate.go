@@ -104,7 +104,7 @@ func (s *Service) evaluateProfile(ctx context.Context, st model.Settings, chatID
 			keywords = append(keywords, rule.Pattern)
 		}
 	}
-	res, err := s.judge().Judge(ctx, jev.Request{
+	res, err := s.judgeContent(ctx, jev.Request{
 		Kind: kind, Text: text, ChatID: chatID, UserID: userID, Model: st.JEVModel,
 		Policy: jev.Policy{Keywords: keywords},
 	})
@@ -271,7 +271,7 @@ func (s *Service) messageVerdict(ctx context.Context, st model.Settings, chat mo
 	var best verdict
 	bestDetail := ""
 	for _, j := range jobs {
-		res, err := s.judge().Judge(ctx, jev.Request{
+		res, err := s.judgeContent(ctx, jev.Request{
 			Kind: j.kind, Text: text, ChatID: chat.ID, UserID: userID, Model: st.JEVModel, Policy: j.policy,
 		})
 		if err != nil {
