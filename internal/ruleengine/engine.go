@@ -10,11 +10,11 @@ import (
 
 // MatchResult holds the first matching rule and whether semantic review is needed.
 type MatchResult struct {
-	Matched      *model.ModerationRule   // First matching direct rule, nil if none
-	NeedsReview  bool                    // True if any review-mode rule matched
-	ReviewRules  []model.ModerationRule  // All matching review-mode rules
-	RuleID       string                  // ID of matched rule for logging
-	RuleSource   string                  // "direct" or "review"
+	Matched     *model.ModerationRule  // First matching direct rule, nil if none
+	NeedsReview bool                   // True if any review-mode rule matched
+	ReviewRules []model.ModerationRule // All matching review-mode rules
+	RuleID      string                 // ID of matched rule for logging
+	RuleSource  string                 // "direct" or "review"
 }
 
 // Engine evaluates moderation rules against text.
@@ -37,7 +37,14 @@ func (e *Engine) Match(text, scope string) MatchResult {
 
 	for i := range e.rules {
 		r := &e.rules[i]
-		if r.Disabled || r.Scope != scope {
+		if r.Disabled || !r.AppliesTo(scope) {
+			continue
+		}
+		if r.Kind == "prompt" {
+			if strings.TrimSpace(text) != "" && r.Mode == "review" {
+				reviewRules = append(reviewRules, *r)
+				needsReview = true
+			}
 			continue
 		}
 		if !matches(r.Kind, r.Pattern, text) {

@@ -55,6 +55,10 @@ func (s *Service) onPrivate(ctx context.Context, m *tg.Message) {
 	}
 	s.store.PutUser(m.From.Model())
 	name, args, isCmd := parseCommand(m.Text)
+	if name == "revive" || name == "start" && args == "revive" {
+		s.showRevival(ctx, m.From.ID)
+		return
+	}
 	if s.handlePrivateVerify(ctx, m, name, args) {
 		return
 	}
@@ -92,6 +96,9 @@ func (s *Service) onGroupMessage(ctx context.Context, m *tg.Message) {
 		s.onJoinAt(ctx, m.Chat, u, m.Date)
 	}
 	st := s.store.Settings(m.Chat.ID)
+	if s.cleanSystem(m, st.Cleanup) {
+		return
+	}
 	if m.SenderChat != nil {
 		s.checkSpam(ctx, m, false, st, trim(m.Text), false)
 		return
@@ -107,8 +114,14 @@ func (s *Service) onGroupMessage(ctx context.Context, m *tg.Message) {
 		return
 	}
 	if name, args, ok := parseCommand(text); ok {
+		if name == "ban" {
+			command, _, _ := strings.Cut(text, " ")
+			if _, target, directed := strings.Cut(command, "@"); directed && !strings.EqualFold(target, s.botIdentity().Username) {
+				return
+			}
+		}
 		switch name {
-		case "start", "panel", "kick", "mute", "unmute":
+		case "start", "panel", "kick", "ban", "mute", "unmute":
 			s.onCommand(ctx, m, name, args)
 			s.cleanCommand(ctx, m, st)
 			return
@@ -179,11 +192,21 @@ func (s *Service) onCommand(ctx context.Context, m *tg.Message, name, args strin
 		if name == "start" && args == startGroupPayload {
 			return
 		}
-		_, _ = s.tg.SendMessage(ctx, m.Chat.ID, "请在私聊里发送 /start，群里只处理 /mute、/unmute 和 /kick。", nil)
+		s.notice(ctx, m.Chat.ID, "admin", "请在私聊里发送 /start，群里只处理 /mute、/unmute、/kick 和回复 /ban。")
 	case "mute":
 		s.cmdMute(ctx, m, args, false)
 	case "unmute":
 		s.cmdMute(ctx, m, args, true)
+	case "ban":
+		if m.ReplyToMessage == nil || m.ReplyToMessage.From == nil {
+			s.notice(ctx, m.Chat.ID, "admin", "请回复目标成员的消息使用 /ban。")
+			return
+		}
+		if err := s.Ban(ctx, m.From.ID, m.Chat.ID, m.ReplyToMessage.From.ID); err != nil {
+			s.notice(ctx, m.Chat.ID, "admin", esc(err.Error()))
+			return
+		}
+		s.notice(ctx, m.Chat.ID, "admin", "已封禁该成员。")
 	case "kick":
 		s.cmdKick(ctx, m, args)
 	}
@@ -199,23 +222,23 @@ func (s *Service) cmdMute(ctx context.Context, m *tg.Message, args string, unmut
 		err = s.Mute(ctx, m.From.ID, m.Chat.ID, target, minutes)
 	}
 	if err != nil {
-		_, _ = s.tg.SendMessage(ctx, m.Chat.ID, esc(err.Error()), nil)
+		s.notice(ctx, m.Chat.ID, "admin", esc(err.Error()))
 		return
 	}
 	if unmute {
-		_, _ = s.tg.SendMessage(ctx, m.Chat.ID, "已解除限制。", nil)
+		s.notice(ctx, m.Chat.ID, "admin", "已解除限制。")
 		return
 	}
-	_, _ = s.tg.SendMessage(ctx, m.Chat.ID, "已限制发言 "+strconv.Itoa(minutes)+" 分钟。", nil)
+	s.notice(ctx, m.Chat.ID, "admin", "已限制发言 "+strconv.Itoa(minutes)+" 分钟。")
 }
 
 func (s *Service) cmdKick(ctx context.Context, m *tg.Message, args string) {
 	target, _ := commandTarget(m, args)
 	if err := s.Kick(ctx, m.From.ID, m.Chat.ID, target); err != nil {
-		_, _ = s.tg.SendMessage(ctx, m.Chat.ID, esc(err.Error()), nil)
+		s.notice(ctx, m.Chat.ID, "admin", esc(err.Error()))
 		return
 	}
-	_, _ = s.tg.SendMessage(ctx, m.Chat.ID, "已踢出，对方可以重新加入。", nil)
+	s.notice(ctx, m.Chat.ID, "admin", "已踢出，对方可以重新加入。")
 }
 
 func commandTarget(m *tg.Message, args string) (int64, int) {
@@ -275,6 +298,9 @@ func (s *Service) dispatchCallback(ctx context.Context, q *tg.CallbackQuery) err
 		if !ok || sid == "" {
 			return bad("验证按钮无效")
 		}
+		if answer == "admit" {
+			return s.approveRequest(ctx, q, sid)
+		}
 		return s.submitVerifyCallback(ctx, q, sid, answer)
 	}
 	if q.Message == nil {
@@ -332,6 +358,8 @@ func (s *Service) dispatchCallback(ctx context.Context, q *tg.CallbackQuery) err
 			return err
 		}
 		return s.showScreen(ctx, q.From.ID, privateID, mid, chatID, screen)
+	case strings.HasPrefix(data, "clean:"):
+		return s.cbCleanup(ctx, q, privateID, mid, strings.TrimPrefix(data, "clean:"))
 	case strings.HasPrefix(data, "tg:"):
 		return s.cbToggle(ctx, q, privateID, mid, strings.TrimPrefix(data, "tg:"))
 	case strings.HasPrefix(data, "vt:"):

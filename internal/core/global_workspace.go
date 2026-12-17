@@ -107,6 +107,13 @@ const (
 	maxRulePatternRunes = 128
 )
 
+func patternLimit(kind string) int {
+	if kind == "prompt" {
+		return 600
+	}
+	return maxRulePatternRunes
+}
+
 // NormalizeModerationRules validates rules server-side and returns a cleaned
 // copy: patterns trimmed, empty mode defaults to "direct", missing IDs are
 // generated, IDs must be unique. Used for both global defaults and per-group
@@ -127,18 +134,24 @@ func normalizeRuleChanges(in, previous []model.ModerationRule) ([]model.Moderati
 		if r.Pattern == "" {
 			return nil, bad("规则内容不能为空")
 		}
-		if utf8.RuneCountInString(r.Pattern) > maxRulePatternRunes {
+		if utf8.RuneCountInString(r.Pattern) > patternLimit(r.Kind) {
 			return nil, bad("规则内容太长")
 		}
 		switch r.Kind {
 		case "keyword", "domain":
+		case "prompt":
+			if !validRuleChoice(r.Action, "mute", "kick", "ban", "delete") || r.Action == "delete" && r.Scope != "message" {
+				return nil, bad("请为 AI 提示词选择有效处罚")
+			}
+			r.Mode = "review"
+			r.OwnAction = true
 		default:
-			return nil, bad("规则类型只能是关键词或域名")
+			return nil, bad("请选择关键词、域名或 AI 提示词")
 		}
 		switch r.Scope {
-		case "message", "nickname", "bio":
+		case "message", "nickname", "bio", "message,nickname", "message,bio", "nickname,bio", "all":
 		default:
-			return nil, bad("规则范围只能是消息、昵称或简介")
+			return nil, bad("请至少选择一个有效的应用范围")
 		}
 		if r.Mode == "" {
 			r.Mode = "direct"
@@ -146,7 +159,7 @@ func normalizeRuleChanges(in, previous []model.ModerationRule) ([]model.Moderati
 		switch r.Mode {
 		case "direct":
 			switch r.Action {
-			case "allow", "mute", "kick":
+			case "allow", "mute", "kick", "ban":
 			case "delete":
 				if r.Scope != "message" {
 					i, found := findRule(previous, r.ID)
@@ -162,10 +175,10 @@ func normalizeRuleChanges(in, previous []model.ModerationRule) ([]model.Moderati
 					}
 				}
 			default:
-				return nil, bad("直接处理规则的动作只能是放行、删除、禁言或踢出")
+				return nil, bad("请选择放行、删除、禁言、踢出或封禁")
 			}
 		case "review":
-			if r.Action != "" {
+			if r.Action != "" && r.Kind != "prompt" {
 				return nil, bad("审核规则不能指定处理动作")
 			}
 		default:

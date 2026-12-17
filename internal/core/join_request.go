@@ -45,13 +45,17 @@ func (s *Service) onJoinRequest(ctx context.Context, r *tg.ChatJoinRequest) {
 	}
 	st := s.store.Settings(chat.ID)
 	scr := st.JoinRequestScreening
-	if !scr.Enabled || (!scr.CheckNickname && !scr.CheckBio) {
-		return
-	}
 	if !s.onceJoinRequest(chat.ID, r.From.ID, r.Date) {
 		return
 	}
+	s.invalidateApproval(chat.ID, r.From.ID)
 	s.store.PutUser(r.From.Model())
+	if !scr.Enabled || (!scr.CheckNickname && !scr.CheckBio) {
+		if st.AdminApproval {
+			s.offerApproval(ctx, r)
+		}
+		return
+	}
 
 	// can_invite_users is what Telegram requires to decide a request. Read it live;
 	// the stored copy may be stale.
@@ -92,6 +96,12 @@ func (s *Service) onJoinRequest(ctx context.Context, r *tg.ChatJoinRequest) {
 		}
 	}
 	s.modlog(chat.ID, r.From.ID, "join_request", outcome, summary+"\n"+detail)
+	if outcome == "kept_manual" && st.AdminApproval {
+		s.offerApproval(ctx, r)
+	}
+	if outcome == "declined" {
+		s.notice(ctx, chat.ID, "approval", mention(r.From)+" 的入群申请已拒绝。")
+	}
 }
 
 // joinRequestBio prefers the bio Telegram put in the request, then asks for the
@@ -114,7 +124,7 @@ func (s *Service) screenProfile(ctx context.Context, st model.Settings, chat mod
 	result := s.evaluateProfile(ctx, st, chat.ID, userID, kind, text, st.JoinRequestScreening.DirectOnly(kind))
 	evidence := clip(strings.Join(strings.Fields(result.detail), " "), 220)
 	switch result.action {
-	case "kick", "mute":
+	case "kick", "mute", "ban":
 		return "违规 · " + evidence, true
 	case "allow":
 		return "放行 · " + evidence, false

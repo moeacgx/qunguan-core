@@ -79,6 +79,7 @@ func (s *Service) onChatMember(ctx context.Context, ev *tg.ChatMemberUpdated) {
 		return
 	}
 	user := ev.NewChatMember.User
+	s.observeRestriction(ev)
 	s.store.PutUser(user.Model())
 	prev, had := s.store.Admin(ev.Chat.ID, user.ID)
 	next := model.Admin{
@@ -94,6 +95,7 @@ func (s *Service) onChatMember(ctx context.Context, ev *tg.ChatMemberUpdated) {
 	departed := next.Status == "left" || next.Status == "kicked" ||
 		(next.Status == "restricted" && ev.NewChatMember.IsMember != nil && !*ev.NewChatMember.IsMember)
 	if departed {
+		s.invalidateApproval(ev.Chat.ID, user.ID)
 		_ = s.store.AddAudit(ev.Chat.ID, user.ID, "member_left", next.Status)
 		if model.IsGroupType(ev.Chat.Type) {
 			s.cancelVerifyOnDeparture(ev.Chat.ID, user.ID)
@@ -189,6 +191,16 @@ func (s *Service) onJoinAt(ctx context.Context, chat tg.Chat, user tg.User, join
 	if !ok || stored.Removed {
 		return
 	}
+	skipQuiz := s.consumeApproval(chat.ID, user.ID, joined)
+	if _, pending := s.store.PendingVerify(chat.ID, user.ID); pending {
+		return
+	}
+	s.revivalMu.Lock()
+	revokeErr := s.invalidateRecovery(chat.ID, user.ID)
+	s.revivalMu.Unlock()
+	if revokeErr != nil {
+		return
+	}
 	if s.judgeProfile(ctx, stored, user) {
 		return
 	}
@@ -196,7 +208,7 @@ func (s *Service) onJoinAt(ctx context.Context, chat tg.Chat, user tg.User, join
 	if st.NewMemberRestriction != nil && st.NewMemberRestriction.Enabled && stored.Type == "supergroup" {
 		s.applyNewMemberRestriction(ctx, stored.ID, user.ID, joined, *st.NewMemberRestriction)
 	}
-	if st.VerifyEnabled {
+	if st.VerifyEnabled && !(st.AdminApproval && skipQuiz) {
 		if s.startVerify(ctx, stored, user, st) {
 			return
 		}
@@ -254,7 +266,5 @@ func (s *Service) sendWelcome(ctx context.Context, chat model.Chat, user tg.User
 		return
 	}
 	text := "欢迎 " + mention(user) + "。\n" + esc(st.WelcomeText)
-	if _, err := s.tg.SendMessage(ctx, chat.ID, text, nil); err != nil {
-		slog.Warn("welcome", "err", err)
-	}
+	s.notice(ctx, chat.ID, "welcome", text)
 }

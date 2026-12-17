@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -72,9 +73,46 @@ func (s *Service) obtainBio(ctx context.Context, userID int64) (string, bool) {
 }
 
 // 资料审核只给出结论。入群申请和已入群成员分别决定后续操作。
+func reviewPolicy(keywords []string, rules []model.ModerationRule) jev.Policy {
+	p := jev.Policy{Keywords: slices.Clone(keywords)}
+	for _, rule := range rules {
+		if rule.Kind == "prompt" {
+			p.Prompts = append(p.Prompts, jev.Prompt{ID: rule.ID, Instruction: rule.Pattern})
+		} else {
+			p.Keywords = append(p.Keywords, rule.Pattern)
+		}
+	}
+	return p
+}
+
+// 只接受本次实际提交的提示词编号。命中多条时按规则列表顺序选取第一条。
+func promptMatch(rules []model.ModerationRule, res jev.Result) *model.ModerationRule {
+	if !res.OK || !res.LiveModel || !validRuleChoice(res.Action, "mute", "kick", "delete", "ban", "violation") {
+		return nil
+	}
+	for i, r := range rules {
+		if r.Kind == "prompt" && r.ID != "" && slices.Contains(res.Matched, r.ID) {
+			return &rules[i]
+		}
+	}
+	return nil
+}
+
+func ruleVerdict(st model.Settings, kind string, rule model.ModerationRule) verdict {
+	if !rule.OwnAction {
+		return verdictFor(st, kind, rule.Action)
+	}
+	v := verdict{action: rule.Action}
+	if p, ok := configuredPenalty(st, kind); ok && p.action == "mute" && v.action == "mute" {
+		v.minutes = p.minutes
+	}
+	return v
+}
+
 type profileResult struct {
 	action string
 	detail string
+	rule   *model.ModerationRule
 }
 
 func judgmentError(err error) string {
@@ -96,33 +134,33 @@ func (s *Service) evaluateProfile(ctx context.Context, st model.Settings, chatID
 	match := ruleengine.New(st.ModerationRules).Match(text, kind)
 	if rule := match.Matched; rule != nil {
 		if rule.Action == "delete" {
-			return profileResult{"not_applicable", "旧规则仅删除消息，资料不适用 · rule_id=" + rule.ID}
+			return profileResult{action: "not_applicable", detail: "旧规则仅删除消息，资料不适用 · rule_id=" + rule.ID}
 		}
-		return profileResult{rule.Action, fmt.Sprintf("命中%s「%s」 rule_id=%s source=direct", ruleKindLabel(rule.Kind), rule.Pattern, rule.ID)}
+		return profileResult{rule.Action, fmt.Sprintf("命中%s「%s」 rule_id=%s source=direct", ruleKindLabel(rule.Kind), rule.Pattern, rule.ID), rule}
 	}
 	if directOnly {
-		return profileResult{"allow", "仅直接规则 · 未命中"}
+		return profileResult{action: "allow", detail: "仅直接规则 · 未命中"}
 	}
-	keywords := st.Keywords
-	if len(match.ReviewRules) > 0 {
-		keywords = append([]string(nil), keywords...)
-		for _, rule := range match.ReviewRules {
-			keywords = append(keywords, rule.Pattern)
-		}
-	}
+	policy := reviewPolicy(st.Keywords, match.ReviewRules)
 	res, err := s.judgeContent(ctx, jev.Request{
 		Kind: kind, Text: text, ChatID: chatID, UserID: userID, Model: st.JEVModel,
-		Policy: jev.Policy{Keywords: keywords},
+		Policy: policy,
 	})
 	if err != nil {
 		return profileResult{detail: judgmentError(err)}
 	}
 	detail := "JEV · " + judgmentDetail(res)
+	if rule := promptMatch(match.ReviewRules, res); rule != nil {
+		return profileResult{rule.Action, detail + " · AI 提示词 rule_id=" + rule.ID, rule}
+	}
+	if len(policy.Prompts) > 0 && !validRuleChoice(res.Action, "allow", "none", "no_action") {
+		return profileResult{detail: "JEV 没有返回有效的提示词编号，跳过处罚"}
+	}
 	switch res.Action {
 	case "allow", "none", "no_action":
-		return profileResult{"allow", detail}
+		return profileResult{action: "allow", detail: detail}
 	case "delete", "mute", "kick":
-		return profileResult{res.Action, detail}
+		return profileResult{action: res.Action, detail: detail}
 	default:
 		return profileResult{detail: "JEV 未返回有效结论，判断不确定"}
 	}
@@ -133,7 +171,11 @@ func (s *Service) applyProfile(ctx context.Context, st model.Settings, chat mode
 	if v.action == "" {
 		return ""
 	}
-	return s.penalize(ctx, chat, userID, 0, v, detail)
+	result := s.penalize(ctx, chat, userID, 0, v, detail)
+	if result != "" {
+		s.ruleNotice(ctx, chat.ID, userID, result)
+	}
+	return result
 }
 
 // 进群和发言共享单项判定，资料本身没有可删除的消息。
@@ -152,6 +194,9 @@ func (s *Service) profileVerdict(ctx context.Context, st model.Settings, chatID,
 		s.modlog(chatID, userID, kind, "allowed", result.detail)
 	default:
 		v := verdictFor(st, kind, result.action)
+		if result.rule != nil {
+			v = ruleVerdict(st, kind, *result.rule)
+		}
 		if v.action != "delete" {
 			return v, ruleScopeLabel(kind) + " · " + result.detail
 		}
@@ -240,7 +285,7 @@ func (s *Service) messageVerdict(ctx context.Context, st model.Settings, chat mo
 		result = ruleengine.New(st.ModerationRules).Match(text, "message")
 	}
 	if result.Matched != nil {
-		v := verdictFor(st, model.PenaltyMessage, result.Matched.Action)
+		v := ruleVerdict(st, model.PenaltyMessage, *result.Matched)
 		action := v.action
 		detail := fmt.Sprintf("命中%s「%s」 rule_id=%s source=direct", ruleKindLabel(result.Matched.Kind), result.Matched.Pattern, result.RuleID)
 		if action == "allow" {
@@ -269,10 +314,7 @@ func (s *Service) messageVerdict(ctx context.Context, st model.Settings, chat mo
 		jobs = append(jobs, job{kind: "ad"})
 	}
 	if st.MessageCheckEnabled && chat.IsGroup() && messageMode(st) == checkJEV || chat.IsChannel() && result.NeedsReview {
-		var policy jev.Policy
-		for _, rule := range result.ReviewRules {
-			policy.Keywords = append(policy.Keywords, rule.Pattern)
-		}
+		policy := reviewPolicy(nil, result.ReviewRules)
 		jobs = append(jobs, job{kind: "mute_decision", policy: policy})
 	}
 
@@ -287,6 +329,20 @@ func (s *Service) messageVerdict(ctx context.Context, st model.Settings, chat mo
 			continue
 		}
 		detail := judgmentDetail(res)
+		if len(j.policy.Prompts) > 0 && !validRuleChoice(res.Action, "allow", "none", "no_action") {
+			rule := promptMatch(result.ReviewRules, res)
+			if rule == nil {
+				s.modlog(chat.ID, userID, j.kind, "skipped_unavailable", "JEV 没有返回有效的提示词编号，跳过处罚")
+				continue
+			}
+			detail += " source=prompt rule_id=" + rule.ID
+			v := ruleVerdict(st, j.kind, *rule)
+			s.modlog(chat.ID, userID, j.kind, "verdict_"+v.action, detail)
+			if v.stricter(best) {
+				best, bestDetail = v, detail
+			}
+			continue
+		}
 		switch res.Action {
 		case "allow", "none", "no_action":
 			s.modlog(chat.ID, userID, j.kind, "allowed", detail)
@@ -323,8 +379,14 @@ func (s *Service) executeVerdict(ctx context.Context, chat model.Chat, userID in
 			return
 		}
 		s.modlog(chat.ID, userID, action, "punished_delete", detail)
+		if chat.IsGroup() && !strings.HasPrefix(detail, "反垃圾：") {
+			s.ruleNotice(ctx, chat.ID, userID, "delete")
+		}
 	case "mute", "kick", "ban":
-		s.penalize(ctx, chat, userID, messageID, v, detail)
+		result := s.penalize(ctx, chat, userID, messageID, v, detail)
+		if result != "" && !strings.HasPrefix(detail, "反垃圾：") {
+			s.ruleNotice(ctx, chat.ID, userID, result)
+		}
 	}
 }
 
@@ -339,6 +401,8 @@ func (s *Service) penalize(ctx context.Context, chat model.Chat, userID int64, m
 		s.modlog(chat.ID, userID, action, "skipped_not_applicable", detail)
 		return ""
 	}
+	s.revivalMu.Lock()
+	defer s.revivalMu.Unlock()
 	if err := s.guardAutoTarget(ctx, chat, userID); err != nil {
 		s.modlog(chat.ID, userID, action, "skipped_unavailable", err.Error())
 		return ""
@@ -351,6 +415,10 @@ func (s *Service) penalize(ctx context.Context, chat model.Chat, userID int64, m
 	}
 	if !bot.Flags().CanRestrictMembers {
 		s.modlog(chat.ID, userID, action, "skipped_no_bot_permission", detail)
+		return ""
+	}
+	if err := s.invalidateRecovery(chat.ID, userID); err != nil {
+		s.modlog(chat.ID, userID, action, "save_failed", "无法记录处罚来源")
 		return ""
 	}
 	switch action {

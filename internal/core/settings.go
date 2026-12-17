@@ -11,6 +11,9 @@ import (
 )
 
 type SettingsPatch struct {
+	CleanupChange                   *cleanupChange
+	AdminApproval                   *bool
+	RevivalEnabled                  *bool
 	ExpectedUpdatedAt               *time.Time
 	NicknameDirectOnly              *bool
 	BioDirectOnly                   *bool
@@ -69,6 +72,9 @@ func sameRules(a, b []model.ModerationRule) bool {
 }
 
 func (p SettingsPatch) groupOnly() bool {
+	if p.CleanupChange != nil || p.AdminApproval != nil || p.RevivalEnabled != nil {
+		return true
+	}
 	return p.NicknameDirectOnly != nil || p.BioDirectOnly != nil ||
 		p.NewMemberRestriction != nil || p.AntiSpam != nil || p.SpeechChecks != nil || p.NightMode != nil ||
 		p.MemberStatisticsEnabled != nil || p.StatisticsEnabled != nil || p.ControlAccess != nil ||
@@ -86,6 +92,14 @@ func (s *Service) PatchSettings(ctx context.Context, actor, chatID int64, p Sett
 	}
 	if acc.Chat.IsChannel() && p.groupOnly() {
 		return s.store.Settings(chatID), denied("频道没有这项群功能")
+	}
+	if p.RevivalEnabled != nil {
+		if acc.Chat.Type != "supergroup" || !acc.Member.Flags().CanRestrictMembers {
+			return model.Settings{}, denied("管理复活需要超级群的限制成员权限")
+		}
+		if *p.RevivalEnabled && !acc.Bot.Flags().CanRestrictMembers {
+			return model.Settings{}, denied("机器人需要限制成员权限")
+		}
 	}
 	if p.ControlAccess != nil && acc.Member.Status != "creator" {
 		return s.store.Settings(chatID), denied("只有群创建者可以修改控制权限")
@@ -157,6 +171,17 @@ func (s *Service) PatchSettings(ctx context.Context, actor, chatID int64, p Sett
 // applyPatch validates p and applies it to st. It runs inside the store lock, so
 // fields the patch does not mention keep whatever a concurrent writer saved.
 func applyPatch(st *model.Settings, p SettingsPatch) error {
+	if p.CleanupChange != nil {
+		if err := p.CleanupChange.apply(st); err != nil {
+			return err
+		}
+	}
+	if p.AdminApproval != nil {
+		st.AdminApproval = *p.AdminApproval
+	}
+	if p.RevivalEnabled != nil {
+		st.RevivalEnabled = *p.RevivalEnabled
+	}
 	if p.ExpectedUpdatedAt != nil && !st.UpdatedAt.Equal(*p.ExpectedUpdatedAt) {
 		return settingsConflict()
 	}
@@ -354,7 +379,12 @@ func (s *Service) Mute(ctx context.Context, actor, chatID, target int64, minutes
 	if err != nil {
 		return err
 	}
+	s.revivalMu.Lock()
+	defer s.revivalMu.Unlock()
 	if err := s.checkPunishTarget(ctx, acc, actor, target); err != nil {
+		return err
+	}
+	if err := s.invalidateRecovery(chatID, target); err != nil {
 		return err
 	}
 	minutes = clampMuteMinutes(minutes)
@@ -371,6 +401,8 @@ func (s *Service) Unmute(ctx context.Context, actor, chatID, target int64) error
 	if err != nil {
 		return err
 	}
+	s.revivalMu.Lock()
+	defer s.revivalMu.Unlock()
 	if err := s.checkPunishTarget(ctx, acc, actor, target); err != nil {
 		return err
 	}
@@ -379,6 +411,9 @@ func (s *Service) Unmute(ctx context.Context, actor, chatID, target int64) error
 		return bad("群已关闭，不能解除单人限制，以免放宽全员关闭")
 	}
 	if err := s.releaseMute(ctx, chatID, target, st.MemberPerms); err != nil {
+		return err
+	}
+	if err := s.invalidateRecovery(chatID, target); err != nil {
 		return err
 	}
 	s.modlog(chatID, target, "unmute", "allowed", fmt.Sprintf("操作者 %d", actor))
@@ -408,7 +443,12 @@ func (s *Service) removeMember(ctx context.Context, actor, chatID, target int64,
 	if err != nil {
 		return err
 	}
+	s.revivalMu.Lock()
+	defer s.revivalMu.Unlock()
 	if err := s.checkPunishTarget(ctx, acc, actor, target); err != nil {
+		return err
+	}
+	if err := s.invalidateRecovery(chatID, target); err != nil {
 		return err
 	}
 	if err := s.tg.BanChatMember(ctx, chatID, target); err != nil {

@@ -194,7 +194,7 @@ func (s *Service) reconcileNight(ctx context.Context, chatID int64) {
 		}
 		s.modlog(chatID, 0, "night", "restored", "已恢复夜间模式开始前的群权限")
 		if lock.Notify {
-			_, _ = s.tg.SendMessage(requestCtx, chatID, "☀️ 夜间模式已结束，已恢复原群权限。", nil)
+			s.notice(requestCtx, chatID, "night", "☀️ 夜间模式已结束，已恢复原群权限。")
 		}
 
 		return
@@ -225,7 +225,7 @@ func (s *Service) applyNight(ctx context.Context, chatID int64, lock model.Night
 	}
 	s.modlog(chatID, 0, "night", "applied", "已应用夜间群权限")
 	if lock.Notify {
-		_, _ = s.tg.SendMessage(ctx, chatID, "🌙 夜间模式已开始，本时段按群设置限制发言。", nil)
+		s.notice(ctx, chatID, "night", "🌙 夜间模式已开始，本时段按群设置限制发言。")
 	}
 }
 

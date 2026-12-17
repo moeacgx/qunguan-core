@@ -106,6 +106,12 @@ func reminderText(seconds int) string {
 
 func (s *Service) showList(ctx context.Context, userID, privateChat int64, messageID int) {
 	text, kb := s.listView(ctx, userID)
+	if url := s.revivalURL(); url != "" && s.hasRevival(userID) {
+		if kb == nil {
+			kb = keyboard()
+		}
+		kb.InlineKeyboard = append(kb.InlineKeyboard, row(revivalButton(url)))
+	}
 	s.present(ctx, userID, privateChat, messageID, text, kb, 0)
 }
 
@@ -193,6 +199,18 @@ func (s *Service) showScreen(ctx context.Context, userID, privateChat int64, mes
 	if a := actionOf(ctx); a != nil {
 		a.renderVersion = &version
 	}
+	if kb != nil && !acc.ReadOnly {
+		key := map[string]string{"joinreq": "approval", "night": "night", "rules": "rules"}[screen]
+		if key != "" && len(kb.InlineKeyboard) > 0 {
+			last := len(kb.InlineKeyboard) - 1
+			bottom := kb.InlineKeyboard[last]
+			kb.InlineKeyboard[last] = row(cleanupButton(itoa(chatID), key, settings))
+			kb.InlineKeyboard = append(kb.InlineKeyboard, bottom)
+		}
+	}
+	if screen == "verify" && settings.RevivalEnabled && s.revivalURL() == "" {
+		text += "\n请先为小程序配置 HTTPS 入口。"
+	}
 	text += s.modelSummary(settings, screen)
 	if acc.ReadOnly {
 		if screen != "home" {
@@ -206,7 +224,7 @@ func (s *Service) showScreen(ctx context.Context, userID, privateChat int64, mes
 
 func groupOnly(screen string) bool {
 	switch screen {
-	case "schedule", "reply", "lottery", "verify", "welcome", "speech", "rules", "legacy", "penalties", "joinreq", "reviews", "control", "statistics", "members", "night", "spam", "spam-penalty", "new-member":
+	case "cleanup", "system-cleanup", "schedule", "reply", "lottery", "verify", "welcome", "speech", "rules", "legacy", "penalties", "joinreq", "reviews", "control", "statistics", "members", "night", "spam", "spam-penalty", "new-member":
 		return true
 	default:
 		return false
@@ -215,6 +233,7 @@ func groupOnly(screen string) bool {
 
 // 首页和子页使用同一份功能名称。
 var panelScreens = map[string]string{
+	"cleanup": "🧹 自动删除", "system-cleanup": "🧹 群系统消息",
 	"schedule": "⏰ 定时消息", "reply": "💬 自动回复", "lottery": "🎁 抽奖",
 	"home": "", "verify": "🤖 进群验证", "welcome": "🎉 进群欢迎",
 	"keyword": "🔇 违禁词", "ad": "🚫 广告识别", "rules": "🔇 违禁词规则",
@@ -232,6 +251,8 @@ func (s *Service) renderScreen(acc Access, screen string, st model.Settings) (st
 	id := itoa(acc.Chat.ID)
 	back := btn("🔙 返回", "home:"+id)
 	switch screen {
+	case "cleanup", "system-cleanup":
+		return renderCleanup(head, id, screen, st, back)
 	case "lottery", "schedule", "reply":
 		return s.activityHome(acc.Chat, screen, 0)
 	case "control":
@@ -253,6 +274,7 @@ func (s *Service) renderScreen(acc Access, screen string, st model.Settings) (st
 		body += "\n\n<b>消息预览</b>\n" + esc(clip(st.WelcomeText, 120))
 		return body, keyboard(
 			statusRow(id, screen, st.WelcomeEnabled),
+			row(cleanupButton(id, "welcome", st)),
 			row(btn("🔄 恢复默认内容", "tg:"+id+":welcome_reset")),
 			row(back),
 		)
@@ -294,10 +316,13 @@ func renderVerify(head, id string, st model.Settings, back tg.InlineButton) (str
 		modeRow(id, "个人简介", profileMode(st.BioEnabled, st.BioDirectOnly), "tg:"+id+":bio:", ""),
 		row(rulesButton(id, "verify"), penaltiesButton(id, "verify")),
 		toggleRow(id, "答题验证", "verify", st.VerifyEnabled),
+		optionRow(id, "管理员审批", "approval-toggle", st.AdminApproval),
+		optionRow(id, "小游戏复活", "revive", st.RevivalEnabled),
 		modes,
 		times,
 		verifyPenaltyRow(id, st),
 		row(btn("⚖️ 更多处理方式", "pa:"+id+":"+model.PenaltyVerifyFailure+":v:v")),
+		row(cleanupButton(id, "wrong", st), cleanupButton(id, "result", st)),
 		row(back),
 	)
 }
@@ -354,6 +379,7 @@ func panelHome(acc Access) (string, *tg.InlineKeyboard) {
 		btn(panelScreens["statistics"], "nav:"+id+":statistics"),
 		btn(panelScreens["members"], "nav:"+id+":members"),
 		btn(panelScreens["night"], "nav:"+id+":night"),
+		btn(panelScreens["cleanup"], "nav:"+id+":cleanup"),
 		btn(panelScreens["speech"], "nav:"+id+":speech"),
 		rulesButton(id, "home"),
 		btn(panelScreens["spam"], "nav:"+id+":spam"),
