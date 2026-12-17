@@ -30,7 +30,7 @@ func renderSpam(head, id string, cfg model.AntiSpam, penalty bool) (string, *tg.
 			}
 		}
 		add("⏱️ 设置禁言时长", "minutes")
-		buttons = append(buttons, btn("↩️ 返回", "nav:"+id+":spam"))
+		buttons = append(buttons, btn("🔙 返回", "nav:"+id+":spam"))
 	} else {
 		for _, item := range spamOptions {
 			add(markIcon(cfg.Filters[item.key], "▫️", item.label), "filter-"+item.key)
@@ -40,7 +40,7 @@ func renderSpam(head, id string, cfg model.AntiSpam, penalty bool) (string, *tg.
 		add("⚖️ 惩罚", "penalty")
 		add("☀️ 白名单", "allow")
 		add("♻️ 删除提醒", "delete")
-		buttons = append(buttons, btn("↩️ 返回", "home:"+id))
+		buttons = append(buttons, btn("🔙 返回", "home:"+id))
 	}
 	return head + "\n\n📨 反垃圾\n" + spamSummary(cfg) + "\n频道马甲和清除命令仅删除消息。", two(buttons...)
 }

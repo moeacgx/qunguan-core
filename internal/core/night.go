@@ -244,7 +244,7 @@ func renderNight(head, id string, st model.Settings) (string, *tg.InlineKeyboard
 		btn("⏱️ 设置时段", "nm:"+id+":time:input:"+hash),
 		btn("🌐 设置时区", "nm:"+id+":zone:input:"+hash),
 		btn(toggleText(n.Notify, "🔔 开始与结束通知"), "nm:"+id+":notify:"+boolBit(!n.Notify)+":"+hash),
-		btn("↩️ 返回", "home:"+id))
+		btn("🔙 返回", "home:"+id))
 }
 
 func (s *Service) cbNight(ctx context.Context, q *tg.CallbackQuery, privateID int64, mid int, rest string) error {

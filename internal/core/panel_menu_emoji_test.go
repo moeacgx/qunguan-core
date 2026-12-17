@@ -40,14 +40,14 @@ func TestPrivatePanelOutgoingMenusUseConsistentEmoji(t *testing.T) {
 	world.click(i5A, i5A, groupList.MessageID, "sel:-1005001")
 	home := world.panel(i5A)
 	assertMenuRows(t, home.Markup, [][]string{
-		{"🛡️ 入群验证", "👋 欢迎语"},
-		{"🔑 关键词", "🚫 广告识别"},
+		{"🤖 进群验证", "🎉 进群欢迎"},
+		{"🔇 关键词", "🚫 广告识别"},
 		{"🪪 昵称检查", "📝 简介检查"},
-		{"💬 发言检查", "📨 入群申请审核"},
+		{"🔦 发言检查", "📨 入群申请审核"},
 		{"📊 群组统计", "📈 人数统计"},
 		{"⚙️ 控制权限", "🌙 夜间模式"},
 		{"📨 反垃圾", "🔒 新成员限制"},
-		{"🔄 切换群组", "↩️ 返回"},
+		{"🔃 切换群"},
 	})
 	assertMenuCallbacks(t, home.Markup, [][]string{
 		{"nav:-1005001:verify", "nav:-1005001:welcome"},
@@ -57,7 +57,7 @@ func TestPrivatePanelOutgoingMenusUseConsistentEmoji(t *testing.T) {
 		{"nav:-1005001:statistics", "nav:-1005001:members"},
 		{"nav:-1005001:control", "nav:-1005001:night"},
 		{"nav:-1005001:spam", "nav:-1005001:new-member"},
-		{"list", "list"},
+		{"list"},
 	})
 	assertBound(t, home.Markup, i5G1)
 
@@ -66,12 +66,12 @@ func TestPrivatePanelOutgoingMenusUseConsistentEmoji(t *testing.T) {
 	world.click(i5A, i5A, list.MessageID, "sel:-1005003")
 	channel := world.panel(i5A)
 	assertMenuRows(t, channel.Markup, [][]string{
-		{"🔑 关键词", "🚫 广告识别"},
-		{"🔄 切换", "↩️ 返回"},
+		{"🔇 关键词", "🚫 广告识别"},
+		{"🔃 切换频道"},
 	})
 	assertMenuCallbacks(t, channel.Markup, [][]string{
 		{"nav:-1005003:keyword", "nav:-1005003:ad"},
-		{"list", "list"},
+		{"list"},
 	})
 }
 
@@ -89,25 +89,25 @@ func TestPrivatePanelSubmenuActionsUseEmojiWithoutChangingCallbacks(t *testing.T
 	}
 
 	verify := show("verify")
-	assertMenuButton(t, verify.Markup, "开启🛡️ 验证", "tg:-1005001:verify")
+	assertMenuButton(t, verify.Markup, "开启🤖 进群验证", "tg:-1005001:verify")
 	assertMenuButton(t, verify.Markup, "⏱️ 超时 60 秒", "to:-1005001")
 	assertMenuButton(t, verify.Markup, "⚖️ 违规处置 · 踢出", "pa:-1005001:verify_failure:v:v")
-	assertMenuButton(t, verify.Markup, "↩️ 返回", "home:-1005001")
+	assertMenuButton(t, verify.Markup, "🔙 返回", "home:-1005001")
 
 	welcome := show("welcome")
-	assertMenuButton(t, welcome.Markup, "开启👋 欢迎语", "tg:-1005001:welcome")
+	assertMenuButton(t, welcome.Markup, "开启🎉 进群欢迎", "tg:-1005001:welcome")
 	assertMenuButton(t, welcome.Markup, "🔄 恢复默认文案", "tg:-1005001:welcome_default")
-	assertMenuButton(t, welcome.Markup, "↩️ 返回", "home:-1005001")
+	assertMenuButton(t, welcome.Markup, "🔙 返回", "home:-1005001")
 	for _, item := range []struct{ screen, text, data string }{
-		{"keyword", "开启🔑 关键词", "tg:-1005001:keyword"},
+		{"keyword", "开启🔇 关键词", "tg:-1005001:keyword"},
 		{"ad", "开启🚫 广告识别", "tg:-1005001:ad"},
 		{"nick", "开启🪪 昵称检查", "tg:-1005001:nick"},
 		{"bio", "开启📝 简介检查", "tg:-1005001:bio"},
-		{"speech", "开启💬 发言检查", "tg:-1005001:speech"},
+		{"speech", "开启🔦 发言检查", "tg:-1005001:speech"},
 	} {
 		page := show(item.screen)
 		assertMenuButton(t, page.Markup, item.text, item.data)
-		assertMenuButton(t, page.Markup, "↩️ 返回", "home:-1005001")
+		assertMenuButton(t, page.Markup, "🔙 返回", "home:-1005001")
 	}
 
 	speech := show("speech")
@@ -122,13 +122,13 @@ func TestPrivatePanelSubmenuActionsUseEmojiWithoutChangingCallbacks(t *testing.T
 	rules := show("rules-message")
 	assertMenuButton(t, rules.Markup, "📋 1. 域名 example.com", "mr:v:-1005001:emoji-rule")
 	assertMenuButton(t, rules.Markup, "➕ 新增规则", "mr:add:-1005001:message")
-	assertMenuButton(t, rules.Markup, "↩️ 返回", "nav:-1005001:speech")
+	assertMenuButton(t, rules.Markup, "🔙 返回", "nav:-1005001:speech")
 
 	world.click(i5A, i5A, rules.MessageID, "mr:v:-1005001:emoji-rule")
 	detail := world.panel(i5A)
 	assertMenuButton(t, detail.Markup, "✏️ 编辑", "mr:ed:-1005001:emoji-rule")
 	assertMenuButton(t, detail.Markup, "🗑️ 删除", "mr:del:-1005001:emoji-rule")
-	assertMenuButton(t, detail.Markup, "↩️ 返回规则列表", "nav:-1005001:rules-message")
+	assertMenuButton(t, detail.Markup, "🔙 返回规则列表", "nav:-1005001:rules-message")
 	world.click(i5A, i5A, detail.MessageID, "mr:ed:-1005001:emoji-rule")
 	edit := world.panel(i5A)
 	assertMenuButtonPrefix(t, edit.Markup, "⏭️ 保持当前内容", "mr:keep:-1005001:")
@@ -140,13 +140,13 @@ func TestPrivatePanelSubmenuActionsUseEmojiWithoutChangingCallbacks(t *testing.T
 	assertMenuButton(t, penalty.Markup, "🔇 禁言 10 分钟", "pa:-1005001:verify_failure:m10:n")
 	assertMenuButton(t, penalty.Markup, "👢 踢出可重进", "pa:-1005001:verify_failure:k:n")
 	assertMenuButton(t, penalty.Markup, "🚫 封禁至解封", "pa:-1005001:verify_failure:b:n")
-	assertMenuButton(t, penalty.Markup, "↩️ 返回", "nav:-1005001:verify")
+	assertMenuButton(t, penalty.Markup, "🔙 返回", "nav:-1005001:verify")
 
 	joinreq := show("joinreq")
 	assertMenuButton(t, joinreq.Markup, "开启📨 申请审核", "jr:-1005001:en:1:000")
 	assertMenuButton(t, joinreq.Markup, "开启🪪 检查昵称", "jr:-1005001:nk:1:000")
 	assertMenuButton(t, joinreq.Markup, "开启📝 检查简介", "jr:-1005001:bio:1:000")
-	assertMenuButton(t, joinreq.Markup, "↩️ 返回", "home:-1005001")
+	assertMenuButton(t, joinreq.Markup, "🔙 返回", "home:-1005001")
 }
 
 func assertMenuButton(t *testing.T, keyboard *tg.InlineKeyboard, label, callback string) {

@@ -136,7 +136,7 @@ func oneEach(items ...tg.InlineButton) *tg.InlineKeyboard {
 
 // 每个功能只展示自己的规则，修改仍按稳定 ID 在整组规则上合并。
 func (s *Service) renderRulesScreen(head, id string, st model.Settings, scope string) (string, *tg.InlineKeyboard) {
-	back := btn("↩️ 返回", "nav:"+id+":"+penaltyPages[scope])
+	back := btn("🔙 返回", "nav:"+id+":"+penaltyPages[scope])
 	var rules []model.ModerationRule
 	for _, r := range st.ModerationRules {
 		if r.Scope == scope {
@@ -217,7 +217,7 @@ func ruleWizardView(title string, p model.Panel) (string, *tg.InlineKeyboard) {
 	case "action":
 		choices := []tg.InlineButton{
 			btn("✅ 明确放行", fmt.Sprintf(pre, "ma")+":allow"),
-			btn("🔍 JEV 复核", fmt.Sprintf(pre, "ma")+":review"),
+			btn("🔍 智能复核", fmt.Sprintf(pre, "ma")+":review"),
 			btn("🔇 禁言", fmt.Sprintf(pre, "ma")+":mute"),
 			btn("🚫 踢出", fmt.Sprintf(pre, "ma")+":kick"),
 		}
@@ -242,7 +242,7 @@ func ruleWizardView(title string, p model.Panel) (string, *tg.InlineKeyboard) {
 				"\n类型：" + ruleKindLabel(r.Kind) + "\n范围：" + ruleScopeLabel(r.Scope) + "\n动作：" + ruleActionLabel(r),
 			oneEach(btn("🗑️ 确认删除", fmt.Sprintf(pre, "dy")), cancel)
 	}
-	return head + "编辑已结束。", oneEach(btn("↩️ 返回", "home:"+id))
+	return head + "编辑已结束。", oneEach(btn("🔙 返回", "home:"+id))
 }
 
 func (s *Service) cbModerateRule(ctx context.Context, q *tg.CallbackQuery, privateID int64, mid int, rest string) error {
@@ -299,7 +299,7 @@ func (s *Service) showRuleDetail(ctx context.Context, uid, privateID int64, mid 
 		btn("✏️ 编辑", "mr:ed:"+id+":"+r.ID),
 		btn(label, "mr:"+switchAction+":"+id+":"+r.ID),
 	}
-	items = append(items, btn("🗑️ 删除", "mr:del:"+id+":"+r.ID), btn("↩️ 返回规则列表", "nav:"+id+":rules-"+r.Scope))
+	items = append(items, btn("🗑️ 删除", "mr:del:"+id+":"+r.ID), btn("🔙 返回规则列表", "nav:"+id+":rules-"+r.Scope))
 	s.present(ctx, uid, privateID, mid, ruleDetailText(s.chatTitle(chatID), r), oneEach(items...), chatID)
 	return nil
 }

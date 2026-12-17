@@ -49,7 +49,7 @@ func (s *Service) drawPenaltyKind(ctx context.Context, uid, privateID int64, mid
 		return err
 	}
 	st := s.store.Settings(chatID)
-	text, kb := renderPenaltyKind(s.head(acc, st), itoa(chatID), kind, st)
+	text, kb := renderPenaltyKind(panelHeading(acc, false), itoa(chatID), kind, st)
 	s.present(ctx, uid, privateID, mid, text, kb, chatID)
 	return nil
 }

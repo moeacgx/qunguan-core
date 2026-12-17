@@ -107,7 +107,7 @@ func renderMemberStatistics(head, id string, st model.Settings) (string, *tg.Inl
 			"\n开启后每分钟检查采集任务，每日保存首次成功获取的群人数。时区 Asia/Shanghai，保留最近 93 天。历史缺少样本时显示“未采集”。",
 		two(btn(toggleText(st.MemberStatisticsEnabled, "📈 人数统计"), "mc:"+id+":toggle:"+boolBit(!st.MemberStatisticsEnabled)+":"+boolBit(st.MemberStatisticsEnabled)),
 			btn("📈 最近 7 天", "mc:"+id+":view:7:0"), btn("📈 最近 30 天", "mc:"+id+":view:30:0"),
-			btn("↩️ 返回", "home:"+id))
+			btn("🔙 返回", "home:"+id))
 }
 
 func (s *Service) cbMemberStatistics(ctx context.Context, q *tg.CallbackQuery, privateID int64, mid int, rest string) error {
@@ -156,7 +156,7 @@ func (s *Service) cbMemberStatistics(ctx context.Context, q *tg.CallbackQuery, p
 	}
 	s.present(ctx, q.From.ID, privateID, mid, body, two(
 		btn("📈 7 天", "mc:"+p[0]+":view:7:0"), btn("📈 30 天", "mc:"+p[0]+":view:30:0"),
-		btn("↩️ 返回", "nav:"+p[0]+":members")), chatID)
+		btn("🔙 返回", "nav:"+p[0]+":members")), chatID)
 	return nil
 }
 

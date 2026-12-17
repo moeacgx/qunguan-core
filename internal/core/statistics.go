@@ -158,7 +158,7 @@ func (s *Service) renderStatistics(head, id string, st model.Settings) (string, 
 			btn("📨 本月邀请排名", "gs:"+id+":invite:month:0"),
 			btn("👥 今日进退群", "gs:"+id+":daily:today:0"),
 			btn("👥 7 日统计", "gs:"+id+":daily:week:0"),
-			btn("↩️ 返回", "home:"+id))
+			btn("🔙 返回", "home:"+id))
 }
 
 func (s *Service) cbStatistics(ctx context.Context, q *tg.CallbackQuery, privateID int64, mid int, rest string) error {
@@ -231,7 +231,7 @@ func (s *Service) cbStatistics(ctx context.Context, q *tg.CallbackQuery, private
 		}
 	}
 	body += "\n\n从开启后收到的事件开始统计。时区 Asia/Shanghai。"
-	kb = append(kb, btn("↩️ 返回统计", "nav:"+p[0]+":statistics"))
+	kb = append(kb, btn("🔙 返回统计", "nav:"+p[0]+":statistics"))
 	s.present(ctx, q.From.ID, privateID, mid, body, two(kb...), chatID)
 	return nil
 }

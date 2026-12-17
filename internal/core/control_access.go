@@ -52,7 +52,7 @@ func (s *Service) renderControl(head, id string, st model.Settings) (string, *tg
 		buttons = append(buttons, btn(markIcon(controlMode(st.ControlAccess) == mode.Value, "⚙️", mode.Label),
 			"ca:"+id+":"+mode.Value+":"+controlMode(st.ControlAccess)))
 	}
-	buttons = append(buttons, btn("↩️ 返回", "home:"+id))
+	buttons = append(buttons, btn("🔙 返回", "home:"+id))
 	return head + "\n\n⚙️ 控制权限\n决定哪些管理员可以配置机器人。\n只有群创建者可以修改本项。", two(buttons...)
 }
 

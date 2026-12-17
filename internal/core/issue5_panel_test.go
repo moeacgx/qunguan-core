@@ -494,12 +494,12 @@ func TestIssue5StartSelectAndGrid(t *testing.T) {
 	if home.Method != "editMessageText" || home.MessageID != msg.MessageID {
 		t.Fatalf("select should edit the same panel: %+v", home)
 	}
-	if !strings.Contains(home.Text, "<b>南港值班群</b>") || !strings.Contains(home.Text, "ID：-1005001") || !strings.Contains(home.Text, "类型：超级群") {
+	if home.Text != "⏳ 正在设置 <b>南港值班群</b>，请选择要更改的项目\n\nID：-1005001" {
 		t.Fatalf("home header: %s", home.Text)
 	}
 	assertCols(t, home.Markup)
 	assertBound(t, home.Markup, i5G1)
-	want := []string{"🛡️ 入群验证", "👋 欢迎语", "🔑 关键词", "🚫 广告识别", "🪪 昵称检查", "📝 简介检查", "💬 发言检查", "📨 入群申请审核", "📊 群组统计", "📈 人数统计", "⚙️ 控制权限", "🌙 夜间模式", "📨 反垃圾", "🔒 新成员限制", "🔄 切换群组", "↩️ 返回"}
+	want := []string{"🤖 进群验证", "🎉 进群欢迎", "🔇 关键词", "🚫 广告识别", "🪪 昵称检查", "📝 简介检查", "🔦 发言检查", "📨 入群申请审核", "📊 群组统计", "📈 人数统计", "⚙️ 控制权限", "🌙 夜间模式", "📨 反垃圾", "🔒 新成员限制", "🔃 切换群"}
 	if got := i5Texts(home.Markup); strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("group grid:\n got %v\n want %v", got, want)
 	}
@@ -557,14 +557,14 @@ func TestIssue5StaleButtonAndIncompleteInput(t *testing.T) {
 	id := w.panel(i5A).MessageID
 	w.click(i5A, i5A, id, "sel:-1005003")
 	ch := w.panel(i5A)
-	if !strings.Contains(ch.Text, "<b>港务广播</b>") || !strings.Contains(ch.Text, "ID：-1005003") || !strings.Contains(ch.Text, "类型：频道") {
+	if ch.Text != "⏳ 正在设置 <b>港务广播</b>，请选择要更改的项目\n\nID：-1005003" {
 		t.Fatalf("channel home: %s", ch.Text)
 	}
-	want := []string{"🔑 关键词", "🚫 广告识别", "🔄 切换", "↩️ 返回"}
+	want := []string{"🔇 关键词", "🚫 广告识别", "🔃 切换频道"}
 	if got := i5Texts(ch.Markup); strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("channel grid: %v", got)
 	}
-	for _, banned := range []string{"入群验证", "欢迎语", "昵称", "简介", "发言检查", "开关群", "群权限", "成员处理"} {
+	for _, banned := range []string{"进群验证", "进群欢迎", "入群验证", "欢迎语", "昵称", "简介", "发言检查", "开关群", "群权限", "成员处理"} {
 		for _, b := range i5Texts(ch.Markup) {
 			if strings.Contains(b, banned) {
 				t.Fatalf("channel button %s contains %s", b, banned)
@@ -802,7 +802,7 @@ func TestIssue5ReadOnlyUnknownAndForeignSession(t *testing.T) {
 	if !strings.Contains(home.Text, "南港值班群") || !strings.Contains(home.Text, "ID：-1005001") || !strings.Contains(home.Text, "只读") {
 		t.Fatalf("owner home: %s", home.Text)
 	}
-	if got := i5Texts(home.Markup); len(got) != 2 || got[0] != "🔄 切换" || got[1] != "↩️ 返回" {
+	if got := i5Texts(home.Markup); len(got) != 1 || got[0] != "🔃 切换" {
 		t.Fatalf("owner should not see mutation buttons: %v", got)
 	}
 	before := w.snaps()

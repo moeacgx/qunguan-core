@@ -16,12 +16,12 @@ import (
 // <new>=v on pa only opens the kind page and writes nothing.
 
 var penaltyLabels = map[string]string{
-	model.PenaltyVerifyFailure: "🛡️ 验证失败",
-	model.PenaltyKeyword:       "🔑 关键词",
+	model.PenaltyVerifyFailure: "🤖 验证失败",
+	model.PenaltyKeyword:       "🔇 关键词",
 	model.PenaltyAd:            "🚫 广告识别",
 	model.PenaltyNickname:      "🪪 昵称检查",
 	model.PenaltyBio:           "📝 简介检查",
-	model.PenaltyMessage:       "💬 发言检查",
+	model.PenaltyMessage:       "🔦 发言检查",
 }
 
 const penaltyUnset = "未设置（沿用原有处理）"
@@ -123,7 +123,7 @@ func renderPenaltyKind(head, id, kind string, st model.Settings) (string, *tg.In
 	if cur != nil {
 		items = append(items, btn("🔄 恢复未设置", "pa:"+id+":"+kind+":n:"+exp))
 	}
-	items = append(items, btn("↩️ 返回", "nav:"+id+":"+penaltyPages[kind]))
+	items = append(items, btn("🔙 返回", "nav:"+id+":"+penaltyPages[kind]))
 	return text, two(items...)
 }
 
