@@ -132,6 +132,10 @@ func spamMatch(m *tg.Message, edited bool, st model.AntiSpam, text string) strin
 
 // 匿名管理员、关联频道自动转发和白名单单独识别。频道身份无法可靠映射到个人。
 func (s *Service) checkSpam(ctx context.Context, m *tg.Message, edited bool, st model.Settings, text string, skipAI bool) bool {
+	return s.checkSpamWithMember(ctx, m, edited, st, text, skipAI, nil)
+}
+
+func (s *Service) checkSpamWithMember(ctx context.Context, m *tg.Message, edited bool, st model.Settings, text string, skipAI bool, knownMember *tg.ChatMember) bool {
 	cfg := st.AntiSpam
 	if len(cfg.Filters) == 0 || m.MessageID <= 0 || m.AutomaticForward {
 		return false
@@ -154,8 +158,17 @@ func (s *Service) checkSpam(ctx context.Context, m *tg.Message, edited bool, st 
 	if reason == "" && (skipAI || !cfg.Filters["ai"]) {
 		return false
 	}
-	member, err := s.tg.GetChatMember(ctx, chat.ID, m.From.ID)
-	if err != nil || member.IsManager() || !memberPresent(member) {
+	var member tg.ChatMember
+	if knownMember != nil {
+		member = *knownMember
+	} else {
+		var err error
+		member, err = s.tg.GetChatMember(ctx, chat.ID, m.From.ID)
+		if err != nil {
+			return false
+		}
+	}
+	if member.IsManager() || !memberPresent(member) {
 		return false
 	}
 	if reason == "" && text != "" {
@@ -204,6 +217,10 @@ func (s *Service) checkSpam(ctx context.Context, m *tg.Message, edited bool, st 
 }
 
 func (s *Service) cleanCommand(ctx context.Context, m *tg.Message, st model.Settings) {
+	s.cleanCommandWithMember(ctx, m, st, nil)
+}
+
+func (s *Service) cleanCommandWithMember(ctx context.Context, m *tg.Message, st model.Settings, knownMember *tg.ChatMember) {
 	if !st.AntiSpam.Filters["command"] || m.SenderChat != nil || m.From == nil || m.MessageID <= 0 || slices.Contains(st.AntiSpam.Allow, m.From.ID) {
 		return
 	}
@@ -211,8 +228,17 @@ func (s *Service) cleanCommand(ctx context.Context, m *tg.Message, st model.Sett
 	if !ok || chat.Removed {
 		return
 	}
-	member, err := s.tg.GetChatMember(ctx, chat.ID, m.From.ID)
-	if err == nil && !member.IsManager() && memberPresent(member) {
+	member := tg.ChatMember{}
+	if knownMember != nil {
+		member = *knownMember
+	} else {
+		var err error
+		member, err = s.tg.GetChatMember(ctx, chat.ID, m.From.ID)
+		if err != nil {
+			return
+		}
+	}
+	if !member.IsManager() && memberPresent(member) {
 		s.executeVerdict(ctx, chat, m.From.ID, m.MessageID, verdict{action: "delete"}, "反垃圾：清除命令")
 	}
 }

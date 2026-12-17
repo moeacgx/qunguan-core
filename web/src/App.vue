@@ -5,7 +5,9 @@ import { copyRules, rulePatch } from "./rule-baseline.js";
 import CheckRules from "./CheckRules.vue";
 import CheckModes from "./CheckModes.vue";
 import JevStatus from "./JevStatus.vue";
+import RateLimit from "./RateLimit.vue";
 import { profileUsesJEV, speechContent } from "./check-modes.js";
+import { rateLimitDraft, rateLimitSummary } from "./rate-limit.js";
 import ModulePenalties from "./ModulePenalties.vue";
 import JoinRequestScreening from "./JoinRequestScreening.vue";
 import GroupStatistics from "./GroupStatistics.vue";
@@ -113,6 +115,7 @@ const form = reactive({
   require_username: false,
   control_access: "all",
   anti_spam: spamDraft(),
+  rate_limit: rateLimitDraft(),
   new_member_restriction: { enabled: false, minutes: 1 },
   speech_checks: speechDraft(),
   statistics_enabled: false,
@@ -307,6 +310,7 @@ function fillForm(s) {
   form.require_username = !!s.require_username;
   form.control_access = s.control_access || "all";
   form.anti_spam = spamDraft(s.anti_spam);
+  form.rate_limit = rateLimitDraft(s.rate_limit);
   form.new_member_restriction = { enabled: false, minutes: 1, ...s.new_member_restriction };
   form.speech_checks = speechDraft(s.speech_checks);
   nicknameWords.value = form.speech_checks.nickname_words.join("\n");
@@ -411,6 +415,12 @@ function settingsBody() {
     if (JSON.stringify(spam) !== JSON.stringify(savedSpam)) {
       body.anti_spam = spam;
       body.expected_anti_spam = savedSpam;
+    }
+    const rateLimit = rateLimitDraft(form.rate_limit);
+    const expectedRateLimit = rateLimitDraft(current.value.settings.rate_limit);
+    if (JSON.stringify(rateLimit) !== JSON.stringify(expectedRateLimit)) {
+      body.rate_limit = rateLimit;
+      body.expected_rate_limit = expectedRateLimit;
     }
     const speech = speechDraft(form.speech_checks);
     speech.nickname_words = nicknameWords.value.split("\n").map(word => word.trim()).filter(Boolean);
@@ -983,6 +993,10 @@ onMounted(async () => {
               <input type="number" min="0" max="86400" required v-model.number="form.speech_checks.reminder_delete_sec" :disabled="readOnly" />
             </label>
             <p class="hint">头像、用户名、频道订阅或原昵称禁用词未达要求时，按发言处置执行，未设置处置时仅提示。</p>
+            <RateLimit :draft="form.rate_limit" :disabled="readOnly" />
+            <p class="hint">限速摘要：{{ rateLimitSummary(form.rate_limit) }} · {{ form.message_check_enabled ? '随发言检查运行' : '发言检查关闭时暂停' }}</p>
+            <p v-if="form.rate_limit.enabled && !current.bot_can_delete" class="error" role="status">机器人缺少删除消息权限，限速无法删除超额消息。</p>
+            <p v-else-if="form.rate_limit.enabled && form.rate_limit.action !== 'delete' && !current.bot_can_restrict" class="error" role="status">当前附加处罚需要机器人限制成员权限。</p>
             <ModulePenalties :modules="['message']" :draft="penalties" :baseline="chatPenaltyBaseline" :form="form" :errors="penaltyFieldErrors" :disabled="readOnly" :bot-can-restrict="current.bot_can_restrict" />
           </fieldset>
 

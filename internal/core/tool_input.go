@@ -21,17 +21,21 @@ func (s *Service) clearToolInput(userID int64) {
 
 func (s *Service) promptToolInput(ctx context.Context, userID, privateID, chatID int64, kind, expected string) error {
 	prompt := map[string]string{
-		"spam-allow":         "发送完整白名单，用空格分隔用户或频道 ID。发送「清空」可移除全部 ID。",
-		"spam-name":          "输入昵称字数上限（1–256）。",
-		"spam-length":        "输入消息字数上限（1–4096）。",
-		"spam-minutes":       "输入禁言时长（1–40000 分钟）。",
-		"spam-delete":        "输入提醒保留时长（0–86400 秒），0 表示一直保留。",
-		"night-time":         "输入每天的限制时段，例如 <code>23:00-07:30</code> 或 <code>0-6</code>。",
-		"night-zone":         "输入时区，例如 <code>Asia/Shanghai</code> 或 <code>Europe/Berlin</code>。",
-		"speech-channel":     "输入你和机器人共同管理的频道 ID。输入 0 取消订阅要求。",
-		"speech-delete":      "输入提醒保留时长（0–86400 秒），0 表示一直保留。",
-		"speech-words":       "每行输入一个昵称禁用词，最多 50 个。发送「清空」移除全部禁用词。",
-		"new-member-minutes": "输入新成员禁言时长（0–40000 分钟）。\n输入 0 表示永久禁言。",
+		"spam-allow":          "发送完整白名单，用空格分隔用户或频道 ID。发送「清空」可移除全部 ID。",
+		"spam-name":           "输入昵称字数上限（1–256）。",
+		"spam-length":         "输入消息字数上限（1–4096）。",
+		"spam-minutes":        "输入禁言时长（1–40000 分钟）。",
+		"spam-delete":         "输入提醒保留时长（0–86400 秒），0 表示一直保留。",
+		"night-time":          "输入每天的限制时段，例如 <code>23:00-07:30</code> 或 <code>0-6</code>。",
+		"night-zone":          "输入时区，例如 <code>Asia/Shanghai</code> 或 <code>Europe/Berlin</code>。",
+		"speech-channel":      "输入你和机器人共同管理的频道 ID。输入 0 取消订阅要求。",
+		"speech-delete":       "输入提醒保留时长（0–86400 秒），0 表示一直保留。",
+		"speech-words":        "每行输入一个昵称禁用词，最多 50 个。发送「清空」移除全部禁用词。",
+		"rate-limit-window":   "输入限速时段，例如 <code>10 秒</code>、<code>3 分钟</code> 或 <code>1 小时</code>。只输入数字时按秒计算。",
+		"rate-limit-count":    "输入每位成员在时段内允许发送的正整数消息条数。",
+		"rate-limit-mute":     "输入超限后的禁言时长（1–40000 分钟）。",
+		"rate-limit-reminder": "输入提醒保留时长（0–86400 秒），0 表示一直保留。",
+		"new-member-minutes":  "输入新成员禁言时长（0–40000 分钟）。\n输入 0 表示永久禁言。",
 	}[kind]
 	if prompt == "" {
 		return bad("未知输入类型")
@@ -122,6 +126,9 @@ func toolPatch(p model.Panel, input string) (string, SettingsPatch, error) {
 	if p.ToolKind == "new-member-minutes" {
 		return newMemberRestrictionInput(p, input)
 	}
+	if strings.HasPrefix(p.ToolKind, "rate-limit-") {
+		return rateLimitInput(p, input)
+	}
 	var patch SettingsPatch
 	if strings.HasPrefix(p.ToolKind, "speech-") {
 		var prev model.SpeechChecks
@@ -171,4 +178,69 @@ func toolPatch(p model.Panel, input string) (string, SettingsPatch, error) {
 		return "", patch, bad("输入类型无效")
 	}
 	return "night", SettingsPatch{NightMode: &next, ExpectedNightMode: &expected}, nil
+}
+
+func rateLimitInput(p model.Panel, input string) (string, SettingsPatch, error) {
+	var baseline rateLimitToolBaseline
+	if json.Unmarshal([]byte(p.ToolExpected), &baseline) != nil {
+		return "", SettingsPatch{}, bad("设置已过期")
+	}
+	previous := baseline.RateLimit
+	next := previous
+	switch p.ToolKind {
+	case "rate-limit-window":
+		seconds, err := parseRateLimitWindow(input)
+		if err != nil {
+			return "", SettingsPatch{}, err
+		}
+		next.WindowSeconds = seconds
+	case "rate-limit-count":
+		count, err := strconv.Atoi(input)
+		if err != nil || count < 1 {
+			return "", SettingsPatch{}, bad("限速条数需为正整数")
+		}
+		next.MaxMessages = count
+	case "rate-limit-mute":
+		minutes, err := strconv.Atoi(input)
+		if err != nil || minutes < 1 || minutes > model.MaxMuteMinutes {
+			return "", SettingsPatch{}, bad("禁言时长需为 1 到 40000 分钟")
+		}
+		next.MuteMinutes = minutes
+	case "rate-limit-reminder":
+		seconds, err := strconv.Atoi(input)
+		if err != nil || seconds < 0 || seconds > 86400 {
+			return "", SettingsPatch{}, bad("提醒保留时间需为 0 到 86400 秒")
+		}
+		next.ReminderDeleteSec = seconds
+	default:
+		return "", SettingsPatch{}, bad("输入类型无效")
+	}
+	return "rate-limit", SettingsPatch{ExpectedUpdatedAt: &baseline.UpdatedAt, RateLimit: &next, ExpectedRateLimit: &previous}, nil
+}
+
+func parseRateLimitWindow(input string) (int64, error) {
+	value := strings.Join(strings.Fields(input), "")
+	multiplier := int64(1)
+	for _, unit := range []struct {
+		labels []string
+		value  int64
+	}{{[]string{"小时", "小時", "时", "時", "小时"}, 3600}, {[]string{"分钟", "分鐘", "分"}, 60}, {[]string{"秒"}, 1}} {
+		matched := false
+		for _, label := range unit.labels {
+			if strings.HasSuffix(value, label) {
+				value = strings.TrimSuffix(value, label)
+				multiplier = unit.value
+				matched = true
+				break
+			}
+		}
+		if matched {
+			break
+		}
+	}
+	amount, err := strconv.ParseInt(value, 10, 64)
+	if err != nil || amount < 1 || amount > model.MaxRateLimitWindowSeconds/multiplier {
+		return 0, bad("限速时段需为正整数秒、分钟或小时")
+	}
+	return amount * multiplier, nil
 }

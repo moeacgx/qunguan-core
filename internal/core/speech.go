@@ -74,11 +74,11 @@ func (s *Service) extraSpeechMissing(ctx context.Context, m *tg.Message, checks 
 	return missing
 }
 
-func (s *Service) sendModerationNotice(ctx context.Context, chatID int64, text string, deleteSec int) {
+func (s *Service) sendModerationNotice(ctx context.Context, chatID int64, text string, deleteSec int) bool {
 	msg, err := s.tg.SendMessage(ctx, chatID, text, nil)
 	if err != nil {
 		s.modlog(chatID, 0, "notice", "send_failed", "管理提示发送失败")
-		return
+		return false
 	}
 	if deleteSec > 0 {
 		task := model.MessageDeletion{ChatID: chatID, MessageID: msg.MessageID, DueAt: time.Now().Add(time.Duration(deleteSec) * time.Second)}
@@ -86,6 +86,7 @@ func (s *Service) sendModerationNotice(ctx context.Context, chatID int64, text s
 			s.modlog(chatID, 0, "notice", "schedule_failed", "提醒已发送，自动删除任务保存失败")
 		}
 	}
+	return true
 }
 
 func (s *Service) deleteDueMessages(ctx context.Context) {
@@ -142,6 +143,7 @@ func renderSpeech(head, id string, st model.Settings, back tg.InlineButton) (str
 	}
 	body += "\n<b>发言处罚：</b>" + penaltyText(penaltyOf(st, model.PenaltyMessage))
 	body += "\n<b>违规提醒：</b>" + reminderText(checks.ReminderDeleteSec)
+	body += "\n<b>发言限速：</b>" + rateLimitSummary(st.RateLimit)
 	if checks.RequireChannel != 0 {
 		body += "\n<b>须订阅频道：</b>" + itoa(checks.RequireChannel)
 	}
@@ -152,7 +154,8 @@ func renderSpeech(head, id string, st model.Settings, back tg.InlineButton) (str
 		toggleRow(id, "必须有头像", "avatar", st.RequireAvatar),
 		toggleRow(id, "必须有用户名", "username", st.RequireUsername),
 		row(btn(mark(checks.RequireChannel != 0, "📢 订阅频道"), prefix+"channel:input"+suffix), rulesButton(id, "speech")),
-		row(penaltiesButton(id, "speech"), btn("♻️ 提醒时长", prefix+"delete:input"+suffix)),
+		row(btn("⏱ 发言限速", "nav:"+id+":rate-limit"), penaltiesButton(id, "speech")),
+		row(btn("♻️ 提醒时长", prefix+"delete:input"+suffix)),
 		row(back),
 	)
 }

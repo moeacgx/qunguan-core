@@ -216,6 +216,7 @@ func (s *Service) GetGlobalDefaults() *model.GlobalDefaults {
 	if gd == nil {
 		// Return empty defaults if not set
 		return &model.GlobalDefaults{
+			RateLimit:        model.DefaultRateLimit(),
 			VerifyType:       "math",
 			VerifyTimeoutSec: 60,
 			VerifyFailAction: "kick",
@@ -291,6 +292,12 @@ func (s *Service) putGlobalDefaults(defaults model.GlobalDefaults, expected *[]m
 
 	if !validMessageMode(defaults.SpeechChecks.MessageMode) {
 		return bad("消息检查方式无效")
+	}
+	if defaults.RateLimit.WindowSeconds == 0 {
+		defaults.RateLimit = model.DefaultRateLimit()
+	}
+	if err := validateRateLimit(defaults.RateLimit); err != nil {
+		return err
 	}
 	keepRules := checked && defaults.ModerationRules == nil
 	if !keepRules {
