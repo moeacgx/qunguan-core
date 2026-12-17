@@ -6,6 +6,7 @@ import CheckRules from "./CheckRules.vue";
 import ModulePenalties from "./ModulePenalties.vue";
 import JoinRequestScreening from "./JoinRequestScreening.vue";
 import GroupStatistics from "./GroupStatistics.vue";
+import AntiSpam from "./AntiSpam.vue";
 import MemberStatistics from "./MemberStatistics.vue";
 import { copyPenalties, penaltyDraft, penaltyPatch, penaltyErrors, joinDraft, joinPatch, joinError, saveFailure } from "./penalty-baseline.js";
 
@@ -27,6 +28,24 @@ const notice = ref("");
 const acting = ref(false);
 const keywordText = ref("");
 const nicknameWords = ref("");
+function spamDraft(value) {
+  return {
+    filters: { ...value?.filters }, allowText: (value?.allow || []).join(" "),
+    message_limit: value?.message_limit ?? 1000, name_limit: value?.name_limit ?? 40,
+    action: value?.action || "warn", warnings: value?.warnings ?? 3,
+    escalation: value?.escalation || "mute", minutes: value?.minutes ?? 60,
+    delete_sec: value?.delete_sec ?? 600,
+  };
+}
+function spamPayload(draft) {
+  const { allowText, ...payload } = draft;
+  payload.allow = allowText.split(/[，,\s]+/).filter(Boolean).map(id => {
+    if (!/^-?\d+$/.test(id) || !Number.isSafeInteger(Number(id)) || !Number(id)) throw new Error("请输入有效的白名单 ID");
+    return Number(id);
+  });
+  payload.filters = Object.fromEntries(Object.entries(draft.filters).filter(([, on]) => on));
+  return payload;
+}
 function speechDraft(value) {
   return {
     require_last_name: !!value?.require_last_name,
@@ -92,6 +111,7 @@ const form = reactive({
   require_avatar: false,
   require_username: false,
   control_access: "all",
+  anti_spam: spamDraft(),
   speech_checks: speechDraft(),
   statistics_enabled: false,
   member_statistics_enabled: false,
@@ -277,6 +297,7 @@ function fillForm(s) {
   form.require_avatar = !!s.require_avatar;
   form.require_username = !!s.require_username;
   form.control_access = s.control_access || "all";
+  form.anti_spam = spamDraft(s.anti_spam);
   form.speech_checks = speechDraft(s.speech_checks);
   nicknameWords.value = form.speech_checks.nickname_words.join("\n");
   form.statistics_enabled = !!s.statistics_enabled;
@@ -371,6 +392,12 @@ function settingsBody() {
     // 表单只提交有修改的常规字段，避免覆盖管理员刚在私聊切换的开关。
     for (const key of ["keyword_enabled", "ad_enabled", "verify_enabled", "welcome_enabled", "nickname_enabled", "bio_enabled", "message_check_enabled"]) {
       if (body[key] === !!current.value.settings[key]) delete body[key];
+    }
+    const spam = spamPayload(form.anti_spam);
+    const savedSpam = spamPayload(spamDraft(current.value.settings.anti_spam));
+    if (JSON.stringify(spam) !== JSON.stringify(savedSpam)) {
+      body.anti_spam = spam;
+      body.expected_anti_spam = savedSpam;
     }
     const speech = speechDraft(form.speech_checks);
     speech.nickname_words = nicknameWords.value.split("\n").map(word => word.trim()).filter(Boolean);
@@ -904,6 +931,8 @@ onMounted(async () => {
             <CheckRules :rules="form.moderation_rules" :scope="item.scope" :disabled="readOnly" :penalty="penalties[item.scope].action" />
             <ModulePenalties :modules="[item.scope]" :draft="penalties" :baseline="chatPenaltyBaseline" :form="form" :errors="penaltyFieldErrors" :disabled="readOnly" :bot-can-restrict="current.bot_can_restrict" />
           </fieldset>
+
+          <AntiSpam v-if="!isChannel" :draft="form.anti_spam" :disabled="readOnly" />
 
           <fieldset v-if="!isChannel">
             <legend>入群申请审核</legend>

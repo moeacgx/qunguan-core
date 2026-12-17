@@ -189,6 +189,7 @@ type JoinRequestScreening struct {
 }
 
 type Settings struct {
+	AntiSpam                AntiSpam         `json:"anti_spam"`
 	SpeechChecks            SpeechChecks     `json:"speech_checks"`
 	NightMode               NightMode        `json:"night_mode"`
 	MemberStatisticsEnabled bool             `json:"member_statistics_enabled"`
@@ -223,6 +224,7 @@ type Settings struct {
 
 func DefaultSettings(chatID int64) Settings {
 	return Settings{
+		AntiSpam:         DefaultAntiSpam(),
 		NightMode:        DefaultNightMode(),
 		ChatID:           chatID,
 		VerifyType:       "math",

@@ -21,6 +21,11 @@ func (s *Service) clearToolInput(userID int64) {
 
 func (s *Service) promptToolInput(ctx context.Context, userID, privateID, chatID int64, kind, expected string) error {
 	prompt := map[string]string{
+		"spam-allow":     "发送完整白名单，用户或频道 ID 用空格隔开，发送「清空」移除全部 ID。",
+		"spam-name":      "发送昵称长度上限，1 到 256 字。",
+		"spam-length":    "发送消息长度上限，1 到 4096 字。",
+		"spam-minutes":   "发送禁言时长，1 到 40000 分钟。",
+		"spam-delete":    "发送提醒保留秒数，范围 0 到 86400，0 表示保留。",
 		"night-time":     "发送时段，例如 0-6 或 23:00-07:30。",
 		"night-zone":     "发送 IANA 时区，例如 Asia/Shanghai 或 Europe/Berlin。",
 		"speech-channel": "发送你与机器人共同管理的频道 ID，填 0 取消订阅要求。",
@@ -66,6 +71,9 @@ func (s *Service) handleToolInput(ctx context.Context, m *tg.Message) bool {
 }
 
 func toolPatch(p model.Panel, input string) (string, SettingsPatch, error) {
+	if strings.HasPrefix(p.ToolKind, "spam-") {
+		return spamInput(p, input)
+	}
 	var patch SettingsPatch
 	if strings.HasPrefix(p.ToolKind, "speech-") {
 		var prev model.SpeechChecks

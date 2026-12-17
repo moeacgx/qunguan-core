@@ -11,6 +11,8 @@ import (
 )
 
 type SettingsPatch struct {
+	AntiSpam                        *model.AntiSpam
+	ExpectedAntiSpam                *model.AntiSpam
 	SpeechChecks                    *model.SpeechChecks
 	ExpectedSpeechChecks            *model.SpeechChecks
 	NightMode                       *model.NightMode
@@ -62,7 +64,9 @@ func sameRules(a, b []model.ModerationRule) bool {
 }
 
 func (p SettingsPatch) groupOnly() bool {
-	return p.SpeechChecks != nil || p.NightMode != nil || p.MemberStatisticsEnabled != nil || p.StatisticsEnabled != nil || p.ControlAccess != nil || p.ModerationRules != nil || p.JEVModel != nil || p.WelcomeEnabled != nil || p.WelcomeText != nil || p.VerifyEnabled != nil ||
+	return p.AntiSpam != nil || p.SpeechChecks != nil || p.NightMode != nil ||
+		p.MemberStatisticsEnabled != nil || p.StatisticsEnabled != nil || p.ControlAccess != nil ||
+		p.ModerationRules != nil || p.JEVModel != nil || p.WelcomeEnabled != nil || p.WelcomeText != nil || p.VerifyEnabled != nil ||
 		p.VerifyType != nil || p.VerifyTimeoutSec != nil || p.VerifyFailAction != nil ||
 		p.QAQuestion != nil || p.QAAnswers != nil || p.NicknameEnabled != nil ||
 		p.BioEnabled != nil || p.MessageCheckEnabled != nil || p.RequireAvatar != nil ||
@@ -129,6 +133,16 @@ func (s *Service) PatchSettings(ctx context.Context, actor, chatID int64, p Sett
 // applyPatch validates p and applies it to st. It runs inside the store lock, so
 // fields the patch does not mention keep whatever a concurrent writer saved.
 func applyPatch(st *model.Settings, p SettingsPatch) error {
+	if p.AntiSpam != nil {
+		if p.ExpectedAntiSpam == nil || !sameSpam(*p.ExpectedAntiSpam, st.AntiSpam) {
+			return settingsConflict()
+		}
+		cfg, err := validateSpam(*p.AntiSpam)
+		if err != nil {
+			return err
+		}
+		st.AntiSpam = cfg
+	}
 	if p.SpeechChecks != nil {
 		if p.ExpectedSpeechChecks == nil || !sameSpeech(*p.ExpectedSpeechChecks, st.SpeechChecks) {
 			return settingsConflict()

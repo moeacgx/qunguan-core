@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"sync"
@@ -14,6 +15,7 @@ import (
 )
 
 type State struct {
+	SpamHistory      map[int64]*model.SpamHistory     `json:"spam_history,omitempty"`
 	MessageDeletions map[string]model.MessageDeletion `json:"message_deletions,omitempty"`
 	NightLocks       map[int64]model.NightLock        `json:"night_locks,omitempty"`
 	Statistics       map[int64]*model.ChatStatistics  `json:"statistics,omitempty"`
@@ -48,6 +50,9 @@ func newState() *State {
 }
 
 func (st *State) normalize() {
+	if st.SpamHistory == nil {
+		st.SpamHistory = map[int64]*model.SpamHistory{}
+	}
 	if st.MessageDeletions == nil {
 		st.MessageDeletions = map[string]model.MessageDeletion{}
 	}
@@ -301,6 +306,14 @@ func (s *Store) Settings(chatID int64) model.Settings {
 }
 
 func cloneSettings(in model.Settings) model.Settings {
+	if in.AntiSpam.Action == "" {
+		in.AntiSpam = model.DefaultAntiSpam()
+	}
+	in.AntiSpam.Filters = maps.Clone(in.AntiSpam.Filters)
+	if in.AntiSpam.Filters == nil {
+		in.AntiSpam.Filters = map[string]bool{}
+	}
+	in.AntiSpam.Allow = append([]int64{}, in.AntiSpam.Allow...)
 	in.SpeechChecks.NicknameWords = append([]string(nil), in.SpeechChecks.NicknameWords...)
 	if in.NightMode.Mode == "" {
 		in.NightMode = model.DefaultNightMode()

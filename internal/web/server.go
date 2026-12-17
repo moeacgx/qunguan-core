@@ -436,6 +436,8 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		WelcomeEnabled                  *bool               `json:"welcome_enabled"`
 		SpeechChecks                    *model.SpeechChecks `json:"speech_checks"`
 		ExpectedSpeechChecks            *model.SpeechChecks `json:"expected_speech_checks"`
+		AntiSpam                        *model.AntiSpam     `json:"anti_spam"`
+		ExpectedAntiSpam                *model.AntiSpam     `json:"expected_anti_spam"`
 		NightMode                       *model.NightMode    `json:"night_mode"`
 		ExpectedNightMode               *model.NightMode    `json:"expected_night_mode"`
 		MemberStatisticsEnabled         *bool               `json:"member_statistics_enabled"`
@@ -480,6 +482,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	st, err := s.svc.PatchSettings(r.Context(), u.ID, id, core.SettingsPatch{
+		AntiSpam: body.AntiSpam, ExpectedAntiSpam: body.ExpectedAntiSpam,
 		SpeechChecks: body.SpeechChecks, ExpectedSpeechChecks: body.ExpectedSpeechChecks,
 		NightMode: body.NightMode, ExpectedNightMode: body.ExpectedNightMode,
 		MemberStatisticsEnabled: body.MemberStatisticsEnabled, ExpectedMemberStatisticsEnabled: body.ExpectedMemberStatisticsEnabled,

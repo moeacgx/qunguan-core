@@ -86,8 +86,17 @@ func (m ChatMember) IsManager() bool {
 }
 
 type Message struct {
-	Photo          []struct{}      `json:"photo,omitempty"`
-	Sticker        *struct{}       `json:"sticker,omitempty"`
+	ForwardOrigin *struct {
+		Type string `json:"type"`
+	} `json:"forward_origin"`
+	ExternalReply    *struct{}       `json:"external_reply"`
+	RichMessage      *struct{}       `json:"rich_message"`
+	AutomaticForward bool            `json:"is_automatic_forward"`
+	CaptionEntities  []MessageEntity `json:"caption_entities"`
+	Photo            []struct{}      `json:"photo,omitempty"`
+	Sticker          *struct {
+		Type string `json:"type"`
+	} `json:"sticker,omitempty"`
 	Video          *struct{}       `json:"video,omitempty"`
 	Animation      *struct{}       `json:"animation,omitempty"`
 	Audio          *struct{}       `json:"audio,omitempty"`
@@ -170,6 +179,7 @@ type JoinRequestAPI interface {
 }
 
 type Update struct {
+	EditedMessage   *Message           `json:"edited_message"`
 	UpdateID        int64              `json:"update_id"`
 	Message         *Message           `json:"message"`
 	ChannelPost     *Message           `json:"channel_post"`
@@ -516,7 +526,7 @@ func (c *Client) GetUpdates(ctx context.Context, offset int64, timeoutSec int) (
 	var out []Update
 	err := c.call(ctx, "getUpdates", map[string]any{
 		"offset": offset, "timeout": timeoutSec,
-		"allowed_updates": []string{"message", "channel_post", "callback_query", "my_chat_member", "chat_member", "chat_join_request"},
+		"allowed_updates": []string{"message", "edited_message", "channel_post", "callback_query", "my_chat_member", "chat_member", "chat_join_request"},
 	}, &out)
 	return out, err
 }

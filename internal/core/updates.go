@@ -2,10 +2,12 @@ package core
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 
 	"qunguan/internal/model"
+	"qunguan/internal/ruleengine"
 	"qunguan/internal/tg"
 )
 
@@ -14,6 +16,15 @@ func (s *Service) HandleUpdate(ctx context.Context, u tg.Update) {
 	switch {
 	case u.Message != nil:
 		s.onMessage(ctx, u.Message)
+	case u.EditedMessage != nil:
+		m := u.EditedMessage
+		if model.IsGroupType(m.Chat.Type) {
+			text := trim(m.Text)
+			if text == "" {
+				text = trim(m.Caption)
+			}
+			s.checkSpam(ctx, m, true, s.store.Settings(m.Chat.ID), text, false)
+		}
 	case u.ChannelPost != nil:
 		s.onChannelPost(ctx, u.ChannelPost)
 	case u.CallbackQuery != nil:
@@ -69,6 +80,11 @@ func (s *Service) onGroupMessage(ctx context.Context, m *tg.Message) {
 	for _, u := range m.NewChatMembers {
 		s.onJoin(ctx, m.Chat, u)
 	}
+	st := s.store.Settings(m.Chat.ID)
+	if m.SenderChat != nil {
+		s.checkSpam(ctx, m, false, st, trim(m.Text), false)
+		return
+	}
 	if m.From == nil || m.From.IsBot {
 		return
 	}
@@ -76,17 +92,37 @@ func (s *Service) onGroupMessage(ctx context.Context, m *tg.Message) {
 	if text == "" {
 		text = trim(m.Caption)
 	}
-	if text == "" && !m.HasMedia() {
+	if text == "" && !m.HasMedia() && m.RichMessage == nil {
 		return
 	}
 	if name, args, ok := parseCommand(text); ok {
-		s.onCommand(ctx, m, name, args)
-		return
+		switch name {
+		case "start", "panel", "kick", "mute", "unmute":
+			s.onCommand(ctx, m, name, args)
+			s.cleanCommand(ctx, m, st)
+			return
+		}
+		if st.AntiSpam.Filters["command"] && len(m.Entities) > 0 && m.Entities[0].Type == "bot_command" && m.Entities[0].Offset == 0 {
+			s.cleanCommand(ctx, m, st)
+			return
+		}
+		if len(st.AntiSpam.Filters) == 0 {
+			return
+		}
 	}
 	if text != "" && s.handleVerifyText(ctx, m, text) {
 		return
 	}
-	st := s.store.Settings(m.Chat.ID)
+	// AI 反垃圾和广告识别共用广告模型，显式发言规则先于模型执行。
+	skipAI := false
+	if st.AntiSpam.Filters["ai"] && st.MessageCheckEnabled && text != "" && !slices.Contains(st.AntiSpam.Allow, m.From.ID) {
+		if result := ruleengine.New(st.ModerationRules).Match(text, "message"); result.Matched != nil {
+			skipAI = true
+		}
+	}
+	if s.checkSpam(ctx, m, false, st, text, skipAI) {
+		return
+	}
 	checkProfile := st.MessageCheckEnabled && (st.RequireAvatar || st.RequireUsername || st.SpeechChecks.RequireLastName ||
 		st.SpeechChecks.RequireChannel != 0 || len(st.SpeechChecks.NicknameWords) > 0) && m.SenderChat == nil
 	if text == "" && !checkProfile {
@@ -104,6 +140,9 @@ func (s *Service) onGroupMessage(ctx context.Context, m *tg.Message) {
 		return
 	}
 	if text != "" {
+		if st.AntiSpam.Filters["ai"] && !slices.Contains(st.AntiSpam.Allow, m.From.ID) {
+			st.AdEnabled = false
+		}
 		s.moderateText(ctx, st, m.Chat, m.From.ID, m.MessageID, text)
 	}
 }
@@ -298,6 +337,8 @@ func (s *Service) dispatchCallback(ctx context.Context, q *tg.CallbackQuery) err
 		return s.cbMemberStatistics(ctx, q, privateID, mid, strings.TrimPrefix(data, "mc:"))
 	case strings.HasPrefix(data, "nm:"):
 		return s.cbNight(ctx, q, privateID, mid, strings.TrimPrefix(data, "nm:"))
+	case strings.HasPrefix(data, "sp:"):
+		return s.cbSpam(ctx, q, privateID, mid, strings.TrimPrefix(data, "sp:"))
 	case strings.HasPrefix(data, "sc:"):
 		return s.cbSpeechChecks(ctx, q, privateID, mid, strings.TrimPrefix(data, "sc:"))
 	default:
