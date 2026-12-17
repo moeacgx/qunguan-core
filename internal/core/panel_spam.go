@@ -23,7 +23,7 @@ func renderSpam(head, id string, cfg model.AntiSpam, penalty bool) (string, *tg.
 	for _, options := range spamRows {
 		buttons := make([]tg.InlineButton, 0, len(options))
 		for _, option := range options {
-			buttons = append(buttons, button(spamChoice(cfg.Filters[option.key], option.label), "filter-"+option.key))
+			buttons = append(buttons, button(checkboxLabel(cfg.Filters[option.key], option.label), "filter-"+option.key))
 		}
 		kb.InlineKeyboard = append(kb.InlineKeyboard, buttons)
 	}
@@ -35,16 +35,9 @@ func renderSpam(head, id string, cfg model.AntiSpam, penalty bool) (string, *tg.
 	return body, kb
 }
 
-func spamChoice(selected bool, label string) string {
-	if selected {
-		return mark(true, label)
-	}
-	return "⬜ " + label
-}
-
 func spamPenaltyMenu(body, id string, cfg model.AntiSpam, button func(string, string) tg.InlineButton) (string, *tg.InlineKeyboard) {
 	action := func(key string) tg.InlineButton {
-		return button(spamChoice(cfg.Action == key, spamActionLabel(key)), "act-"+key)
+		return button(checkboxLabel(cfg.Action == key, spamActionLabel(key)), "act-"+key)
 	}
 	kb := keyboard(
 		row(action("warn"), action("mute"), action("kick")),
@@ -54,10 +47,10 @@ func spamPenaltyMenu(body, id string, cfg model.AntiSpam, button func(string, st
 		counts := row()
 		for i := 1; i <= 5; i++ {
 			n := strconv.Itoa(i)
-			counts = append(counts, button(spamChoice(i == cfg.Warnings, n), "warn-"+n))
+			counts = append(counts, button(checkboxLabel(i == cfg.Warnings, n), "warn-"+n))
 		}
 		after := func(key string) tg.InlineButton {
-			return button(spamChoice(cfg.Escalation == key, spamActionLabel(key)), "after-"+key)
+			return button(checkboxLabel(cfg.Escalation == key, spamActionLabel(key)), "after-"+key)
 		}
 		kb.InlineKeyboard = append(kb.InlineKeyboard,
 			row(btn("警告次数", "label:"+id)), counts,

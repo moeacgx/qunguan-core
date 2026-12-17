@@ -48,6 +48,13 @@ func mark(on bool, label string) string {
 	return label
 }
 
+func checkboxLabel(selected bool, label string) string {
+	if selected {
+		return mark(true, label)
+	}
+	return "⬜ " + label
+}
+
 func keyboard(rows ...[]tg.InlineButton) *tg.InlineKeyboard {
 	return &tg.InlineKeyboard{InlineKeyboard: rows}
 }
