@@ -87,7 +87,8 @@ func (s *Service) onGroupMessage(ctx context.Context, m *tg.Message) {
 		return
 	}
 	st := s.store.Settings(m.Chat.ID)
-	checkProfile := st.MessageCheckEnabled && (st.RequireAvatar || st.RequireUsername) && m.SenderChat == nil
+	checkProfile := st.MessageCheckEnabled && (st.RequireAvatar || st.RequireUsername || st.SpeechChecks.RequireLastName ||
+		st.SpeechChecks.RequireChannel != 0 || len(st.SpeechChecks.NicknameWords) > 0) && m.SenderChat == nil
 	if text == "" && !checkProfile {
 		return
 	}
@@ -297,6 +298,8 @@ func (s *Service) dispatchCallback(ctx context.Context, q *tg.CallbackQuery) err
 		return s.cbMemberStatistics(ctx, q, privateID, mid, strings.TrimPrefix(data, "mc:"))
 	case strings.HasPrefix(data, "nm:"):
 		return s.cbNight(ctx, q, privateID, mid, strings.TrimPrefix(data, "nm:"))
+	case strings.HasPrefix(data, "sc:"):
+		return s.cbSpeechChecks(ctx, q, privateID, mid, strings.TrimPrefix(data, "sc:"))
 	default:
 		return bad("无法识别的按钮")
 	}

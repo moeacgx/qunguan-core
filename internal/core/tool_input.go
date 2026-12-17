@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,10 +20,17 @@ func (s *Service) clearToolInput(userID int64) {
 }
 
 func (s *Service) promptToolInput(ctx context.Context, userID, privateID, chatID int64, kind, expected string) error {
-	prompt := "请回复这条消息，发送时段，例如 0-6 或 23:00-07:30。"
-	if kind == "night-zone" {
-		prompt = "请回复这条消息，发送 IANA 时区，例如 Asia/Shanghai 或 Europe/Berlin。"
+	prompt := map[string]string{
+		"night-time":     "发送时段，例如 0-6 或 23:00-07:30。",
+		"night-zone":     "发送 IANA 时区，例如 Asia/Shanghai 或 Europe/Berlin。",
+		"speech-channel": "发送你与机器人共同管理的频道 ID，填 0 取消订阅要求。",
+		"speech-delete":  "发送提醒保留秒数，范围 0 到 86400，0 表示保留。",
+		"speech-words":   "发送完整昵称禁止词表，每行一个词，最多 50 项。发送「清空」移除词表。",
+	}[kind]
+	if prompt == "" {
+		return bad("未知输入类型")
 	}
+	prompt = "请回复这条消息，" + prompt
 	msg, err := s.tg.SendMessage(ctx, privateID, prompt+"\n发送 /start 取消。", nil)
 	if err != nil {
 		return bad("输入提示发送失败")
@@ -36,7 +44,7 @@ func (s *Service) promptToolInput(ctx context.Context, userID, privateID, chatID
 
 func (s *Service) handleToolInput(ctx context.Context, m *tg.Message) bool {
 	p, ok := s.store.Panel(m.From.ID)
-	if !ok || p.ToolKind == "" || m.ReplyToMessage == nil || m.ReplyToMessage.MessageID != p.ToolPromptID {
+	if m.Chat.ID != m.From.ID || trim(m.Text) == "" || strings.HasPrefix(trim(m.Text), "/") || !ok || p.ToolKind == "" || m.ReplyToMessage == nil || m.ReplyToMessage.MessageID != p.ToolPromptID {
 		return false
 	}
 	if !time.Now().Before(p.ToolExpiresAt) || p.SelectedChat != p.ToolChat {
@@ -44,35 +52,63 @@ func (s *Service) handleToolInput(ctx context.Context, m *tg.Message) bool {
 		_, _ = s.tg.SendMessage(ctx, m.Chat.ID, "输入已过期，请重新打开设置。", nil)
 		return true
 	}
-	var expected model.NightMode
-	if err := json.Unmarshal([]byte(p.ToolExpected), &expected); err != nil {
-		s.clearToolInput(m.From.ID)
-		return true
-	}
-	next := expected
-	var err error
-	if p.ToolKind == "night-time" {
-		period := strings.ReplaceAll(strings.TrimSpace(m.Text), "—", "-")
-		period = strings.ReplaceAll(period, "–", "-")
-		start, end, found := strings.Cut(period, "-")
-		if !found {
-			err = bad("请发送有效时段，例如 23:00-07:30")
-		} else {
-			next.Start, next.End = strings.TrimSpace(start), strings.TrimSpace(end)
-		}
-	} else if p.ToolKind == "night-zone" {
-		next.Timezone = strings.TrimSpace(m.Text)
-	} else {
-		err = bad("输入类型无效")
-	}
+	screen, patch, err := toolPatch(p, strings.TrimSpace(m.Text))
 	if err == nil {
-		_, err = s.PatchSettings(ctx, m.From.ID, p.ToolChat, SettingsPatch{NightMode: &next, ExpectedNightMode: &expected})
+		_, err = s.PatchSettings(ctx, m.From.ID, p.ToolChat, patch)
 	}
 	if err != nil {
 		_, _ = s.tg.SendMessage(ctx, m.Chat.ID, esc(err.Error()), nil)
 		return true
 	}
 	s.clearToolInput(m.From.ID)
-	_ = s.showScreen(ctx, m.From.ID, m.Chat.ID, 0, p.ToolChat, "night")
+	_ = s.showScreen(ctx, m.From.ID, m.Chat.ID, 0, p.ToolChat, screen)
 	return true
+}
+
+func toolPatch(p model.Panel, input string) (string, SettingsPatch, error) {
+	var patch SettingsPatch
+	if strings.HasPrefix(p.ToolKind, "speech-") {
+		var prev model.SpeechChecks
+		if json.Unmarshal([]byte(p.ToolExpected), &prev) != nil {
+			return "", patch, bad("设置已过期")
+		}
+		next := prev
+		var err error
+		switch p.ToolKind {
+		case "speech-channel":
+			next.RequireChannel, err = strconv.ParseInt(input, 10, 64)
+		case "speech-delete":
+			next.ReminderDeleteSec, err = strconv.Atoi(input)
+		case "speech-words":
+			next.NicknameWords = strings.Split(input, "\n")
+			if input == "清空" {
+				next.NicknameWords = nil
+			}
+		default:
+			return "", patch, bad("输入类型无效")
+		}
+		if err != nil {
+			return "", patch, bad("请发送有效的整数")
+		}
+		return "speech", SettingsPatch{SpeechChecks: &next, ExpectedSpeechChecks: &prev}, nil
+	}
+	var expected model.NightMode
+	if json.Unmarshal([]byte(p.ToolExpected), &expected) != nil {
+		return "", patch, bad("设置已过期")
+	}
+	next := expected
+	switch p.ToolKind {
+	case "night-time":
+		period := strings.NewReplacer("—", "-", "–", "-").Replace(input)
+		start, end, found := strings.Cut(period, "-")
+		if !found {
+			return "", patch, bad("请发送有效时段，例如 23:00-07:30")
+		}
+		next.Start, next.End = trim(start), trim(end)
+	case "night-zone":
+		next.Timezone = input
+	default:
+		return "", patch, bad("输入类型无效")
+	}
+	return "night", SettingsPatch{NightMode: &next, ExpectedNightMode: &expected}, nil
 }

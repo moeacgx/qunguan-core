@@ -136,7 +136,7 @@ func (s *Service) applyProfile(ctx context.Context, st model.Settings, chat mode
 
 // 资料条件独立判断，单次发言只执行一次本模块配置的处置。
 func (s *Service) checkSpeaker(ctx context.Context, m *tg.Message, st model.Settings) bool {
-	var missing []string
+	missing := s.extraSpeechMissing(ctx, m, st.SpeechChecks)
 	if st.RequireAvatar {
 		api, ok := s.tg.(tg.ProfilePhotoAPI)
 		if !ok {
@@ -155,9 +155,7 @@ func (s *Service) checkSpeaker(ctx context.Context, m *tg.Message, st model.Sett
 	}
 	detail := "发言要求未满足，请设置" + strings.Join(missing, "和") + "。"
 	s.modlog(m.Chat.ID, m.From.ID, "message", "requirements_missing", detail)
-	if _, err := s.tg.SendMessage(ctx, m.Chat.ID, mention(*m.From)+" "+detail, nil); err != nil {
-		s.modlog(m.Chat.ID, m.From.ID, "message", "skipped_api", "发言条件提示发送失败")
-	}
+	s.sendModerationNotice(ctx, m.Chat.ID, mention(*m.From)+" "+detail, st.SpeechChecks.ReminderDeleteSec)
 	v, configured := configuredPenalty(st, model.PenaltyMessage)
 	if !configured {
 		return false

@@ -26,6 +26,15 @@ const error = ref("");
 const notice = ref("");
 const acting = ref(false);
 const keywordText = ref("");
+const nicknameWords = ref("");
+function speechDraft(value) {
+  return {
+    require_last_name: !!value?.require_last_name,
+    require_channel: value?.require_channel ?? 0,
+    nickname_words: [...(value?.nickname_words || [])],
+    reminder_delete_sec: value?.reminder_delete_sec ?? 0,
+  };
+}
 const answerText = ref("");
 
 // Loading and status
@@ -83,6 +92,7 @@ const form = reactive({
   require_avatar: false,
   require_username: false,
   control_access: "all",
+  speech_checks: speechDraft(),
   statistics_enabled: false,
   member_statistics_enabled: false,
   night_mode: { enabled: false, mode: "mute", start: "00:00", end: "06:00", timezone: "Asia/Shanghai", notify: true },
@@ -267,6 +277,8 @@ function fillForm(s) {
   form.require_avatar = !!s.require_avatar;
   form.require_username = !!s.require_username;
   form.control_access = s.control_access || "all";
+  form.speech_checks = speechDraft(s.speech_checks);
+  nicknameWords.value = form.speech_checks.nickname_words.join("\n");
   form.statistics_enabled = !!s.statistics_enabled;
   form.member_statistics_enabled = !!s.member_statistics_enabled;
   form.night_mode = { enabled: false, mode: "mute", start: "00:00", end: "06:00", timezone: "Asia/Shanghai", notify: true, ...s.night_mode };
@@ -359,6 +371,13 @@ function settingsBody() {
     // 表单只提交有修改的常规字段，避免覆盖管理员刚在私聊切换的开关。
     for (const key of ["keyword_enabled", "ad_enabled", "verify_enabled", "welcome_enabled", "nickname_enabled", "bio_enabled", "message_check_enabled"]) {
       if (body[key] === !!current.value.settings[key]) delete body[key];
+    }
+    const speech = speechDraft(form.speech_checks);
+    speech.nickname_words = nicknameWords.value.split("\n").map(word => word.trim()).filter(Boolean);
+    const previous = speechDraft(current.value.settings.speech_checks);
+    if (JSON.stringify(speech) !== JSON.stringify(previous)) {
+      body.speech_checks = speech;
+      body.expected_speech_checks = previous;
     }
     if (form.control_access !== (current.value.settings.control_access || "all")) {
       body.control_access = form.control_access;
@@ -869,6 +888,17 @@ onMounted(async () => {
             <template v-if="item.scope === 'message'">
               <label><input type="checkbox" v-model="form.require_avatar" :disabled="readOnly" /> 必须设置头像</label>
               <label><input type="checkbox" v-model="form.require_username" :disabled="readOnly" /> 必须设置 Telegram 用户名</label>
+              <label><input type="checkbox" v-model="form.speech_checks.require_last_name" :disabled="readOnly" /> 必须设置姓氏</label>
+              <label>必须订阅的频道 ID（0 关闭）
+                <input type="number" step="1" max="0" required v-model.number="form.speech_checks.require_channel" :disabled="readOnly" />
+              </label>
+              <p class="hint">请选择你和机器人共同管理的频道。频道查询异常时跳过订阅检查。</p>
+              <label>昵称禁止词（每行一个，最多 50 项）
+                <textarea rows="3" v-model="nicknameWords" :disabled="readOnly"></textarea>
+              </label>
+              <label>提醒删除时间（秒，0 保留）
+                <input type="number" min="0" max="86400" required v-model.number="form.speech_checks.reminder_delete_sec" :disabled="readOnly" />
+              </label>
               <p class="hint">开启发言检查后生效。缺少资料时按发言处置执行，未设置处置时仅提示。</p>
             </template>
             <CheckRules :rules="form.moderation_rules" :scope="item.scope" :disabled="readOnly" :penalty="penalties[item.scope].action" />

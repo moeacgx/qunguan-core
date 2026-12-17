@@ -11,6 +11,8 @@ import (
 )
 
 type SettingsPatch struct {
+	SpeechChecks                    *model.SpeechChecks
+	ExpectedSpeechChecks            *model.SpeechChecks
 	NightMode                       *model.NightMode
 	ExpectedNightMode               *model.NightMode
 	MemberStatisticsEnabled         *bool
@@ -60,7 +62,7 @@ func sameRules(a, b []model.ModerationRule) bool {
 }
 
 func (p SettingsPatch) groupOnly() bool {
-	return p.NightMode != nil || p.MemberStatisticsEnabled != nil || p.StatisticsEnabled != nil || p.ControlAccess != nil || p.ModerationRules != nil || p.JEVModel != nil || p.WelcomeEnabled != nil || p.WelcomeText != nil || p.VerifyEnabled != nil ||
+	return p.SpeechChecks != nil || p.NightMode != nil || p.MemberStatisticsEnabled != nil || p.StatisticsEnabled != nil || p.ControlAccess != nil || p.ModerationRules != nil || p.JEVModel != nil || p.WelcomeEnabled != nil || p.WelcomeText != nil || p.VerifyEnabled != nil ||
 		p.VerifyType != nil || p.VerifyTimeoutSec != nil || p.VerifyFailAction != nil ||
 		p.QAQuestion != nil || p.QAAnswers != nil || p.NicknameEnabled != nil ||
 		p.BioEnabled != nil || p.MessageCheckEnabled != nil || p.RequireAvatar != nil ||
@@ -83,6 +85,24 @@ func (s *Service) PatchSettings(ctx context.Context, actor, chatID int64, p Sett
 	}
 	if p.NightMode != nil && p.NightMode.Enabled && !acc.Bot.Flags().CanRestrictMembers {
 		return s.store.Settings(chatID), denied("机器人需要限制成员权限才能启用夜间模式")
+	}
+	if p.SpeechChecks != nil && p.SpeechChecks.RequireChannel != 0 && (p.ExpectedSpeechChecks == nil || p.SpeechChecks.RequireChannel != p.ExpectedSpeechChecks.RequireChannel) {
+		if p.SpeechChecks.RequireChannel >= 0 {
+			return model.Settings{}, bad("频道 ID 必须为负数")
+		}
+		if _, err := s.Access(ctx, actor, p.SpeechChecks.RequireChannel, "settings"); err != nil {
+			return model.Settings{}, denied("请使用你和机器人共同管理的频道")
+		}
+		lookupCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		channel, lookupErr := s.tg.GetChat(lookupCtx, p.SpeechChecks.RequireChannel)
+		if lookupErr != nil || channel.Type != "channel" || channel.ID != p.SpeechChecks.RequireChannel {
+			return s.store.Settings(chatID), bad("无法确认订阅目标为频道")
+		}
+		bot, lookupErr := s.tg.GetChatMember(lookupCtx, channel.ID, s.botIdentity().ID)
+		if lookupErr != nil || !bot.IsManager() {
+			return s.store.Settings(chatID), bad("机器人需要是订阅频道的管理员")
+		}
 	}
 	if p.Policy.enablesScreening() {
 		// Telegram only lets a bot decide join requests with can_invite_users. This is
@@ -109,6 +129,16 @@ func (s *Service) PatchSettings(ctx context.Context, actor, chatID int64, p Sett
 // applyPatch validates p and applies it to st. It runs inside the store lock, so
 // fields the patch does not mention keep whatever a concurrent writer saved.
 func applyPatch(st *model.Settings, p SettingsPatch) error {
+	if p.SpeechChecks != nil {
+		if p.ExpectedSpeechChecks == nil || !sameSpeech(*p.ExpectedSpeechChecks, st.SpeechChecks) {
+			return settingsConflict()
+		}
+		value, err := validateSpeech(*p.SpeechChecks)
+		if err != nil {
+			return err
+		}
+		st.SpeechChecks = value
+	}
 	if p.NightMode != nil {
 		if p.ExpectedNightMode == nil || normalizeNight(*p.ExpectedNightMode) != normalizeNight(st.NightMode) {
 			return settingsConflict()

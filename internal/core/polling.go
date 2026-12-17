@@ -101,6 +101,7 @@ func (s *Service) StartExpire(ctx context.Context) {
 	// Start expire goroutine
 	go runMaintenance(expireCtx, time.Second, s.Expire)
 	go runMaintenance(expireCtx, time.Minute, s.maintainGroups)
+	go runMaintenance(expireCtx, time.Second, s.deleteDueMessages)
 	slog.Info("expire consumer started")
 }
 

@@ -201,13 +201,17 @@ func (s *Service) renderScreen(acc Access, screen string) (string, *tg.InlineKey
 	case "speech":
 		body := head + fmt.Sprintf("\n\n发言检查：%s\n必须设置头像：%s\n必须设置用户名：%s", onOff(st.MessageCheckEnabled), onOff(st.RequireAvatar), onOff(st.RequireUsername))
 		body += "\n开启发言检查后生效。缺少资料时按发言处置执行，未设置处置时仅提示。"
-		return body, two(
+		body += fmt.Sprintf("\n必须设置姓氏：%s\n订阅频道：%d\n昵称禁止词：%d 项\n提醒删除：%d 秒",
+			onOff(st.SpeechChecks.RequireLastName), st.SpeechChecks.RequireChannel, len(st.SpeechChecks.NicknameWords), st.SpeechChecks.ReminderDeleteSec)
+		items := []tg.InlineButton{
 			btn(toggleText(st.MessageCheckEnabled, "💬 发言检查"), "tg:"+id+":speech"),
 			penaltyButton(id, model.PenaltyMessage, st),
 			btn(toggleText(st.RequireAvatar, "🖼️ 头像要求"), "tg:"+id+":avatar"),
 			btn(toggleText(st.RequireUsername, "👤 用户名要求"), "tg:"+id+":username"),
-			btn("📋 检查规则", "nav:"+id+":rules-message"), back,
-		)
+		}
+		items = append(items, speechButtons(id, st)...)
+		items = append(items, btn("📋 检查规则", "nav:"+id+":rules-message"), back)
+		return body, two(items...)
 	case "rules-message", "rules-nickname", "rules-bio":
 		scope := strings.TrimPrefix(screen, "rules-")
 		return s.renderRulesScreen(head, id, st, scope)

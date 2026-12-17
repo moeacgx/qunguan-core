@@ -189,6 +189,7 @@ type JoinRequestScreening struct {
 }
 
 type Settings struct {
+	SpeechChecks            SpeechChecks     `json:"speech_checks"`
 	NightMode               NightMode        `json:"night_mode"`
 	MemberStatisticsEnabled bool             `json:"member_statistics_enabled"`
 	StatisticsEnabled       bool             `json:"statistics_enabled"`

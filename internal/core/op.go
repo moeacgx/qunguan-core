@@ -67,6 +67,7 @@ type Service struct {
 	fixtures      []config.Fixture
 
 	muteMu            sync.Mutex
+	deletionMu        sync.Mutex
 	maintenanceMu     sync.Mutex
 	groupPermissionMu sync.Mutex
 	mu                sync.Mutex

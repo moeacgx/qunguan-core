@@ -14,24 +14,25 @@ import (
 )
 
 type State struct {
-	NightLocks      map[int64]model.NightLock       `json:"night_locks,omitempty"`
-	Statistics      map[int64]*model.ChatStatistics `json:"statistics,omitempty"`
-	Chats           map[int64]*model.Chat           `json:"chats"`
-	Admins          map[string]*model.Admin         `json:"admins"`
-	Settings        map[int64]*model.Settings       `json:"settings"`
-	Sessions        map[string]*model.WebSession    `json:"sessions"`
-	Verify          map[string]*model.Verification  `json:"verify"`
-	Mutes           map[string]model.MuteLock       `json:"mutes,omitempty"`
-	Users           map[int64]*model.User           `json:"users"`
-	Panels          map[int64]*model.Panel          `json:"panels"`
-	Audits          []model.Audit                   `json:"audits"`
-	Logs            []model.ModLog                  `json:"logs"`
-	Seq             int64                           `json:"seq"`
-	OwnerCreds      *owner.Credentials              `json:"owner_credentials,omitempty"`
-	BotTokenState   *owner.TokenState               `json:"bot_token_state,omitempty"`
-	ActivationState *owner.ActivationState          `json:"activation_state,omitempty"`
-	GlobalDefaults  *model.GlobalDefaults           `json:"global_defaults,omitempty"`
-	JEVConfig       *model.JEVConfig                `json:"jev_config,omitempty"`
+	MessageDeletions map[string]model.MessageDeletion `json:"message_deletions,omitempty"`
+	NightLocks       map[int64]model.NightLock        `json:"night_locks,omitempty"`
+	Statistics       map[int64]*model.ChatStatistics  `json:"statistics,omitempty"`
+	Chats            map[int64]*model.Chat            `json:"chats"`
+	Admins           map[string]*model.Admin          `json:"admins"`
+	Settings         map[int64]*model.Settings        `json:"settings"`
+	Sessions         map[string]*model.WebSession     `json:"sessions"`
+	Verify           map[string]*model.Verification   `json:"verify"`
+	Mutes            map[string]model.MuteLock        `json:"mutes,omitempty"`
+	Users            map[int64]*model.User            `json:"users"`
+	Panels           map[int64]*model.Panel           `json:"panels"`
+	Audits           []model.Audit                    `json:"audits"`
+	Logs             []model.ModLog                   `json:"logs"`
+	Seq              int64                            `json:"seq"`
+	OwnerCreds       *owner.Credentials               `json:"owner_credentials,omitempty"`
+	BotTokenState    *owner.TokenState                `json:"bot_token_state,omitempty"`
+	ActivationState  *owner.ActivationState           `json:"activation_state,omitempty"`
+	GlobalDefaults   *model.GlobalDefaults            `json:"global_defaults,omitempty"`
+	JEVConfig        *model.JEVConfig                 `json:"jev_config,omitempty"`
 }
 
 func newState() *State {
@@ -47,6 +48,9 @@ func newState() *State {
 }
 
 func (st *State) normalize() {
+	if st.MessageDeletions == nil {
+		st.MessageDeletions = map[string]model.MessageDeletion{}
+	}
 	if st.NightLocks == nil {
 		st.NightLocks = map[int64]model.NightLock{}
 	}
@@ -297,6 +301,7 @@ func (s *Store) Settings(chatID int64) model.Settings {
 }
 
 func cloneSettings(in model.Settings) model.Settings {
+	in.SpeechChecks.NicknameWords = append([]string(nil), in.SpeechChecks.NicknameWords...)
 	if in.NightMode.Mode == "" {
 		in.NightMode = model.DefaultNightMode()
 	}
