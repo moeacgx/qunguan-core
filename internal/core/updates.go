@@ -60,6 +60,9 @@ func (s *Service) onPrivate(ctx context.Context, m *tg.Message) {
 	if s.handlePrivateRule(ctx, m) {
 		return
 	}
+	if s.activityInput(ctx, m, name) {
+		return
+	}
 	if s.handleToolInput(ctx, m) {
 		return
 	}
@@ -134,6 +137,7 @@ func (s *Service) onGroupMessage(ctx context.Context, m *tg.Message) {
 		return
 	}
 	if member.IsManager() {
+		s.handleActivities(ctx, m)
 		return
 	}
 	if checkProfile && s.checkSpeaker(ctx, m, st) {
@@ -143,7 +147,9 @@ func (s *Service) onGroupMessage(ctx context.Context, m *tg.Message) {
 		if st.AntiSpam.Filters["ai"] && !slices.Contains(st.AntiSpam.Allow, m.From.ID) {
 			st.AdEnabled = false
 		}
-		s.moderateText(ctx, st, m.Chat, m.From.ID, m.MessageID, text)
+		if s.moderateText(ctx, st, m.Chat, m.From.ID, m.MessageID, text) && memberPresent(member) {
+			s.handleActivities(ctx, m)
+		}
 	}
 }
 
@@ -296,6 +302,9 @@ func (s *Service) dispatchCallback(ctx context.Context, q *tg.CallbackQuery) err
 	if !strings.HasPrefix(data, "mr:") {
 		// Any other page ends a rule wizard, so its old buttons stop working.
 		s.clearRuleState(q.From.ID)
+	}
+	if strings.HasPrefix(data, "ax:") {
+		return s.activityCallback(ctx, q, privateID, mid, strings.TrimPrefix(data, "ax:"))
 	}
 	if strings.HasPrefix(data, "nmr:") {
 		return s.cbNewMemberRestriction(ctx, q, privateID, mid, strings.TrimPrefix(data, "nmr:"))

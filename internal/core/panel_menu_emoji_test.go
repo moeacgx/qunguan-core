@@ -40,6 +40,7 @@ func TestPrivatePanelOutgoingMenusUseConsistentEmoji(t *testing.T) {
 	world.click(i5A, i5A, groupList.MessageID, "sel:-1005001")
 	home := world.panel(i5A)
 	assertMenuRows(t, home.Markup, [][]string{
+		{"⏰ 定时消息", "💬 自动回复"},
 		{"🤖 进群验证", "🎉 进群欢迎"},
 		{"⚙️ 控制权限", "📨 入群申请审核"},
 		{"📊 群组统计", "📈 人数统计"},
@@ -47,9 +48,11 @@ func TestPrivatePanelOutgoingMenusUseConsistentEmoji(t *testing.T) {
 		{"🔇 违禁词", "📨 反垃圾"},
 		{"🪪 昵称检查", "📝 简介检查"},
 		{"🚫 广告识别", "🔒 新成员限制"},
+		{"🎁 抽奖"},
 		{"🔃 切换群"},
 	})
 	assertMenuCallbacks(t, home.Markup, [][]string{
+		{"nav:-1005001:schedule", "nav:-1005001:reply"},
 		{"nav:-1005001:verify", "nav:-1005001:welcome"},
 		{"nav:-1005001:control", "nav:-1005001:joinreq"},
 		{"nav:-1005001:statistics", "nav:-1005001:members"},
@@ -57,6 +60,7 @@ func TestPrivatePanelOutgoingMenusUseConsistentEmoji(t *testing.T) {
 		{"nav:-1005001:keyword", "nav:-1005001:spam"},
 		{"nav:-1005001:nick", "nav:-1005001:bio"},
 		{"nav:-1005001:ad", "nav:-1005001:new-member"},
+		{"nav:-1005001:lottery"},
 		{"list"},
 	})
 	assertBound(t, home.Markup, i5G1)

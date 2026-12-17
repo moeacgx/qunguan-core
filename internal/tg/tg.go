@@ -510,6 +510,18 @@ func (c *Client) DeclineChatJoinRequest(ctx context.Context, chatID, userID int6
 	return c.call(ctx, "declineChatJoinRequest", map[string]any{"chat_id": chatID, "user_id": userID}, nil)
 }
 
+type PinAPI interface {
+	PinChatMessage(context.Context, int64, int) error
+}
+
+func (c *Client) UnpinChatMessage(ctx context.Context, chatID int64, mid int) error {
+	return c.call(ctx, "unpinChatMessage", map[string]any{"chat_id": chatID, "message_id": mid}, nil)
+}
+
+func (c *Client) PinChatMessage(ctx context.Context, chatID int64, mid int) error {
+	return c.call(ctx, "pinChatMessage", map[string]any{"chat_id": chatID, "message_id": mid, "disable_notification": true}, nil)
+}
+
 func (c *Client) DeleteMessage(ctx context.Context, chatID int64, messageID int) error {
 	return c.call(ctx, "deleteMessage", map[string]any{"chat_id": chatID, "message_id": messageID}, nil)
 }

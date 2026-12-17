@@ -451,6 +451,9 @@ func assertNoFeatureLeak(t *testing.T, text string, buttons []string) {
 			t.Fatalf("panel text contains %s", banned)
 		}
 		for _, b := range buttons {
+			if b == "🎁 抽奖" && banned == "抽奖" {
+				continue
+			}
 			if strings.Contains(b, banned) {
 				t.Fatalf("button %s contains %s", b, banned)
 			}
@@ -499,7 +502,7 @@ func TestIssue5StartSelectAndGrid(t *testing.T) {
 	}
 	assertCols(t, home.Markup)
 	assertBound(t, home.Markup, i5G1)
-	want := []string{"🤖 进群验证", "🎉 进群欢迎", "⚙️ 控制权限", "📨 入群申请审核", "📊 群组统计", "📈 人数统计", "🌙 夜间模式", "🔦 发言检查", "🔇 违禁词", "📨 反垃圾", "🪪 昵称检查", "📝 简介检查", "🚫 广告识别", "🔒 新成员限制", "🔃 切换群"}
+	want := []string{"⏰ 定时消息", "💬 自动回复", "🤖 进群验证", "🎉 进群欢迎", "⚙️ 控制权限", "📨 入群申请审核", "📊 群组统计", "📈 人数统计", "🌙 夜间模式", "🔦 发言检查", "🔇 违禁词", "📨 反垃圾", "🪪 昵称检查", "📝 简介检查", "🚫 广告识别", "🔒 新成员限制", "🎁 抽奖", "🔃 切换群"}
 	if got := i5Texts(home.Markup); strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("group grid:\n got %v\n want %v", got, want)
 	}
@@ -819,7 +822,7 @@ func TestIssue5ReadOnlyUnknownAndForeignSession(t *testing.T) {
 	aid := w.panel(i5A).MessageID
 	w.click(i5A, i5A, aid, "sel:-1005001")
 	w.reset()
-	w.click(i5A, i5A, aid, "nav:-1005001:lottery")
+	w.click(i5A, i5A, aid, "nav:-1005001:unknown-screen")
 	if ans := w.answer(); !ans.ShowAlert || !strings.Contains(ans.Alert, "没有这项功能") {
 		t.Fatalf("unknown screen: %+v", ans)
 	}

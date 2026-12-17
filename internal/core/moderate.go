@@ -167,10 +167,11 @@ func (s *Service) checkSpeaker(ctx context.Context, m *tg.Message, st model.Sett
 	return true
 }
 
-func (s *Service) moderateText(ctx context.Context, st model.Settings, chat tg.Chat, userID int64, messageID int, text string) {
+// 返回消息是否可以继续用于报名和自动回复。
+func (s *Service) moderateText(ctx context.Context, st model.Settings, chat tg.Chat, userID int64, messageID int, text string) bool {
 	stored, ok := s.store.Chat(chat.ID)
 	if !ok {
-		return
+		return false
 	}
 	var result ruleengine.MatchResult
 	if st.MessageCheckEnabled || stored.IsChannel() {
@@ -182,18 +183,18 @@ func (s *Service) moderateText(ctx context.Context, st model.Settings, chat tg.C
 		detail := fmt.Sprintf("命中%s「%s」 rule_id=%s source=direct", ruleKindLabel(result.Matched.Kind), result.Matched.Pattern, result.RuleID)
 		if action == "allow" {
 			s.modlog(chat.ID, userID, "rule_match", "allowed", detail)
-			return
+			return true
 		}
 		s.modlog(chat.ID, userID, "rule_match", "verdict_"+action, detail)
 
 		// Channel restrictions
 		if stored.IsChannel() && action != "delete" {
 			s.modlog(chat.ID, userID, "channel", "skipped_not_applicable", "频道不执行禁言或踢出。"+detail)
-			return
+			return false
 		}
 
 		s.executeVerdict(ctx, stored, userID, messageID, v, detail)
-		return
+		return false
 	}
 
 	// 同一条消息的复核规则与发言检查共用一次模型请求。
@@ -221,7 +222,7 @@ func (s *Service) moderateText(ctx context.Context, st model.Settings, chat tg.C
 	}
 
 	if len(jobs) == 0 {
-		return
+		return true
 	}
 
 	var best verdict
@@ -250,14 +251,15 @@ func (s *Service) moderateText(ctx context.Context, st model.Settings, chat tg.C
 	}
 
 	if best.action == "" {
-		return
+		return true
 	}
 
 	if stored.IsChannel() && best.action != "delete" {
 		s.modlog(chat.ID, userID, "channel", "skipped_not_applicable", "频道不执行禁言或踢出。"+bestDetail)
-		return
+		return false
 	}
 	s.executeVerdict(ctx, stored, userID, messageID, best, bestDetail)
+	return false
 }
 
 func (s *Service) executeVerdict(ctx context.Context, chat model.Chat, userID int64, messageID int, v verdict, detail string) {

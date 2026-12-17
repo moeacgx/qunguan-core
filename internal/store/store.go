@@ -15,6 +15,7 @@ import (
 )
 
 type State struct {
+	Activities       map[int64]model.GroupActivities  `json:"activities,omitempty"`
 	SpamHistory      map[int64]*model.SpamHistory     `json:"spam_history,omitempty"`
 	MessageDeletions map[string]model.MessageDeletion `json:"message_deletions,omitempty"`
 	NightLocks       map[int64]model.NightLock        `json:"night_locks,omitempty"`

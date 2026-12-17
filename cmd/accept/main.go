@@ -157,7 +157,7 @@ func adminFlow() {
 	hrows := keyboard(home)
 	assertTwoCol(hrows)
 	htext := joinButtons(hrows)
-	for _, want := range []string{"进群验证", "进群欢迎", "控制权限", "入群申请审核", "群组统计", "人数统计", "夜间模式", "发言检查", "违禁词", "反垃圾", "昵称检查", "简介检查", "广告识别", "切换群"} {
+	for _, want := range []string{"定时消息", "自动回复", "抽奖", "进群验证", "进群欢迎", "控制权限", "入群申请审核", "群组统计", "人数统计", "夜间模式", "发言检查", "违禁词", "反垃圾", "昵称检查", "简介检查", "广告识别", "切换群"} {
 		if !strings.Contains(htext, want) {
 			fatal("群面板缺少 %s: %s", want, htext)
 		}
@@ -609,8 +609,8 @@ func revoke() {
 	memberSet(g1, adminA, "甲", "member", false, false, false, false)
 	resetCalls()
 	inject(tg.Update{ChatMember: &tg.ChatMemberUpdated{
-		Chat: tg.Chat{ID: g1, Type: "supergroup", Title: "南港值班群"},
-		From: tg.User{ID: adminB, FirstName: "乙"},
+		Chat:          tg.Chat{ID: g1, Type: "supergroup", Title: "南港值班群"},
+		From:          tg.User{ID: adminB, FirstName: "乙"},
 		OldChatMember: tg.ChatMember{Status: "administrator", User: tg.User{ID: adminA, FirstName: "甲"}, CanRestrictMembers: true, CanDeleteMessages: true, CanManageChat: true},
 		NewChatMember: tg.ChatMember{Status: "member", User: tg.User{ID: adminA, FirstName: "甲"}},
 	}})
@@ -681,8 +681,8 @@ func setVerifyOff(c *http.Client) {
 func joinMember(id int64, name string) {
 	memberSet(g1, id, name, "left", false, false, false, false)
 	inject(tg.Update{ChatMember: &tg.ChatMemberUpdated{
-		Chat: tg.Chat{ID: g1, Type: "supergroup", Title: "南港值班群"},
-		From: tg.User{ID: id, FirstName: name},
+		Chat:          tg.Chat{ID: g1, Type: "supergroup", Title: "南港值班群"},
+		From:          tg.User{ID: id, FirstName: name},
 		OldChatMember: tg.ChatMember{Status: "left", User: tg.User{ID: id, FirstName: name}},
 		NewChatMember: tg.ChatMember{Status: "member", User: tg.User{ID: id, FirstName: name}},
 	}})

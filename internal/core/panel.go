@@ -169,7 +169,7 @@ func (s *Service) showScreen(ctx context.Context, userID, privateChat int64, mes
 
 func groupOnly(screen string) bool {
 	switch screen {
-	case "verify", "welcome", "nick", "bio", "speech", "rules-message", "rules-nickname", "rules-bio", "joinreq", "reviews", "control", "statistics", "members", "night", "spam", "spam-penalty", "new-member":
+	case "schedule", "reply", "lottery", "verify", "welcome", "nick", "bio", "speech", "rules-message", "rules-nickname", "rules-bio", "joinreq", "reviews", "control", "statistics", "members", "night", "spam", "spam-penalty", "new-member":
 		return true
 	default:
 		return false
@@ -178,6 +178,7 @@ func groupOnly(screen string) bool {
 
 // 首页和子页使用同一份功能名称。
 var panelScreens = map[string]string{
+	"schedule": "⏰ 定时消息", "reply": "💬 自动回复", "lottery": "🎁 抽奖",
 	"home": "", "verify": "🤖 进群验证", "welcome": "🎉 进群欢迎",
 	"keyword": "🔇 违禁词", "ad": "🚫 广告识别", "nick": "🪪 昵称检查", "bio": "📝 简介检查",
 	"speech": "🔦 发言检查", "joinreq": "📨 入群申请审核", "reviews": "📋 最近审核记录",
@@ -195,6 +196,8 @@ func (s *Service) renderScreen(acc Access, screen string) (string, *tg.InlineKey
 	id := itoa(acc.Chat.ID)
 	back := btn("🔙 返回", "home:"+id)
 	switch screen {
+	case "lottery", "schedule", "reply":
+		return s.activityHome(acc.Chat, screen, 0)
 	case "control":
 		return s.renderControl(head, id, st)
 	case "statistics":
@@ -310,6 +313,8 @@ func panelHome(acc Access) (string, *tg.InlineKeyboard) {
 		)
 	}
 	items := []tg.InlineButton{
+		btn(panelScreens["schedule"], "nav:"+id+":schedule"),
+		btn(panelScreens["reply"], "nav:"+id+":reply"),
 		btn(panelScreens["verify"], "nav:"+id+":verify"),
 		btn(panelScreens["welcome"], "nav:"+id+":welcome"),
 		btn(panelScreens["control"], "nav:"+id+":control"),
@@ -327,6 +332,7 @@ func panelHome(acc Access) (string, *tg.InlineKeyboard) {
 	if acc.Chat.Type == "supergroup" {
 		items = append(items, btn(panelScreens["new-member"], "nav:"+id+":new-member"))
 	}
+	items = append(items, btn(panelScreens["lottery"], "nav:"+id+":lottery"))
 	kb := two(items...)
 	kb.InlineKeyboard = append(kb.InlineKeyboard, row(btn("🔃 切换群", "list")))
 	return text, kb
