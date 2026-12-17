@@ -17,6 +17,7 @@ type Access struct {
 }
 
 type ChatView struct {
+	CanScheduleNight bool           `json:"can_schedule_night"`
 	Chat             model.Chat     `json:"chat"`
 	Settings         model.Settings `json:"settings"`
 	ReadOnly         bool           `json:"read_only"`
@@ -155,6 +156,7 @@ func (s *Service) viewOf(acc Access) ChatView {
 		role = "owner_view"
 	}
 	return ChatView{
+		CanScheduleNight:  !acc.ReadOnly && acc.Member.Flags().CanRestrictMembers,
 		Chat:              acc.Chat,
 		Settings:          st,
 		ReadOnly:          acc.ReadOnly,

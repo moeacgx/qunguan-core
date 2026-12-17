@@ -49,11 +49,15 @@ func (s *Service) onPrivate(ctx context.Context, m *tg.Message) {
 	if s.handlePrivateRule(ctx, m) {
 		return
 	}
+	if s.handleToolInput(ctx, m) {
+		return
+	}
 	if !isCmd || (name != "start" && name != "panel") {
 		_, _ = s.tg.SendMessage(ctx, m.Chat.ID, "发送 /start 打开管理面板。", nil)
 		return
 	}
 	s.clearRuleState(m.From.ID)
+	s.clearToolInput(m.From.ID)
 	s.showList(ctx, m.From.ID, m.Chat.ID, 0)
 }
 
@@ -250,6 +254,7 @@ func (s *Service) dispatchCallback(ctx context.Context, q *tg.CallbackQuery) err
 		// Any other page ends a rule wizard, so its old buttons stop working.
 		s.clearRuleState(q.From.ID)
 	}
+	s.clearToolInput(q.From.ID)
 	switch {
 	case data == "list":
 		s.showList(ctx, q.From.ID, privateID, mid)
@@ -290,6 +295,8 @@ func (s *Service) dispatchCallback(ctx context.Context, q *tg.CallbackQuery) err
 		return s.cbStatistics(ctx, q, privateID, mid, strings.TrimPrefix(data, "gs:"))
 	case strings.HasPrefix(data, "mc:"):
 		return s.cbMemberStatistics(ctx, q, privateID, mid, strings.TrimPrefix(data, "mc:"))
+	case strings.HasPrefix(data, "nm:"):
+		return s.cbNight(ctx, q, privateID, mid, strings.TrimPrefix(data, "nm:"))
 	default:
 		return bad("无法识别的按钮")
 	}

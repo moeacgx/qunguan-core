@@ -433,29 +433,31 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		WelcomeEnabled                  *bool     `json:"welcome_enabled"`
-		MemberStatisticsEnabled         *bool     `json:"member_statistics_enabled"`
-		ExpectedMemberStatisticsEnabled *bool     `json:"expected_member_statistics_enabled"`
-		StatisticsEnabled               *bool     `json:"statistics_enabled"`
-		ExpectedStatisticsEnabled       *bool     `json:"expected_statistics_enabled"`
-		ControlAccess                   *string   `json:"control_access"`
-		ExpectedControlAccess           *string   `json:"expected_control_access"`
-		WelcomeText                     *string   `json:"welcome_text"`
-		VerifyEnabled                   *bool     `json:"verify_enabled"`
-		VerifyType                      *string   `json:"verify_type"`
-		VerifyTimeoutSec                *int      `json:"verify_timeout_sec"`
-		VerifyFailAction                *string   `json:"verify_fail_action"`
-		QAQuestion                      *string   `json:"qa_question"`
-		QAAnswers                       *[]string `json:"qa_answers"`
-		KeywordEnabled                  *bool     `json:"keyword_enabled"`
-		Keywords                        *[]string `json:"keywords"`
-		AdEnabled                       *bool     `json:"ad_enabled"`
-		NicknameEnabled                 *bool     `json:"nickname_enabled"`
-		BioEnabled                      *bool     `json:"bio_enabled"`
-		JEVModel                        *string   `json:"jev_model"`
-		RequireAvatar                   *bool     `json:"require_avatar"`
-		RequireUsername                 *bool     `json:"require_username"`
-		MessageCheckEnabled             *bool     `json:"message_check_enabled"`
+		WelcomeEnabled                  *bool            `json:"welcome_enabled"`
+		NightMode                       *model.NightMode `json:"night_mode"`
+		ExpectedNightMode               *model.NightMode `json:"expected_night_mode"`
+		MemberStatisticsEnabled         *bool            `json:"member_statistics_enabled"`
+		ExpectedMemberStatisticsEnabled *bool            `json:"expected_member_statistics_enabled"`
+		StatisticsEnabled               *bool            `json:"statistics_enabled"`
+		ExpectedStatisticsEnabled       *bool            `json:"expected_statistics_enabled"`
+		ControlAccess                   *string          `json:"control_access"`
+		ExpectedControlAccess           *string          `json:"expected_control_access"`
+		WelcomeText                     *string          `json:"welcome_text"`
+		VerifyEnabled                   *bool            `json:"verify_enabled"`
+		VerifyType                      *string          `json:"verify_type"`
+		VerifyTimeoutSec                *int             `json:"verify_timeout_sec"`
+		VerifyFailAction                *string          `json:"verify_fail_action"`
+		QAQuestion                      *string          `json:"qa_question"`
+		QAAnswers                       *[]string        `json:"qa_answers"`
+		KeywordEnabled                  *bool            `json:"keyword_enabled"`
+		Keywords                        *[]string        `json:"keywords"`
+		AdEnabled                       *bool            `json:"ad_enabled"`
+		NicknameEnabled                 *bool            `json:"nickname_enabled"`
+		BioEnabled                      *bool            `json:"bio_enabled"`
+		JEVModel                        *string          `json:"jev_model"`
+		RequireAvatar                   *bool            `json:"require_avatar"`
+		RequireUsername                 *bool            `json:"require_username"`
+		MessageCheckEnabled             *bool            `json:"message_check_enabled"`
 		// nil keeps the saved rules, an empty list clears them, otherwise the
 		// list replaces them after server-side validation.
 		ModerationRules *[]model.ModerationRule `json:"moderation_rules"`
@@ -476,6 +478,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	st, err := s.svc.PatchSettings(r.Context(), u.ID, id, core.SettingsPatch{
+		NightMode: body.NightMode, ExpectedNightMode: body.ExpectedNightMode,
 		MemberStatisticsEnabled: body.MemberStatisticsEnabled, ExpectedMemberStatisticsEnabled: body.ExpectedMemberStatisticsEnabled,
 		StatisticsEnabled: body.StatisticsEnabled, ExpectedStatisticsEnabled: body.ExpectedStatisticsEnabled,
 		ControlAccess: body.ControlAccess, ExpectedControlAccess: body.ExpectedControlAccess,

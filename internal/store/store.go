@@ -14,6 +14,7 @@ import (
 )
 
 type State struct {
+	NightLocks      map[int64]model.NightLock       `json:"night_locks,omitempty"`
 	Statistics      map[int64]*model.ChatStatistics `json:"statistics,omitempty"`
 	Chats           map[int64]*model.Chat           `json:"chats"`
 	Admins          map[string]*model.Admin         `json:"admins"`
@@ -46,6 +47,9 @@ func newState() *State {
 }
 
 func (st *State) normalize() {
+	if st.NightLocks == nil {
+		st.NightLocks = map[int64]model.NightLock{}
+	}
 	if st.Statistics == nil {
 		st.Statistics = map[int64]*model.ChatStatistics{}
 	}
@@ -293,6 +297,9 @@ func (s *Store) Settings(chatID int64) model.Settings {
 }
 
 func cloneSettings(in model.Settings) model.Settings {
+	if in.NightMode.Mode == "" {
+		in.NightMode = model.DefaultNightMode()
+	}
 	in.QAAnswers = append([]string(nil), in.QAAnswers...)
 	in.Keywords = append([]string(nil), in.Keywords...)
 	if in.ModerationRules != nil {

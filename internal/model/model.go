@@ -189,6 +189,7 @@ type JoinRequestScreening struct {
 }
 
 type Settings struct {
+	NightMode               NightMode        `json:"night_mode"`
 	MemberStatisticsEnabled bool             `json:"member_statistics_enabled"`
 	StatisticsEnabled       bool             `json:"statistics_enabled"`
 	ControlAccess           string           `json:"control_access"`
@@ -221,6 +222,7 @@ type Settings struct {
 
 func DefaultSettings(chatID int64) Settings {
 	return Settings{
+		NightMode:        DefaultNightMode(),
 		ChatID:           chatID,
 		VerifyType:       "math",
 		VerifyTimeoutSec: 60,
@@ -295,9 +297,14 @@ type ModLog struct {
 }
 
 type Panel struct {
-	PrivateChatID int64 `json:"private_chat_id"`
-	MessageID     int   `json:"message_id"`
-	SelectedChat  int64 `json:"selected_chat"`
+	ToolKind      string    `json:"tool_kind,omitempty"`
+	ToolChat      int64     `json:"tool_chat,omitempty"`
+	ToolPromptID  int       `json:"tool_prompt_id,omitempty"`
+	ToolExpected  string    `json:"tool_expected,omitempty"`
+	ToolExpiresAt time.Time `json:"tool_expires_at,omitempty"`
+	PrivateChatID int64     `json:"private_chat_id"`
+	MessageID     int       `json:"message_id"`
+	SelectedChat  int64     `json:"selected_chat"`
 
 	// Rule editing state. The panel is keyed by the private-chat user, so the
 	// actor is always that user. RuleSession changes on every start/cancel/leave,

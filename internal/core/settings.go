@@ -11,6 +11,8 @@ import (
 )
 
 type SettingsPatch struct {
+	NightMode                       *model.NightMode
+	ExpectedNightMode               *model.NightMode
 	MemberStatisticsEnabled         *bool
 	ExpectedMemberStatisticsEnabled *bool
 	StatisticsEnabled               *bool
@@ -58,7 +60,7 @@ func sameRules(a, b []model.ModerationRule) bool {
 }
 
 func (p SettingsPatch) groupOnly() bool {
-	return p.MemberStatisticsEnabled != nil || p.StatisticsEnabled != nil || p.ControlAccess != nil || p.ModerationRules != nil || p.JEVModel != nil || p.WelcomeEnabled != nil || p.WelcomeText != nil || p.VerifyEnabled != nil ||
+	return p.NightMode != nil || p.MemberStatisticsEnabled != nil || p.StatisticsEnabled != nil || p.ControlAccess != nil || p.ModerationRules != nil || p.JEVModel != nil || p.WelcomeEnabled != nil || p.WelcomeText != nil || p.VerifyEnabled != nil ||
 		p.VerifyType != nil || p.VerifyTimeoutSec != nil || p.VerifyFailAction != nil ||
 		p.QAQuestion != nil || p.QAAnswers != nil || p.NicknameEnabled != nil ||
 		p.BioEnabled != nil || p.MessageCheckEnabled != nil || p.RequireAvatar != nil ||
@@ -76,6 +78,12 @@ func (s *Service) PatchSettings(ctx context.Context, actor, chatID int64, p Sett
 	if p.ControlAccess != nil && acc.Member.Status != "creator" {
 		return s.store.Settings(chatID), denied("只有群创建者可以修改控制权限")
 	}
+	if p.NightMode != nil && !acc.Member.Flags().CanRestrictMembers {
+		return model.Settings{}, denied("设置夜间模式需要限制成员权限")
+	}
+	if p.NightMode != nil && p.NightMode.Enabled && !acc.Bot.Flags().CanRestrictMembers {
+		return s.store.Settings(chatID), denied("机器人需要限制成员权限才能启用夜间模式")
+	}
 	if p.Policy.enablesScreening() {
 		// Telegram only lets a bot decide join requests with can_invite_users. This is
 		// the live permission read by Access just now, not anything the page sent.
@@ -85,6 +93,10 @@ func (s *Service) PatchSettings(ctx context.Context, actor, chatID int64, p Sett
 		if !acc.Bot.Flags().CanInviteUsers {
 			return s.store.Settings(chatID), missingInviteUsers()
 		}
+	}
+	if p.NightMode != nil {
+		s.groupPermissionMu.Lock()
+		defer s.groupPermissionMu.Unlock()
 	}
 	return s.store.UpdateSettings(chatID, func(st *model.Settings) error {
 		if !controlAllowed(acc.Member, st.ControlAccess) {
@@ -97,6 +109,16 @@ func (s *Service) PatchSettings(ctx context.Context, actor, chatID int64, p Sett
 // applyPatch validates p and applies it to st. It runs inside the store lock, so
 // fields the patch does not mention keep whatever a concurrent writer saved.
 func applyPatch(st *model.Settings, p SettingsPatch) error {
+	if p.NightMode != nil {
+		if p.ExpectedNightMode == nil || normalizeNight(*p.ExpectedNightMode) != normalizeNight(st.NightMode) {
+			return settingsConflict()
+		}
+		n, err := validateNight(*p.NightMode)
+		if err != nil {
+			return err
+		}
+		st.NightMode = n
+	}
 	if p.MemberStatisticsEnabled != nil {
 		if p.ExpectedMemberStatisticsEnabled == nil || *p.ExpectedMemberStatisticsEnabled != st.MemberStatisticsEnabled {
 			return settingsConflict()
@@ -351,6 +373,11 @@ func (s *Service) SetGroupOpen(ctx context.Context, actor, chatID int64, open bo
 	if !acc.Chat.IsGroup() {
 		return denied("频道不能开关群")
 	}
+	s.groupPermissionMu.Lock()
+	defer s.groupPermissionMu.Unlock()
+	if _, active := s.store.NightLock(chatID); active {
+		return bad("请先停用夜间模式并等待本轮结束")
+	}
 	st := s.store.Settings(chatID)
 	if open && !st.GroupClosed {
 		return bad("群已经是开启状态")
@@ -358,8 +385,7 @@ func (s *Service) SetGroupOpen(ctx context.Context, actor, chatID int64, open bo
 	if !open && st.GroupClosed {
 		return bad("群已经关闭")
 	}
-	st.GroupClosed = !open
-	if err := s.store.PutSettings(st); err != nil {
+	if _, err := s.store.UpdateSettings(chatID, func(current *model.Settings) error { current.GroupClosed = !open; return nil }); err != nil {
 		return err
 	}
 	perms := st.MemberPerms
@@ -369,8 +395,7 @@ func (s *Service) SetGroupOpen(ctx context.Context, actor, chatID int64, open bo
 		outcome = "group_closed"
 	}
 	if err := s.tg.SetChatPermissions(ctx, chatID, perms); err != nil {
-		st.GroupClosed = open
-		_ = s.store.PutSettings(st)
+		_, _ = s.store.UpdateSettings(chatID, func(current *model.Settings) error { current.GroupClosed = open; return nil })
 		return bad("修改群权限失败，已保持原状态")
 	}
 	s.modlog(chatID, actor, "gate", outcome, "")
@@ -385,10 +410,14 @@ func (s *Service) SetMemberPerms(ctx context.Context, actor, chatID int64, perms
 	if !acc.Chat.IsGroup() {
 		return denied("频道不能设置群权限")
 	}
+	s.groupPermissionMu.Lock()
+	defer s.groupPermissionMu.Unlock()
+	if _, active := s.store.NightLock(chatID); active {
+		return bad("请先停用夜间模式并等待本轮结束")
+	}
 	st := s.store.Settings(chatID)
 	prev := st.MemberPerms
-	st.MemberPerms = perms
-	if err := s.store.PutSettings(st); err != nil {
+	if _, err := s.store.UpdateSettings(chatID, func(current *model.Settings) error { current.MemberPerms = perms; return nil }); err != nil {
 		return err
 	}
 	if st.GroupClosed {
@@ -396,8 +425,7 @@ func (s *Service) SetMemberPerms(ctx context.Context, actor, chatID int64, perms
 		return nil
 	}
 	if err := s.tg.SetChatPermissions(ctx, chatID, perms); err != nil {
-		st.MemberPerms = prev
-		_ = s.store.PutSettings(st)
+		_, _ = s.store.UpdateSettings(chatID, func(current *model.Settings) error { current.MemberPerms = prev; return nil })
 		return bad("同步群权限失败")
 	}
 	s.modlog(chatID, actor, "perms", "applied", "")

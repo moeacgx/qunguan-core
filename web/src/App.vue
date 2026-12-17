@@ -85,6 +85,7 @@ const form = reactive({
   control_access: "all",
   statistics_enabled: false,
   member_statistics_enabled: false,
+  night_mode: { enabled: false, mode: "mute", start: "00:00", end: "06:00", timezone: "Asia/Shanghai", notify: true },
   jev_model: "",
   moderation_rules: [],
 });
@@ -268,6 +269,7 @@ function fillForm(s) {
   form.control_access = s.control_access || "all";
   form.statistics_enabled = !!s.statistics_enabled;
   form.member_statistics_enabled = !!s.member_statistics_enabled;
+  form.night_mode = { enabled: false, mode: "mute", start: "00:00", end: "06:00", timezone: "Asia/Shanghai", notify: true, ...s.night_mode };
   chatRuleBaseline.value = copyRules(s.moderation_rules);
   form.moderation_rules = copyRules(s.moderation_rules);
   chatPenaltyBaseline.value = copyPenalties(s.penalties);
@@ -369,6 +371,10 @@ function settingsBody() {
     if (form.member_statistics_enabled !== !!current.value.settings.member_statistics_enabled) {
       body.member_statistics_enabled = form.member_statistics_enabled;
       body.expected_member_statistics_enabled = !!current.value.settings.member_statistics_enabled;
+    }
+    if (JSON.stringify(form.night_mode) !== JSON.stringify(current.value.settings.night_mode)) {
+      body.night_mode = { ...form.night_mode };
+      body.expected_night_mode = current.value.settings.night_mode;
     }
     for (const key of ["require_avatar", "require_username"]) {
       if (form[key] !== !!current.value.settings[key]) body[key] = form[key];
@@ -801,6 +807,23 @@ onMounted(async () => {
             <legend>人数统计</legend>
             <label><input type="checkbox" v-model="form.member_statistics_enabled" :disabled="readOnly" /> 开启每日人数统计</label>
             <MemberStatistics :key="current.chat.id" :chat-id="current.chat.id" :request="api" />
+          </fieldset>
+
+          <fieldset v-if="!isChannel" :disabled="readOnly || !current.can_schedule_night">
+            <legend>夜间模式</legend>
+            <p v-if="!current.can_schedule_night" class="hint">需要限制成员权限才能设置夜间模式。</p>
+            <label><input type="checkbox" v-model="form.night_mode.enabled" :disabled="readOnly || (!current.bot_can_restrict && !form.night_mode.enabled)" /> 开启夜间模式</label>
+            <label>限制模式
+              <select v-model="form.night_mode.mode" :disabled="readOnly"><option value="mute">全员禁言</option><option value="media">禁止媒体</option></select>
+            </label>
+            <div class="row">
+              <label>开始时间 <input type="time" v-model="form.night_mode.start" :disabled="readOnly" required /></label>
+              <label>结束时间 <input type="time" v-model="form.night_mode.end" :disabled="readOnly" required /></label>
+            </div>
+            <label>时区 <input v-model="form.night_mode.timezone" :disabled="readOnly" maxlength="64" placeholder="Asia/Shanghai" required /></label>
+            <label><input type="checkbox" v-model="form.night_mode.notify" :disabled="readOnly" /> 开始与结束时发送群通知</label>
+            <p class="hint">支持跨午夜时段，每分钟检查一次。结束时恢复开始前的群权限。人工修改权限后暂停当晚自动恢复。</p>
+            <p v-if="!current.bot_can_restrict" class="hint">机器人需要限制成员权限才能启用夜间模式。</p>
           </fieldset>
 
           <fieldset v-if="!isChannel">

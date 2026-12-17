@@ -125,7 +125,7 @@ func (s *Service) showScreen(ctx context.Context, userID, privateChat int64, mes
 
 func groupOnly(screen string) bool {
 	switch screen {
-	case "verify", "welcome", "nick", "bio", "speech", "rules-message", "rules-nickname", "rules-bio", "joinreq", "control", "statistics", "members":
+	case "verify", "welcome", "nick", "bio", "speech", "rules-message", "rules-nickname", "rules-bio", "joinreq", "control", "statistics", "members", "night":
 		return true
 	default:
 		return false
@@ -137,7 +137,7 @@ func groupOnly(screen string) bool {
 var panelScreens = map[string]struct{}{
 	"home": {}, "verify": {}, "welcome": {}, "keyword": {}, "ad": {},
 	"nick": {}, "bio": {}, "speech": {}, "rules-message": {}, "rules-nickname": {}, "rules-bio": {},
-	"joinreq": {}, "control": {}, "statistics": {}, "members": {},
+	"joinreq": {}, "control": {}, "statistics": {}, "members": {}, "night": {},
 }
 
 func (s *Service) renderScreen(acc Access, screen string) (string, *tg.InlineKeyboard) {
@@ -152,6 +152,8 @@ func (s *Service) renderScreen(acc Access, screen string) (string, *tg.InlineKey
 		return s.renderStatistics(head, id, st)
 	case "members":
 		return renderMemberStatistics(head, id, st)
+	case "night":
+		return renderNight(head, id, st)
 	case "verify":
 		body := head + fmt.Sprintf("\n\n入群验证：%s\n类型：%s\n超时：%d 秒\n问答：%s",
 			onOff(st.VerifyEnabled), verifyLabel(st.VerifyType), st.VerifyTimeoutSec, qaState(st))
@@ -245,6 +247,7 @@ func (s *Service) home(acc Access, st model.Settings) (string, *tg.InlineKeyboar
 		btn("📊 群组统计", "nav:"+id+":statistics"),
 		btn("📈 人数统计", "nav:"+id+":members"),
 		btn("⚙️ 控制权限", "nav:"+id+":control"),
+		btn("🌙 夜间模式", "nav:"+id+":night"),
 		btn("🔄 切换群组", "list"),
 		btn("↩️ 返回", "list"),
 	)

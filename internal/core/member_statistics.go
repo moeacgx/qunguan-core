@@ -41,7 +41,7 @@ func (s *Service) maintainGroups(ctx context.Context) {
 		if !chat.IsGroup() || chat.Removed {
 			continue
 		}
-
+		s.reconcileNight(ctx, chat.ID)
 		s.sampleMembers(ctx, chat.ID)
 	}
 }
