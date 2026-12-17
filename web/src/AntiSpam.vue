@@ -12,6 +12,7 @@ const penalties = { mute: "禁言", kick: "踢出，可重新加入", ban: "踢�
 <template>
   <fieldset :disabled="disabled">
     <legend>反垃圾</legend>
+    <slot />
     <div class="filters">
       <label v-for="(label, key) in options" :key="key"><input type="checkbox" v-model="draft.filters[key]" /> {{ label }}</label>
     </div>

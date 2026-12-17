@@ -3,6 +3,9 @@ import { computed, onMounted, reactive, ref } from "vue";
 import OwnerWorkspace from "./OwnerWorkspace.vue";
 import { copyRules, rulePatch } from "./rule-baseline.js";
 import CheckRules from "./CheckRules.vue";
+import CheckModes from "./CheckModes.vue";
+import JevStatus from "./JevStatus.vue";
+import { profileUsesJEV, speechContent } from "./check-modes.js";
 import ModulePenalties from "./ModulePenalties.vue";
 import JoinRequestScreening from "./JoinRequestScreening.vue";
 import GroupStatistics from "./GroupStatistics.vue";
@@ -43,8 +46,7 @@ function spamPayload(draft) {
 }
 function speechDraft(value) {
   return {
-    check_nickname: !!value?.check_nickname,
-    check_bio: !!value?.check_bio,
+    ...speechContent(value),
     require_channel: value?.require_channel ?? 0,
     nickname_words: [...(value?.nickname_words || [])],
     reminder_delete_sec: value?.reminder_delete_sec ?? 0,
@@ -102,6 +104,8 @@ const form = reactive({
   keyword_enabled: false,
   keywords: [],
   ad_enabled: false,
+  nickname_direct_only: false,
+  bio_direct_only: false,
   nickname_enabled: false,
   bio_enabled: false,
   message_check_enabled: false,
@@ -118,6 +122,11 @@ const form = reactive({
   moderation_rules: [],
 });
 
+const speechAI = computed(() => form.message_check_enabled && (
+  (form.speech_checks.message_mode || "jev") === "jev" || profileUsesJEV(form.speech_checks)
+));
+const requestAI = computed(() => joinScreening.enabled && profileUsesJEV(joinScreening));
+const joinAI = computed(() => profileUsesJEV(form, true));
 const isChannel = computed(() => current.value?.chat?.type === "channel");
 const readOnly = computed(() => !!current.value?.read_only || !current.value?.can_manage);
 
@@ -291,6 +300,8 @@ function fillForm(s) {
   form.ad_enabled = !!s.ad_enabled;
   form.nickname_enabled = !!s.nickname_enabled;
   form.bio_enabled = !!s.bio_enabled;
+  form.nickname_direct_only = !!s.nickname_direct_only;
+  form.bio_direct_only = !!s.bio_direct_only;
   form.message_check_enabled = !!s.message_check_enabled;
   form.require_avatar = !!s.require_avatar;
   form.require_username = !!s.require_username;
@@ -372,6 +383,7 @@ function settingsBody() {
   };
   if (!isChannel.value) {
     Object.assign(body, {
+      expected_updated_at: current.value.settings.updated_at,
       jev_model: form.jev_model.trim(),
       welcome_enabled: form.welcome_enabled,
       welcome_text: form.welcome_text,
@@ -383,13 +395,15 @@ function settingsBody() {
       qa_answers: form.qa_answers,
       nickname_enabled: form.nickname_enabled,
       bio_enabled: form.bio_enabled,
+      nickname_direct_only: form.nickname_direct_only,
+      bio_direct_only: form.bio_direct_only,
       message_check_enabled: form.message_check_enabled,
       ...rulePatch(form.moderation_rules, chatRuleBaseline.value),
       ...penaltyPatch(penalties, chatPenaltyBaseline.value),
       ...joinPatch(joinScreening, chatJoinBaseline.value),
     });
     // 表单只提交有修改的常规字段，避免覆盖管理员刚在私聊切换的开关。
-    for (const key of ["keyword_enabled", "ad_enabled", "verify_enabled", "welcome_enabled", "nickname_enabled", "bio_enabled", "message_check_enabled"]) {
+    for (const key of ["keyword_enabled", "ad_enabled", "verify_enabled", "welcome_enabled", "nickname_enabled", "bio_enabled", "nickname_direct_only", "bio_direct_only", "message_check_enabled"]) {
       if (body[key] === !!current.value.settings[key]) delete body[key];
     }
     const spam = spamPayload(form.anti_spam);
@@ -468,7 +482,13 @@ async function save() {
       chatConflict.value = true;
       throw new Error("服务器未返回新的设置，请先重新读取。");
     }
-    current.value = { ...current.value, settings };
+    const jev = { ...current.value.jev };
+    const model = settings.jev_model || jev.default_model;
+    if (model !== jev.model) {
+      jev.model = model;
+      jev.last = jev.configured ? "已配置，暂无判断" : "未配置";
+    }
+    current.value = { ...current.value, settings, jev };
     fillForm(settings);
     notice.value = "已保存";
   } catch (e) {
@@ -840,7 +860,10 @@ onMounted(async () => {
             </label>
             <label><input type="checkbox" v-model="form.keyword_enabled" :disabled="readOnly" /> 关键词检查</label>
             <label><input type="checkbox" v-model="form.ad_enabled" :disabled="readOnly" /> 广告识别</label>
-            <p class="hint">词表会交给模型接口，本地不直接按词处罚。接口超时或失败时不处罚。</p>
+            <JevStatus :status="current.jev" :model="form.jev_model" :enabled="form.ad_enabled || (form.keyword_enabled && form.keywords.length > 0)">
+              消息词表开启且非空时单独判断。广告识别与反垃圾 AI 共用一次判断。模型不可用时跳过该项处罚。
+            </JevStatus>
+            <p class="hint">服务未提供模型列表。留空使用系统默认模型 {{ current.jev.default_model }}。</p>
             <div class="pills">
               <span v-for="(w, i) in form.keywords" :key="w">{{ w }} <button type="button" :disabled="readOnly" @click="form.keywords.splice(i, 1)">×</button></span>
             </div>
@@ -916,9 +939,10 @@ onMounted(async () => {
 
           <fieldset v-if="!isChannel">
             <legend>进群验证</legend>
-            <label><input type="checkbox" v-model="form.nickname_enabled" :disabled="readOnly" /> 检查昵称</label>
-            <label><input type="checkbox" v-model="form.bio_enabled" :disabled="readOnly" /> 检查个人简介</label>
-            <p class="hint">进群时先查已选资料，读取不到简介时跳过该项。关闭答题后仍会检查已选资料。</p>
+            <CheckModes scene="verify" :draft="form" :disabled="readOnly" />
+            <JevStatus :status="current.jev" :model="form.jev_model" :enabled="joinAI">
+              进群时独立检查资料，简介缺失或模型不可用时跳过该项。答题和超时由本地处理。
+            </JevStatus>
             <a href="#chat-rules" @click.prevent="ruleSection?.scrollIntoView({ block: 'start' })">违禁词规则</a>
             <label><input type="checkbox" v-model="form.verify_enabled" :disabled="readOnly" /> 答题验证</label>
             <div class="row">
@@ -946,9 +970,10 @@ onMounted(async () => {
             <label><input type="checkbox" v-model="form.message_check_enabled" :disabled="readOnly" /> 启用发言检查</label>
             <label><input type="checkbox" v-model="form.require_avatar" :disabled="readOnly" /> 必须设置头像</label>
             <label><input type="checkbox" v-model="form.require_username" :disabled="readOnly" /> 必须设置 Telegram 用户名</label>
-            <label><input type="checkbox" v-model="form.speech_checks.check_nickname" :disabled="readOnly" /> 检查昵称</label>
-            <label><input type="checkbox" v-model="form.speech_checks.check_bio" :disabled="readOnly" /> 检查个人简介</label>
-            <p class="hint">{{ form.message_check_enabled ? '发言时检查消息和已选资料，读取不到简介时跳过该项。' : '发言检查已暂停，保留本页选择。' }}</p>
+            <CheckModes scene="speech" :draft="form.speech_checks" :disabled="readOnly" />
+            <JevStatus :status="current.jev" :model="form.jev_model" :enabled="speechAI">
+              {{ form.message_check_enabled ? '首条直接命中优先。选择「直接＋JEV」时，未命中再交给模型。简介缺失或模型不可用时跳过该项。' : '发言检查已暂停，保留本页选择。' }}
+            </JevStatus>
             <a href="#chat-rules" @click.prevent="ruleSection?.scrollIntoView({ block: 'start' })">违禁词规则</a>
             <label>必须订阅的频道 ID（0 关闭）
               <input type="number" step="1" max="0" required v-model.number="form.speech_checks.require_channel" :disabled="readOnly" />
@@ -961,16 +986,22 @@ onMounted(async () => {
             <ModulePenalties :modules="['message']" :draft="penalties" :baseline="chatPenaltyBaseline" :form="form" :errors="penaltyFieldErrors" :disabled="readOnly" :bot-can-restrict="current.bot_can_restrict" />
           </fieldset>
 
-          <AntiSpam v-if="!isChannel" :draft="form.anti_spam" :disabled="readOnly" />
+          <AntiSpam v-if="!isChannel" :draft="form.anti_spam" :disabled="readOnly">
+            <JevStatus :status="current.jev" :model="form.jev_model" :enabled="!!form.anti_spam.filters.ai">
+              本地过滤未命中时才判断广告，与广告识别共用结果。模型不可用时跳过 AI 处罚。
+            </JevStatus>
+          </AntiSpam>
 
           <fieldset v-if="!isChannel">
             <legend>入群申请审核</legend>
+            <JevStatus :status="current.jev" :model="form.jev_model" :enabled="requestAI">模型不可用且无其他明确违规依据时，留给管理员审核。</JevStatus>
             <a href="#chat-rules" @click.prevent="ruleSection?.scrollIntoView({ block: 'start' })">违禁词规则</a>
             <JoinRequestScreening :reviews="joinReviews" @refresh="readChatRecords(current.chat.id, chatGeneration, chatController?.signal)" :draft="joinScreening" :error="joinFieldError" :disabled="readOnly" :chat-type="current.chat.type" :bot-can-invite="current.bot_can_invite_users ?? null" />
           </fieldset>
 
           <fieldset v-if="!isChannel" id="chat-rules" ref="ruleSection">
             <legend>违禁词规则</legend>
+            <JevStatus :status="current.jev" :model="form.jev_model" :enabled="speechAI || requestAI || joinAI" />
             <CheckRules :rules="form.moderation_rules" :settings="form" :screening="joinScreening" :disabled="readOnly" />
             <p class="hint">发言与进群共用以下资料处罚。申请审核仅拒绝明确违规的本次申请。</p>
             <ModulePenalties :modules="['nickname', 'bio']" :draft="penalties" :baseline="chatPenaltyBaseline" :form="form" :errors="penaltyFieldErrors" :disabled="readOnly" :bot-can-restrict="current.bot_can_restrict" />

@@ -21,19 +21,20 @@ import (
 // "unconfigured" (nothing set), "running" (active), "unknown" (configured but
 // not confirmed active, e.g. identity known while polling is stopped).
 type SystemStatus struct {
-	BotID          int64  `json:"bot_id"`
-	BotUsername    string `json:"bot_username"`
-	BotConfigured  bool   `json:"bot_configured"`
-	BotState       string `json:"bot_state"`
-	PollingRunning bool   `json:"polling_running"`
-	PollingState   string `json:"polling_state"` // "running" | "stopped"
-	ExpireRunning  bool   `json:"expire_running"`
-	JEVConfigured  bool   `json:"jev_configured"`
-	JEVState       string `json:"jev_state"`              // "unconfigured" | "running" | "unknown"
-	JEVSource      string `json:"jev_source,omitempty"`   // "saved" | "env"
-	JEVBaseURL     string `json:"jev_base_url,omitempty"` // URL only, never the key
-	JEVModel       string `json:"jev_model,omitempty"`
-	JEVTimeoutMS   int    `json:"jev_timeout_ms,omitempty"`
+	BotID           int64  `json:"bot_id"`
+	BotUsername     string `json:"bot_username"`
+	BotConfigured   bool   `json:"bot_configured"`
+	BotState        string `json:"bot_state"`
+	PollingRunning  bool   `json:"polling_running"`
+	PollingState    string `json:"polling_state"` // "running" | "stopped"
+	ExpireRunning   bool   `json:"expire_running"`
+	JEVConfigured   bool   `json:"jev_configured"`
+	JEVState        string `json:"jev_state"`              // "unconfigured" | "running" | "unknown"
+	JEVSource       string `json:"jev_source,omitempty"`   // "saved" | "env"
+	JEVBaseURL      string `json:"jev_base_url,omitempty"` // URL only, never the key
+	JEVModel        string `json:"jev_model,omitempty"`
+	JEVDefaultModel string `json:"jev_default_model"`
+	JEVTimeoutMS    int    `json:"jev_timeout_ms,omitempty"`
 }
 
 // judge returns the active JEV judge under the lock that guards hot swaps.
@@ -68,15 +69,23 @@ func (s *Service) GetSystemStatus() SystemStatus {
 		}
 	}
 
-	_, disabled := s.judge().(jev.Disabled)
+	activeJudge := s.judge()
+	defaultModel, defaultTimeout := judgeDefaults(activeJudge)
+	status.JEVDefaultModel = defaultModel
+	status.JEVTimeoutMS = defaultTimeout
+	_, disabled := activeJudge.(jev.Disabled)
 	jevCfg := s.store.JEVConfig()
 	switch {
 	case jevCfg != nil && jevCfg.Configured:
 		status.JEVConfigured = true
 		status.JEVSource = "saved"
 		status.JEVBaseURL = jevCfg.BaseURL
-		status.JEVModel = jevCfg.Model
-		status.JEVTimeoutMS = jevCfg.Timeout
+		status.JEVModel = defaultModel
+		status.JEVTimeoutMS = defaultTimeout
+		if target, err := normalizeJEVTarget(jevCfg.BaseURL, jevCfg.Model, jevCfg.Timeout); err == nil {
+			status.JEVModel = target.model
+			status.JEVTimeoutMS = target.timeoutMS
+		}
 		// Saved but the active judge is still the disabled stub: cannot confirm it is live.
 		status.JEVState = "running"
 		if disabled {
@@ -85,6 +94,8 @@ func (s *Service) GetSystemStatus() SystemStatus {
 	case !disabled:
 		// Judge supplied by environment at startup, nothing saved.
 		status.JEVConfigured = true
+		status.JEVModel = defaultModel
+		status.JEVTimeoutMS = defaultTimeout
 		status.JEVSource = "env"
 		status.JEVState = "running"
 	}
