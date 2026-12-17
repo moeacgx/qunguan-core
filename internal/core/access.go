@@ -17,6 +17,7 @@ type Access struct {
 }
 
 type ChatView struct {
+	JEV                        JEVStatus      `json:"jev"`
 	CanSetNewMemberRestriction bool           `json:"can_set_new_member_restriction"`
 	CanScheduleNight           bool           `json:"can_schedule_night"`
 	Chat                       model.Chat     `json:"chat"`
@@ -171,6 +172,7 @@ func (s *Service) viewOf(acc Access) ChatView {
 		role = "owner_view"
 	}
 	return ChatView{
+		JEV:                        s.judgmentStatus(st),
 		CanSetNewMemberRestriction: acc.Chat.Type == "supergroup" && !acc.ReadOnly && acc.Member.Flags().CanRestrictMembers && controlAllowed(acc.Member, st.ControlAccess) && acc.Bot.IsManager(),
 		CanScheduleNight:           !acc.ReadOnly && acc.Member.Flags().CanRestrictMembers,
 		Chat:                       acc.Chat,

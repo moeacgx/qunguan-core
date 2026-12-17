@@ -58,6 +58,8 @@ type Service struct {
 	tg            tg.API
 	jev           jev.Judge
 	jevMu         sync.RWMutex
+	lastJudgments map[int64]judgmentStatus
+	jevRevision   uint64
 	owner         int64
 	bot           tg.User
 	botMu         sync.RWMutex
@@ -185,7 +187,9 @@ func newWithBot(st *store.Store, api tg.API, judge jev.Judge, me tg.User, opt Op
 	// Persisted JEV config (saved by the owner) wins over the env-provided judge,
 	// the same way persisted token state wins over the env token.
 	if jc := st.JEVConfig(); jc != nil && jc.Configured && jc.BaseURL != "" && jc.Key != "" {
-		judge = jev.New(jc.BaseURL, jc.Key, jc.Model, time.Duration(jc.Timeout)*time.Millisecond)
+		if target, err := normalizeJEVTarget(jc.BaseURL, jc.Model, jc.Timeout); err == nil {
+			judge = jev.New(target.baseURL, jc.Key, target.model, time.Duration(target.timeoutMS)*time.Millisecond)
+		}
 	}
 
 	return &Service{
