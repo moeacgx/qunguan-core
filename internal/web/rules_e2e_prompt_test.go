@@ -63,7 +63,7 @@ func TestRuleE2E_ReplyIsBoundToTheCurrentPromptMessage(t *testing.T) {
 
 	// The current prompt's reply works, once.
 	w.say(reX, "当前向导的回复", prompt2.MessageID)
-	if p := w.panelState(reX); p.RuleStep != "kind" || w.draftPattern(reX) != "当前向导的回复" || p.RulePromptID != 0 {
+	if p := w.panelState(reX); p.RuleStep != "editor" || w.draftPattern(reX) != "当前向导的回复" || p.RulePromptID != 0 {
 		t.Fatalf("current prompt reply not taken: %+v", p)
 	}
 	w.say(reX, "第二次回复同一条提示", prompt2.MessageID)

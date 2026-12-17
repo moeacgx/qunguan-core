@@ -45,8 +45,7 @@ func TestPrivatePanelOutgoingMenusUseConsistentEmoji(t *testing.T) {
 		{"⚙️ 控制权限", "📨 入群申请审核"},
 		{"📊 群组统计", "📈 人数统计"},
 		{"🌙 夜间模式", "🔦 发言检查"},
-		{"🔇 违禁词", "📨 反垃圾"},
-		{"🪪 昵称检查", "📝 简介检查"},
+		{"🔇 违禁词规则", "📨 反垃圾"},
 		{"🚫 广告识别", "🔒 新成员限制"},
 		{"🎁 抽奖"},
 		{"🔃 切换群"},
@@ -57,8 +56,7 @@ func TestPrivatePanelOutgoingMenusUseConsistentEmoji(t *testing.T) {
 		{"nav:-1005001:control", "nav:-1005001:joinreq"},
 		{"nav:-1005001:statistics", "nav:-1005001:members"},
 		{"nav:-1005001:night", "nav:-1005001:speech"},
-		{"nav:-1005001:keyword", "nav:-1005001:spam"},
-		{"nav:-1005001:nick", "nav:-1005001:bio"},
+		{"nav:-1005001:rules:home:all:0", "nav:-1005001:spam"},
 		{"nav:-1005001:ad", "nav:-1005001:new-member"},
 		{"nav:-1005001:lottery"},
 		{"list"},
@@ -94,7 +92,10 @@ func TestPrivatePanelSubmenuActionsShowSelectedValues(t *testing.T) {
 
 	verify := show("verify")
 	assertMenuRows(t, verify.Markup, [][]string{
-		{"状态：", "开启", "✅ 关闭"},
+		{"检查昵称：", "开启", "✅ 关闭"},
+		{"检查个人简介：", "开启", "✅ 关闭"},
+		{"🔇 违禁词规则", "⚖️ 设置处罚"},
+		{"答题验证：", "开启", "✅ 关闭"},
 		{"模式：", "✅ 算术", "图片", "网格", "问答"},
 		{"验证时长：", "✅ 1分钟", "5分钟", "10分钟"},
 		{"超时处理：", "禁言10分钟", "✅ 踢出"},
@@ -108,14 +109,14 @@ func TestPrivatePanelSubmenuActionsShowSelectedValues(t *testing.T) {
 	assertMenuButton(t, verify.Markup, "🔙 返回", "home:-1005001")
 	welcome := show("welcome")
 	assertMenuButton(t, welcome.Markup, "🔄 恢复默认内容", "tg:-1005001:welcome_reset")
-	for _, screen := range []string{"welcome", "keyword", "ad", "nick", "bio", "speech"} {
+	for _, screen := range []string{"welcome", "ad", "speech"} {
 		page := show(screen)
 		assertMenuButton(t, page.Markup, "开启", "tg:-1005001:"+screen+":1")
 		assertMenuButton(t, page.Markup, "✅ 关闭", "tg:-1005001:"+screen+":0")
 		assertMenuButton(t, page.Markup, "🔙 返回", "home:-1005001")
 	}
 	speech := show("speech")
-	assertMenuButton(t, speech.Markup, "📋 检查规则", "nav:-1005001:rules-message")
+	assertMenuButton(t, speech.Markup, "🔇 违禁词规则", "nav:-1005001:rules:speech:all:0")
 
 	if _, err := world.st.UpdateSettings(i5G1, func(st *model.Settings) error {
 		st.ModerationRules = []model.ModerationRule{{ID: "emoji-rule", Kind: "domain", Pattern: "example.com", Scope: "message", Mode: "direct", Action: "delete"}}
@@ -123,19 +124,19 @@ func TestPrivatePanelSubmenuActionsShowSelectedValues(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed moderation rule: %v", err)
 	}
-	rules := show("rules-message")
-	assertMenuButton(t, rules.Markup, "📋 1. 域名 example.com", "mr:v:-1005001:emoji-rule")
+	rules := show("rules:speech:all:0")
+	assertMenuButton(t, rules.Markup, "✅ example.com · 消息 · 删除消息", "mr:v:-1005001:emoji-rule")
 	assertMenuButton(t, rules.Markup, "➕ 新增规则", "mr:add:-1005001:message")
-	assertMenuButton(t, rules.Markup, "🔙 返回", "nav:-1005001:speech")
+	assertMenuButton(t, rules.Markup, "🔙 返回发言检查", "nav:-1005001:speech")
 
 	world.click(i5A, i5A, rules.MessageID, "mr:v:-1005001:emoji-rule")
 	detail := world.panel(i5A)
-	assertMenuButton(t, detail.Markup, "✏️ 编辑", "mr:ed:-1005001:emoji-rule")
+	assertMenuButton(t, detail.Markup, "✏️ 编辑规则", "mr:ed:-1005001:emoji-rule")
 	assertMenuButton(t, detail.Markup, "🗑️ 删除", "mr:del:-1005001:emoji-rule")
-	assertMenuButton(t, detail.Markup, "🔙 返回规则列表", "nav:-1005001:rules-message")
+	assertMenuButton(t, detail.Markup, "🔙 返回规则列表", "nav:-1005001:rules")
 	world.click(i5A, i5A, detail.MessageID, "mr:ed:-1005001:emoji-rule")
 	edit := world.panel(i5A)
-	assertMenuButtonPrefix(t, edit.Markup, "⏭️ 保持当前内容", "mr:keep:-1005001:")
+	assertMenuButtonPrefix(t, edit.Markup, "✏️ 修改内容", "mr:pattern:-1005001:")
 	assertMenuButtonPrefix(t, edit.Markup, "❌ 取消", "mr:cancel:-1005001:")
 
 	verify = show("verify")

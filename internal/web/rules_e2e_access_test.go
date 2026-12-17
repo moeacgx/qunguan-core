@@ -30,7 +30,7 @@ func TestRuleE2E_RevokedAdminCannotCommit(t *testing.T) {
 	// Demoted to a plain member after the draft was filled in.
 	confirm := w.toConfirm(reX, reG1, "撤权前草稿")
 	w.setMember(reG1, tg.ChatMember{Status: "member", User: tg.User{ID: reX, FirstName: "管"}, CanSendMessages: true})
-	if a := w.click(reX, confirm.MessageID, w.btn(confirm, "确认提交")); a == "" {
+	if a := w.click(reX, confirm.MessageID, w.btn(confirm, "确认保存")); a == "" {
 		t.Fatal("a demoted admin's confirm was accepted")
 	}
 	w.noRules(reG1, "demoted admin")
@@ -39,7 +39,7 @@ func TestRuleE2E_RevokedAdminCannotCommit(t *testing.T) {
 	w.setMember(reG1, adminMember(reX))
 	confirm = w.toConfirm(reX, reG1, "无设置权限")
 	w.setMember(reG1, tg.ChatMember{Status: "administrator", User: tg.User{ID: reX, FirstName: "管"}})
-	if a := w.click(reX, confirm.MessageID, w.btn(confirm, "确认提交")); !strings.Contains(a, "权限") {
+	if a := w.click(reX, confirm.MessageID, w.btn(confirm, "确认保存")); !strings.Contains(a, "权限") {
 		t.Fatalf("confirm without settings right: answer %q", a)
 	}
 	w.noRules(reG1, "admin without settings right")
@@ -72,7 +72,7 @@ func TestRuleE2E_ExpiredDraftCannotChangeAnything(t *testing.T) {
 	// Expired at the confirm step.
 	confirm := w.toConfirm(reX, reG1, "过期草稿")
 	w.expire(reX)
-	if a := w.click(reX, confirm.MessageID, w.btn(confirm, "确认提交")); !strings.Contains(a, "过期") {
+	if a := w.click(reX, confirm.MessageID, w.btn(confirm, "确认保存")); !strings.Contains(a, "过期") {
 		t.Fatalf("expired confirm answer %q", a)
 	}
 	w.noRules(reG1, "expired confirm")

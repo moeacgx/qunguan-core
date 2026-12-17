@@ -144,7 +144,11 @@ func toolPatch(p model.Panel, input string) (string, SettingsPatch, error) {
 		if err != nil {
 			return "", patch, bad("请发送有效的整数")
 		}
-		return "speech", SettingsPatch{SpeechChecks: &next, ExpectedSpeechChecks: &prev}, nil
+		screen := "speech"
+		if p.ToolKind == "speech-words" {
+			screen = "legacy"
+		}
+		return screen, SettingsPatch{SpeechChecks: &next, ExpectedSpeechChecks: &prev}, nil
 	}
 	var expected model.NightMode
 	if json.Unmarshal([]byte(p.ToolExpected), &expected) != nil {

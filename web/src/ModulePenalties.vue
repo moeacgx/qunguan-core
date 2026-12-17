@@ -17,11 +17,15 @@ const catalog = {
   verify_failure: { title: "入群验证失败", flag: "verify_enabled", trigger: "新成员在限时内未通过验证，或答错次数用尽时触发。" },
   keyword: { title: "关键词", flag: "keyword_enabled", trigger: "消息命中上方词表，并经 JEV 判定违规时触发。" },
   ad: { title: "广告", flag: "ad_enabled", trigger: "消息被 JEV 判定为推广或引流时触发。" },
-  nickname: { title: "昵称", flag: "nickname_enabled", trigger: "新成员的 Telegram 昵称被判定违规时触发。" },
-  bio: { title: "简介", flag: "bio_enabled", trigger: "新成员的个人简介被判定违规时触发；读取不到简介则跳过。" },
+  nickname: { title: "昵称", flag: "nickname_enabled", speech: "check_nickname", trigger: "发言或进群时，昵称被判定违规时触发。" },
+  bio: { title: "个人简介", flag: "bio_enabled", speech: "check_bio", trigger: "发言或进群时，个人简介被判定违规时触发。读取不到简介则跳过。" },
   message: { title: "发言检查", flag: "message_check_enabled", trigger: "发言规则或模型判定违规时触发。" },
 };
-const cards = computed(() => props.modules.map(key => ({ key, ...catalog[key], on: props.form[catalog[key].flag] === true, saved: !!props.baseline?.[key] })));
+const cards = computed(() => props.modules.map(key => {
+  const item = catalog[key];
+  const speechOn = item.speech && props.form.message_check_enabled && props.form.speech_checks?.[item.speech];
+  return { key, ...item, on: props.form[item.flag] || speechOn, saved: !!props.baseline?.[key] };
+}));
 
 function pick(key, action) {
   props.draft[key].action = action;

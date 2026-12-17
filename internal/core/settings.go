@@ -296,7 +296,7 @@ func applyPatch(st *model.Settings, p SettingsPatch) error {
 		st.MessageCheckEnabled = *p.MessageCheckEnabled
 	}
 	if p.ModerationRules != nil {
-		rules, err := NormalizeModerationRules(*p.ModerationRules)
+		rules, err := normalizeRuleChanges(*p.ModerationRules, st.ModerationRules)
 		if err != nil {
 			return err
 		}

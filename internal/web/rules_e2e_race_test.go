@@ -64,7 +64,7 @@ func TestRuleE2E_PatternReplyCannotRenewADraftThatExpiredDuringAccess(t *testing
 	if !w.wizardGone(reX) {
 		t.Fatalf("an expired draft was advanced or renewed: %+v", w.panelState(reX))
 	}
-	if !strings.Contains(w.panel(reX).Text, "过期") || w.sentSince(mark, "请选择规则类型") {
+	if !strings.Contains(w.panel(reX).Text, "过期") || w.sentSince(mark, "应用于") {
 		t.Fatalf("expected only an expiry notice, got %q", w.panel(reX).Text)
 	}
 	w.noRules(reG1, "expired pattern reply")
@@ -75,7 +75,7 @@ func TestRuleE2E_PatternReplyCannotRenewADraftThatExpiredDuringAccess(t *testing
 	h = w.blockMember(reG1, reX, 0)
 	release = w.whileBlocked(h, func() { w.say(reX, "按时的回复", prompt.MessageID) })
 	release()
-	if p := w.panelState(reX); p.RuleStep != "kind" || w.draftPattern(reX) != "按时的回复" {
+	if p := w.panelState(reX); p.RuleStep != "editor" || w.draftPattern(reX) != "按时的回复" {
 		t.Fatalf("control: a timely reply was not taken: %+v", p)
 	}
 }
@@ -90,14 +90,14 @@ func TestRuleE2E_LateReplyCannotEnterAWizardStartedMeanwhile(t *testing.T) {
 
 	h := w.blockMember(reG1, reX, 0)
 	release := w.whileBlocked(h, func() { w.say(reX, "旧向导的迟到回复", prompt1.MessageID) })
-	prompt2 := w.startAdd(reX, page) // a new wizard, new prompt
+	prompt2 := w.startAdd(reX, w.rulesPage(reX, reG1))
 	release()
 
 	p := w.panelState(reX)
 	if p.RuleStep != "pattern" || w.draftPattern(reX) != "" || p.RulePromptID != prompt2.MessageID || p.RuleSession == "" {
 		t.Fatalf("the late reply reached the new wizard: %+v", p)
 	}
-	if w.sentSince(mark, "请选择规则类型") {
+	if w.sentSince(mark, "应用于") {
 		t.Fatal("the kind screen was shown for the late reply")
 	}
 	w.noRules(reG1, "late reply")
@@ -120,7 +120,7 @@ func TestRuleE2E_StepButtonCannotRenewADraftThatExpiredDuringAccess(t *testing.T
 	if a := <-ans; !strings.Contains(a, "过期") {
 		t.Fatalf("answer %q", a)
 	}
-	if !w.wizardGone(reX) || w.sentSince(mark, "请选择处理动作") {
+	if !w.wizardGone(reX) || w.sentSince(mark, "应用于") {
 		t.Fatalf("an expired draft moved to the next step or was renewed: %+v", w.panelState(reX))
 	}
 }
@@ -130,7 +130,7 @@ func TestRuleE2E_StepButtonCannotRenewADraftThatExpiredDuringAccess(t *testing.T
 func TestRuleE2E_SubmitCannotWriteAfterTheDraftExpiredDuringAccess(t *testing.T) {
 	w := newReWorld(t)
 	confirm := w.toConfirm(reX, reG1, "差点提交")
-	conf := w.btn(confirm, "确认提交")
+	conf := w.btn(confirm, "确认保存")
 
 	ans := make(chan string, 1)
 	// The first getChatMember(X) belongs to the step's own check; the second is the write's.
@@ -149,7 +149,7 @@ func TestRuleE2E_SubmitCannotWriteAfterTheDraftExpiredDuringAccess(t *testing.T)
 	// Control: blocked the same way, not expired, the rule is written.
 	confirm = w.toConfirm(reX, reG1, "按时提交")
 	h = w.blockMember(reG1, reX, 1)
-	release = w.whileBlocked(h, func() { ans <- w.click(reX, confirm.MessageID, w.btn(confirm, "确认提交")) })
+	release = w.whileBlocked(h, func() { ans <- w.click(reX, confirm.MessageID, w.btn(confirm, "确认保存")) })
 	release()
 	if a := <-ans; a != "" {
 		t.Fatalf("timely submit refused: %s", a)

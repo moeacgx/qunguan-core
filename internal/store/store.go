@@ -240,6 +240,7 @@ func (s *Store) UpsertChat(c model.Chat) error {
 				def.NicknameEnabled = gd.NicknameEnabled
 				def.BioEnabled = gd.BioEnabled
 				def.MessageCheckEnabled = gd.MessageCheckEnabled
+				def.SpeechChecks.ProfileChecks = gd.SpeechChecks
 				def.RequireAvatar = gd.RequireAvatar
 				def.RequireUsername = gd.RequireUsername
 				def.ModerationRules = append([]model.ModerationRule{}, gd.ModerationRules...)

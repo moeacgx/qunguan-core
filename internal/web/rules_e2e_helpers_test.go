@@ -396,7 +396,7 @@ func (w *reWorld) rulesPage(user, chat int64) reMsg {
 func (w *reWorld) rulesFor(user, chat int64, label string) reMsg {
 	w.t.Helper()
 	page := w.openPolicyPage(user, chat, label)
-	if a := w.press(user, page, "检查规则"); a != "" {
+	if a := w.press(user, page, "违禁词规则"); a != "" {
 		w.t.Fatalf("打开%s的规则失败：%s", label, a)
 	}
 	return w.panel(user)
@@ -415,8 +415,14 @@ func (w *reWorld) startAdd(user int64, page reMsg) reMsg {
 // It returns the confirmation screen without confirming.
 func (w *reWorld) fillAdd(user int64, prompt reMsg, pattern, kind, action string) reMsg {
 	w.t.Helper()
+	if _, ok := dataOf(prompt.Markup, "修改内容"); ok {
+		if a := w.press(user, prompt, "修改内容"); a != "" {
+			w.t.Fatal(a)
+		}
+		prompt = w.panel(user)
+	}
 	w.say(user, pattern, prompt.MessageID)
-	for _, label := range []string{kind, action} {
+	for _, label := range []string{kind, action, "下一步"} {
 		p := w.panel(user)
 		if a := w.click(user, p.MessageID, w.btn(p, label)); a != "" {
 			w.t.Fatalf("choose %s refused: %s", label, a)

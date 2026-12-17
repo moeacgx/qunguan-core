@@ -15,20 +15,20 @@ func ids(chat int64) string { return strconv.FormatInt(chat, 10) }
 func TestRuleE2E_PrivateAddEditDeleteReadBackViaWeb(t *testing.T) {
 	w := newReWorld(t)
 	page := w.rulesPage(reX, reG1)
-	if !strings.Contains(page.Text, "消息内容规则") {
+	if !strings.Contains(page.Text, "违禁词规则") {
 		t.Fatalf("rules page: %s", page.Text)
 	}
 
 	// Add: nothing is stored before the explicit confirm.
 	prompt := w.startAdd(reX, page)
 	confirm := w.fillAdd(reX, prompt, "引流链接", "关键词", "删除消息")
-	if !strings.Contains(confirm.Text, "确认提交规则") {
+	if !strings.Contains(confirm.Text, "确认规则") {
 		t.Fatalf("confirm screen: %s", confirm.Text)
 	}
 	if got := w.webRules(reX, reG1); len(got) != 0 {
 		t.Fatalf("stored before confirm: %+v", got)
 	}
-	if a := w.click(reX, confirm.MessageID, w.btn(confirm, "确认提交")); a != "" {
+	if a := w.click(reX, confirm.MessageID, w.btn(confirm, "确认保存")); a != "" {
 		t.Fatalf("confirm refused: %s", a)
 	}
 	got := w.webRules(reX, reG1)
@@ -52,7 +52,7 @@ func TestRuleE2E_PrivateAddEditDeleteReadBackViaWeb(t *testing.T) {
 		t.Fatalf("edit prompt should show the current pattern: %s", prompt.Text)
 	}
 	confirm = w.fillAdd(reX, prompt, "新域名.example", "域名", "禁言")
-	if a := w.click(reX, confirm.MessageID, w.btn(confirm, "确认提交")); a != "" {
+	if a := w.click(reX, confirm.MessageID, w.btn(confirm, "确认保存")); a != "" {
 		t.Fatalf("edit confirm refused: %s", a)
 	}
 	got = w.webRules(reX, reG1)
@@ -80,8 +80,7 @@ func TestRuleE2E_PrivateAddEditDeleteReadBackViaWeb(t *testing.T) {
 	if n := len(w.webRules(reX, reG1)); n != 1 {
 		t.Fatalf("cancel removed the rule: %d", n)
 	}
-	page = w.panel(reX)
-	detail = w.openDetail(reX, page, "新域名")
+	detail = w.panel(reX)
 	_ = w.click(reX, detail.MessageID, w.btn(detail, "删除"))
 	ask = w.panel(reX)
 	if a := w.click(reX, ask.MessageID, w.btn(ask, "确认删除")); a != "" {

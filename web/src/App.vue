@@ -14,11 +14,6 @@ const config = ref({ local_fixture: false, fixtures: [], owner_configured: false
 const me = ref(null);
 const chats = ref([]);
 const current = ref(null);
-const profileChecks = [
-  { scope: "nickname", flag: "nickname_enabled", label: "昵称检查" },
-  { scope: "bio", flag: "bio_enabled", label: "简介检查" },
-  { scope: "message", flag: "message_check_enabled", label: "发言检查" },
-];
 const logs = ref([]);
 const joinReviews = computed(() => logs.value.filter(log => log.kind === "join_request"));
 const moderationLogs = computed(() => logs.value.filter(log => log.kind !== "join_request"));
@@ -48,13 +43,15 @@ function spamPayload(draft) {
 }
 function speechDraft(value) {
   return {
-    require_last_name: !!value?.require_last_name,
+    check_nickname: !!value?.check_nickname,
+    check_bio: !!value?.check_bio,
     require_channel: value?.require_channel ?? 0,
     nickname_words: [...(value?.nickname_words || [])],
     reminder_delete_sec: value?.reminder_delete_sec ?? 0,
   };
 }
 const answerText = ref("");
+const ruleSection = ref(null);
 
 // Loading and status
 const loadingChats = ref(false);
@@ -837,7 +834,7 @@ onMounted(async () => {
           <fieldset class="chat-form-fields" :disabled="chatSaving || chatLoading">
             <legend class="ow-visually-hidden">群组设置</legend>
           <fieldset>
-            <legend>关键词与广告</legend>
+            <legend>{{ isChannel ? '关键词与广告' : '原有词表与广告' }}</legend>
             <label v-if="!isChannel">本群 JEV 模型
               <input v-model.trim="form.jev_model" maxlength="128" placeholder="留空使用系统默认模型" :disabled="readOnly" />
             </label>
@@ -851,6 +848,10 @@ onMounted(async () => {
               <input v-model="keywordText" placeholder="添加一个关键词" />
               <button type="button" @click="form.keywords = addWord(form.keywords, keywordText); keywordText = ''">添加</button>
             </div>
+            <label v-if="!isChannel">发言昵称禁用词（每行一个，最多 50 项）
+              <textarea rows="3" v-model="nicknameWords" :disabled="readOnly"></textarea>
+            </label>
+            <p v-if="!isChannel" class="hint">昵称禁用词只在发言检查开启时生效，按发言要求提醒和处罚。</p>
             <ModulePenalties v-if="!isChannel" :modules="['keyword', 'ad']" :draft="penalties" :baseline="chatPenaltyBaseline" :form="form" :errors="penaltyFieldErrors" :disabled="readOnly" :bot-can-restrict="current.bot_can_restrict" />
           </fieldset>
 
@@ -908,10 +909,18 @@ onMounted(async () => {
           </fieldset>
 
           <fieldset v-if="!isChannel">
-            <legend>入群与欢迎</legend>
+            <legend>进群欢迎</legend>
             <label><input type="checkbox" v-model="form.welcome_enabled" :disabled="readOnly" /> 欢迎语</label>
             <textarea v-model="form.welcome_text" :disabled="readOnly" rows="3"></textarea>
-            <label><input type="checkbox" v-model="form.verify_enabled" :disabled="readOnly" /> 入群验证</label>
+          </fieldset>
+
+          <fieldset v-if="!isChannel">
+            <legend>进群验证</legend>
+            <label><input type="checkbox" v-model="form.nickname_enabled" :disabled="readOnly" /> 检查昵称</label>
+            <label><input type="checkbox" v-model="form.bio_enabled" :disabled="readOnly" /> 检查个人简介</label>
+            <p class="hint">进群时先查已选资料，读取不到简介时跳过该项。关闭答题后仍会检查已选资料。</p>
+            <a href="#chat-rules" @click.prevent="ruleSection?.scrollIntoView({ block: 'start' })">违禁词规则</a>
+            <label><input type="checkbox" v-model="form.verify_enabled" :disabled="readOnly" /> 答题验证</label>
             <div class="row">
               <select v-model="form.verify_type" :disabled="readOnly">
                 <option value="image">图片</option>
@@ -932,34 +941,39 @@ onMounted(async () => {
             <ModulePenalties :modules="['verify_failure']" :draft="penalties" :baseline="chatPenaltyBaseline" :form="form" :errors="penaltyFieldErrors" :disabled="readOnly" :bot-can-restrict="current.bot_can_restrict" />
           </fieldset>
 
-          <fieldset v-for="item in isChannel ? [] : profileChecks" :key="item.scope">
-            <legend>{{ item.label }}</legend>
-            <label><input type="checkbox" v-model="form[item.flag]" :disabled="readOnly" /> 启用{{ item.label }}</label>
-            <template v-if="item.scope === 'message'">
-              <label><input type="checkbox" v-model="form.require_avatar" :disabled="readOnly" /> 必须设置头像</label>
-              <label><input type="checkbox" v-model="form.require_username" :disabled="readOnly" /> 必须设置 Telegram 用户名</label>
-              <label><input type="checkbox" v-model="form.speech_checks.require_last_name" :disabled="readOnly" /> 必须设置姓氏</label>
-              <label>必须订阅的频道 ID（0 关闭）
-                <input type="number" step="1" max="0" required v-model.number="form.speech_checks.require_channel" :disabled="readOnly" />
-              </label>
-              <p class="hint">请选择你和机器人共同管理的频道。频道查询异常时跳过订阅检查。</p>
-              <label>昵称禁止词（每行一个，最多 50 项）
-                <textarea rows="3" v-model="nicknameWords" :disabled="readOnly"></textarea>
-              </label>
-              <label>提醒删除时间（秒，0 保留）
-                <input type="number" min="0" max="86400" required v-model.number="form.speech_checks.reminder_delete_sec" :disabled="readOnly" />
-              </label>
-              <p class="hint">开启发言检查后生效。缺少资料时按发言处置执行，未设置处置时仅提示。</p>
-            </template>
-            <CheckRules :rules="form.moderation_rules" :scope="item.scope" :disabled="readOnly" :penalty="penalties[item.scope].action" />
-            <ModulePenalties :modules="[item.scope]" :draft="penalties" :baseline="chatPenaltyBaseline" :form="form" :errors="penaltyFieldErrors" :disabled="readOnly" :bot-can-restrict="current.bot_can_restrict" />
+          <fieldset v-if="!isChannel">
+            <legend>发言检查</legend>
+            <label><input type="checkbox" v-model="form.message_check_enabled" :disabled="readOnly" /> 启用发言检查</label>
+            <label><input type="checkbox" v-model="form.require_avatar" :disabled="readOnly" /> 必须设置头像</label>
+            <label><input type="checkbox" v-model="form.require_username" :disabled="readOnly" /> 必须设置 Telegram 用户名</label>
+            <label><input type="checkbox" v-model="form.speech_checks.check_nickname" :disabled="readOnly" /> 检查昵称</label>
+            <label><input type="checkbox" v-model="form.speech_checks.check_bio" :disabled="readOnly" /> 检查个人简介</label>
+            <p class="hint">{{ form.message_check_enabled ? '发言时检查消息和已选资料，读取不到简介时跳过该项。' : '发言检查已暂停，保留本页选择。' }}</p>
+            <a href="#chat-rules" @click.prevent="ruleSection?.scrollIntoView({ block: 'start' })">违禁词规则</a>
+            <label>必须订阅的频道 ID（0 关闭）
+              <input type="number" step="1" max="0" required v-model.number="form.speech_checks.require_channel" :disabled="readOnly" />
+            </label>
+            <p class="hint">请选择你和机器人共同管理的频道。频道查询异常时跳过订阅检查。</p>
+            <label>提醒删除时间（秒，0 保留）
+              <input type="number" min="0" max="86400" required v-model.number="form.speech_checks.reminder_delete_sec" :disabled="readOnly" />
+            </label>
+            <p class="hint">头像、用户名、频道订阅或原昵称禁用词未达要求时，按发言处置执行，未设置处置时仅提示。</p>
+            <ModulePenalties :modules="['message']" :draft="penalties" :baseline="chatPenaltyBaseline" :form="form" :errors="penaltyFieldErrors" :disabled="readOnly" :bot-can-restrict="current.bot_can_restrict" />
           </fieldset>
 
           <AntiSpam v-if="!isChannel" :draft="form.anti_spam" :disabled="readOnly" />
 
           <fieldset v-if="!isChannel">
             <legend>入群申请审核</legend>
+            <a href="#chat-rules" @click.prevent="ruleSection?.scrollIntoView({ block: 'start' })">违禁词规则</a>
             <JoinRequestScreening :reviews="joinReviews" @refresh="readChatRecords(current.chat.id, chatGeneration, chatController?.signal)" :draft="joinScreening" :error="joinFieldError" :disabled="readOnly" :chat-type="current.chat.type" :bot-can-invite="current.bot_can_invite_users ?? null" />
+          </fieldset>
+
+          <fieldset v-if="!isChannel" id="chat-rules" ref="ruleSection">
+            <legend>违禁词规则</legend>
+            <CheckRules :rules="form.moderation_rules" :settings="form" :screening="joinScreening" :disabled="readOnly" />
+            <p class="hint">发言与进群共用以下资料处罚。申请审核仅拒绝明确违规的本次申请。</p>
+            <ModulePenalties :modules="['nickname', 'bio']" :draft="penalties" :baseline="chatPenaltyBaseline" :form="form" :errors="penaltyFieldErrors" :disabled="readOnly" :bot-can-restrict="current.bot_can_restrict" />
           </fieldset>
 
           <p v-if="isChannel" class="hint">频道支持关键词和广告识别。</p>

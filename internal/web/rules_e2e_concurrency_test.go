@@ -40,7 +40,7 @@ func TestRuleE2E_ConcurrentWebWritesAreNotOverwritten(t *testing.T) {
 	confirm := w.fillAdd(reX, prompt, "私聊新增", "关键词", "删除消息")
 	cur := w.webRules(reX, reG1)
 	w.putRules(reX, reG1, append(cur, model.ModerationRule{ID: "w_added", Kind: "keyword", Pattern: "网页新增", Scope: "message", Mode: "direct", Action: "kick"}))
-	if a := w.click(reX, confirm.MessageID, w.btn(confirm, "确认提交")); a != "" {
+	if a := w.click(reX, confirm.MessageID, w.btn(confirm, "确认保存")); a != "" {
 		t.Fatalf("add confirm refused: %s", a)
 	}
 	got := w.webRules(reX, reG1)
@@ -56,7 +56,7 @@ func TestRuleE2E_ConcurrentWebWritesAreNotOverwritten(t *testing.T) {
 	cur = w.webRules(reX, reG1)
 	cur[0].Pattern = "网页改过"
 	w.putRules(reX, reG1, cur)
-	if a := w.click(reX, confirm.MessageID, w.btn(confirm, "确认提交")); !strings.Contains(a, "别处被修改") {
+	if a := w.click(reX, confirm.MessageID, w.btn(confirm, "确认保存")); !strings.Contains(a, "别处被修改") {
 		t.Fatalf("edit of a rule changed on the web must be refused, answer %q", a)
 	}
 	got = w.webRules(reX, reG1)

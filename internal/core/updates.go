@@ -126,8 +126,8 @@ func (s *Service) onGroupMessage(ctx context.Context, m *tg.Message) {
 	if s.checkSpam(ctx, m, false, st, text, skipAI) {
 		return
 	}
-	checkProfile := st.MessageCheckEnabled && (st.RequireAvatar || st.RequireUsername || st.SpeechChecks.RequireLastName ||
-		st.SpeechChecks.RequireChannel != 0 || len(st.SpeechChecks.NicknameWords) > 0) && m.SenderChat == nil
+	checkProfile := st.MessageCheckEnabled && (st.RequireAvatar || st.RequireUsername || st.SpeechChecks.CheckNickname || st.SpeechChecks.CheckBio ||
+		st.SpeechChecks.RequireChannel != 0 || len(st.SpeechChecks.NicknameWords) > 0)
 	if text == "" && !checkProfile {
 		return
 	}
@@ -143,13 +143,11 @@ func (s *Service) onGroupMessage(ctx context.Context, m *tg.Message) {
 	if checkProfile && s.checkSpeaker(ctx, m, st) {
 		return
 	}
-	if text != "" {
-		if st.AntiSpam.Filters["ai"] && !slices.Contains(st.AntiSpam.Allow, m.From.ID) {
-			st.AdEnabled = false
-		}
-		if s.moderateText(ctx, st, m.Chat, m.From.ID, m.MessageID, text) && memberPresent(member) {
-			s.handleActivities(ctx, m)
-		}
+	if st.AntiSpam.Filters["ai"] && !slices.Contains(st.AntiSpam.Allow, m.From.ID) {
+		st.AdEnabled = false
+	}
+	if s.moderateMessage(ctx, st, m, m.From.ID, text) && text != "" && memberPresent(member) {
+		s.handleActivities(ctx, m)
 	}
 }
 
@@ -167,7 +165,7 @@ func (s *Service) onChannelPost(ctx context.Context, m *tg.Message) {
 		uid = m.From.ID
 		s.store.PutUser(m.From.Model())
 	}
-	s.moderateText(ctx, s.store.Settings(m.Chat.ID), m.Chat, uid, m.MessageID, text)
+	s.moderateMessage(ctx, s.store.Settings(m.Chat.ID), m, uid, text)
 }
 
 func (s *Service) onCommand(ctx context.Context, m *tg.Message, name, args string) {
@@ -384,7 +382,7 @@ func (s *Service) cbToggle(ctx context.Context, q *tg.CallbackQuery, privateID i
 	if explicit && setting != "0" && setting != "1" {
 		return bad("按钮无效")
 	}
-	if explicit || key == "welcome_reset" || key == "avatar" || key == "username" {
+	if explicit || key == "welcome_reset" || key == "avatar" || key == "username" || key == "nick" || key == "bio" {
 		if err := s.policyTarget(q, privateID, mid, chatID); err != nil {
 			return err
 		}
@@ -419,12 +417,17 @@ func (s *Service) cbToggle(ctx context.Context, q *tg.CallbackQuery, privateID i
 		screen = "welcome"
 	case "keyword":
 		p.KeywordEnabled = enabled(st.KeywordEnabled)
+		if !cur.Chat.IsChannel() {
+			screen = "legacy"
+		}
 	case "ad":
 		p.AdEnabled = enabled(st.AdEnabled)
 	case "nick":
 		p.NicknameEnabled = enabled(st.NicknameEnabled)
+		screen = "verify"
 	case "bio":
 		p.BioEnabled = enabled(st.BioEnabled)
+		screen = "verify"
 	case "avatar":
 		p.RequireAvatar = enabled(st.RequireAvatar)
 		screen = "speech"

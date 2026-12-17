@@ -502,7 +502,7 @@ func TestIssue5StartSelectAndGrid(t *testing.T) {
 	}
 	assertCols(t, home.Markup)
 	assertBound(t, home.Markup, i5G1)
-	want := []string{"⏰ 定时消息", "💬 自动回复", "🤖 进群验证", "🎉 进群欢迎", "⚙️ 控制权限", "📨 入群申请审核", "📊 群组统计", "📈 人数统计", "🌙 夜间模式", "🔦 发言检查", "🔇 违禁词", "📨 反垃圾", "🪪 昵称检查", "📝 简介检查", "🚫 广告识别", "🔒 新成员限制", "🎁 抽奖", "🔃 切换群"}
+	want := []string{"⏰ 定时消息", "💬 自动回复", "🤖 进群验证", "🎉 进群欢迎", "⚙️ 控制权限", "📨 入群申请审核", "📊 群组统计", "📈 人数统计", "🌙 夜间模式", "🔦 发言检查", "🔇 违禁词规则", "📨 反垃圾", "🚫 广告识别", "🔒 新成员限制", "🎁 抽奖", "🔃 切换群"}
 	if got := i5Texts(home.Markup); strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("group grid:\n got %v\n want %v", got, want)
 	}
@@ -1041,13 +1041,13 @@ func TestIssue5RuleEdit(t *testing.T) {
 	}
 
 	w.click(i5A, i5A, home.MessageID, extractButton(home.Markup, "发言检查"))
-	rulesButtonData := extractButton(w.panel(i5A).Markup, "检查规则")
+	rulesButtonData := extractButton(w.panel(i5A).Markup, "违禁词规则")
 
 	// Step 4: Navigate to rules screen using actual button data
 	w.reset()
 	w.click(i5A, i5A, home.MessageID, rulesButtonData)
 	rulesScreen := w.panel(i5A)
-	if !strings.Contains(rulesScreen.Text, "📋 发言规则") {
+	if !strings.Contains(rulesScreen.Text, "🔇 违禁词规则") {
 		t.Fatalf("rules screen: %s", rulesScreen.Text)
 	}
 
@@ -1094,7 +1094,7 @@ func TestIssue5RuleEdit(t *testing.T) {
 
 	// Step 8: Verify kind step
 	kindPrompt := w.panel(i5A)
-	if !strings.Contains(kindPrompt.Text, "请选择规则类型") {
+	if !strings.Contains(kindPrompt.Text, "应用于") {
 		t.Fatalf("kind prompt: %s", kindPrompt.Text)
 	}
 
@@ -1136,7 +1136,7 @@ func TestIssue5RuleCompleteFlow(t *testing.T) {
 	// Step 2: Navigate to rules
 	w.reset()
 	w.click(i5A, i5A, home.MessageID, extractButton(home.Markup, "发言检查"))
-	rulesBtn := extractButton(w.panel(i5A).Markup, "检查规则")
+	rulesBtn := extractButton(w.panel(i5A).Markup, "违禁词规则")
 	if rulesBtn == "" {
 		t.Fatalf("no rules button in home")
 	}
@@ -1168,7 +1168,7 @@ func TestIssue5RuleCompleteFlow(t *testing.T) {
 
 	// Step 5: Kind selection (should show kind options)
 	kindScreen := w.panel(i5A)
-	if !strings.Contains(kindScreen.Text, "请选择规则类型") {
+	if !strings.Contains(kindScreen.Text, "应用于") {
 		t.Fatalf("expected kind selection, got: %s", kindScreen.Text)
 	}
 
@@ -1182,7 +1182,7 @@ func TestIssue5RuleCompleteFlow(t *testing.T) {
 	actionScreen := w.panel(i5A)
 
 	// Step 9: Action selection
-	if !strings.Contains(actionScreen.Text, "违规时如何处理") {
+	if !strings.Contains(actionScreen.Text, "应用于") {
 		t.Fatalf("expected action selection, got: %s", actionScreen.Text)
 	}
 
@@ -1193,10 +1193,12 @@ func TestIssue5RuleCompleteFlow(t *testing.T) {
 		t.Fatalf("no delete action button")
 	}
 	w.click(i5A, i5A, actionScreen.MessageID, actionBtn)
+	editor := w.panel(i5A)
+	w.click(i5A, i5A, editor.MessageID, extractButton(editor.Markup, "下一步"))
 	confirmScreen := w.panel(i5A)
 
 	// Step 9: Confirm
-	if !strings.Contains(confirmScreen.Text, "确认提交规则") {
+	if !strings.Contains(confirmScreen.Text, "确认规则") {
 		t.Fatalf("expected confirm screen, got: %s", actionScreen.Text)
 	}
 
@@ -1208,7 +1210,7 @@ func TestIssue5RuleCompleteFlow(t *testing.T) {
 
 	// Step 10: Confirm submission
 	w.reset()
-	confirmBtn := extractButton(confirmScreen.Markup, "确认提交")
+	confirmBtn := extractButton(confirmScreen.Markup, "确认保存")
 	if confirmBtn == "" {
 		t.Fatalf("no confirm button")
 	}
@@ -1216,7 +1218,7 @@ func TestIssue5RuleCompleteFlow(t *testing.T) {
 	finalScreen := w.panel(i5A)
 
 	// Step 11: Back to rules list
-	if !strings.Contains(finalScreen.Text, "📋 发言规则") {
+	if !strings.Contains(finalScreen.Text, "🔇 违禁词规则") {
 		t.Fatalf("should be back at rules screen: %s", finalScreen.Text)
 	}
 

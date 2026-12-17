@@ -26,8 +26,7 @@ func judgmentDetail(res jev.Result) string {
 		res.Provider, res.LiveModel, res.Action, res.Reason, res.Elapsed.Milliseconds())
 }
 
-// judgeProfile returns true when the user was muted or kicked, so join verification must not also restrict them.
-// Lookup errors and model errors do not punish.
+// 进群检查只读原有的进群开关，实际执行了处罚才中止后续验证。
 func (s *Service) judgeProfile(ctx context.Context, chat model.Chat, user tg.User) bool {
 	st := s.store.Settings(chat.ID)
 	punished := false
@@ -98,9 +97,16 @@ func (s *Service) evaluateProfile(ctx context.Context, st model.Settings, chatID
 	if rule := match.Matched; rule != nil {
 		return profileResult{rule.Action, fmt.Sprintf("命中%s「%s」 rule_id=%s source=direct", ruleKindLabel(rule.Kind), rule.Pattern, rule.ID)}
 	}
+	keywords := st.Keywords
+	if len(match.ReviewRules) > 0 {
+		keywords = append([]string(nil), keywords...)
+		for _, rule := range match.ReviewRules {
+			keywords = append(keywords, rule.Pattern)
+		}
+	}
 	res, err := s.judge().Judge(ctx, jev.Request{
 		Kind: kind, Text: text, ChatID: chatID, UserID: userID, Model: st.JEVModel,
-		Policy: jev.Policy{Keywords: st.Keywords},
+		Policy: jev.Policy{Keywords: keywords},
 	})
 	if err != nil {
 		return profileResult{detail: judgmentError(err)}
@@ -117,21 +123,33 @@ func (s *Service) evaluateProfile(ctx context.Context, st model.Settings, chatID
 }
 
 func (s *Service) applyProfile(ctx context.Context, st model.Settings, chat model.Chat, userID int64, kind, text string) string {
-	result := s.evaluateProfile(ctx, st, chat.ID, userID, kind, text)
+	v, detail := s.profileVerdict(ctx, st, chat.ID, userID, kind, text)
+	if v.action == "" {
+		return ""
+	}
+	return s.penalize(ctx, chat, userID, 0, v, detail)
+}
+
+// 进群和发言共享单项判定，资料本身没有可删除的消息。
+func (s *Service) profileVerdict(ctx context.Context, st model.Settings, chatID, userID int64, kind, text string) (verdict, string) {
+	if text == "" {
+		s.modlog(chatID, userID, kind, "skipped_missing", ruleScopeLabel(kind)+"不可得，跳过该项")
+		return verdict{}, ""
+	}
+	result := s.evaluateProfile(ctx, st, chatID, userID, kind, text)
 	switch result.action {
 	case "":
-		s.modlog(chat.ID, userID, kind, "skipped_unavailable", result.detail)
-		return ""
+		s.modlog(chatID, userID, kind, "skipped_unavailable", result.detail)
 	case "allow":
-		s.modlog(chat.ID, userID, kind, "allowed", result.detail)
-		return "allow"
+		s.modlog(chatID, userID, kind, "allowed", result.detail)
+	default:
+		v := verdictFor(st, kind, result.action)
+		if v.action != "delete" {
+			return v, ruleScopeLabel(kind) + " · " + result.detail
+		}
+		s.modlog(chatID, userID, kind, "skipped_not_applicable", "资料检查没有可删除的消息。"+result.detail)
 	}
-	v := verdictFor(st, kind, result.action)
-	if v.action == "delete" {
-		s.modlog(chat.ID, userID, kind, "skipped_not_applicable", "资料检查没有可删除的消息。"+result.detail)
-		return ""
-	}
-	return s.penalize(ctx, chat, userID, 0, v, result.detail)
+	return verdict{}, ""
 }
 
 // 资料条件独立判断，单次发言只执行一次本模块配置的处置。
@@ -167,14 +185,50 @@ func (s *Service) checkSpeaker(ctx context.Context, m *tg.Message, st model.Sett
 	return true
 }
 
-// 返回消息是否可以继续用于报名和自动回复。
-func (s *Service) moderateText(ctx context.Context, st model.Settings, chat tg.Chat, userID int64, messageID int, text string) bool {
-	stored, ok := s.store.Chat(chat.ID)
-	if !ok {
+// 资料命中不删除发言。若消息本身也违规，沿用消息的删除和处罚路径。
+func (s *Service) moderateMessage(ctx context.Context, st model.Settings, m *tg.Message, userID int64, text string) bool {
+	stored, ok := s.store.Chat(m.Chat.ID)
+	if !ok || stored.Removed {
 		return false
 	}
+	var best verdict
+	var detail string
+	if text != "" {
+		best, detail = s.messageVerdict(ctx, st, stored, userID, text)
+	}
+	messageID := m.MessageID
+	if stored.IsGroup() && st.MessageCheckEnabled && m.From != nil {
+		if best.action == "" {
+			messageID = 0
+		}
+		check := func(kind, text string) {
+			v, reason := s.profileVerdict(ctx, st, stored.ID, userID, kind, text)
+			if v.stricter(best) {
+				best, detail = v, reason
+			}
+		}
+		if st.SpeechChecks.CheckNickname {
+			check("nickname", trim(m.From.FirstName+" "+m.From.LastName))
+		}
+		if st.SpeechChecks.CheckBio {
+			bio, _ := s.obtainBio(ctx, userID)
+			check("bio", bio)
+		}
+	}
+	if best.action == "" {
+		return true
+	}
+	if stored.IsChannel() && best.action != "delete" {
+		s.modlog(stored.ID, userID, "channel", "skipped_not_applicable", "频道不执行禁言或踢出。"+detail)
+		return false
+	}
+	s.executeVerdict(ctx, stored, userID, messageID, best, detail)
+	return false
+}
+
+func (s *Service) messageVerdict(ctx context.Context, st model.Settings, chat model.Chat, userID int64, text string) (verdict, string) {
 	var result ruleengine.MatchResult
-	if st.MessageCheckEnabled || stored.IsChannel() {
+	if st.MessageCheckEnabled || chat.IsChannel() {
 		result = ruleengine.New(st.ModerationRules).Match(text, "message")
 	}
 	if result.Matched != nil {
@@ -183,18 +237,11 @@ func (s *Service) moderateText(ctx context.Context, st model.Settings, chat tg.C
 		detail := fmt.Sprintf("命中%s「%s」 rule_id=%s source=direct", ruleKindLabel(result.Matched.Kind), result.Matched.Pattern, result.RuleID)
 		if action == "allow" {
 			s.modlog(chat.ID, userID, "rule_match", "allowed", detail)
-			return true
+			return verdict{}, ""
 		}
 		s.modlog(chat.ID, userID, "rule_match", "verdict_"+action, detail)
 
-		// Channel restrictions
-		if stored.IsChannel() && action != "delete" {
-			s.modlog(chat.ID, userID, "channel", "skipped_not_applicable", "频道不执行禁言或踢出。"+detail)
-			return false
-		}
-
-		s.executeVerdict(ctx, stored, userID, messageID, v, detail)
-		return false
+		return v, detail
 	}
 
 	// 同一条消息的复核规则与发言检查共用一次模型请求。
@@ -213,16 +260,12 @@ func (s *Service) moderateText(ctx context.Context, st model.Settings, chat tg.C
 	if st.AdEnabled {
 		jobs = append(jobs, job{kind: "ad"})
 	}
-	if st.MessageCheckEnabled && stored.IsGroup() || result.NeedsReview {
+	if st.MessageCheckEnabled && chat.IsGroup() || result.NeedsReview {
 		var policy jev.Policy
 		for _, rule := range result.ReviewRules {
 			policy.Keywords = append(policy.Keywords, rule.Pattern)
 		}
 		jobs = append(jobs, job{kind: "mute_decision", policy: policy})
-	}
-
-	if len(jobs) == 0 {
-		return true
 	}
 
 	var best verdict
@@ -250,16 +293,7 @@ func (s *Service) moderateText(ctx context.Context, st model.Settings, chat tg.C
 		}
 	}
 
-	if best.action == "" {
-		return true
-	}
-
-	if stored.IsChannel() && best.action != "delete" {
-		s.modlog(chat.ID, userID, "channel", "skipped_not_applicable", "频道不执行禁言或踢出。"+bestDetail)
-		return false
-	}
-	s.executeVerdict(ctx, stored, userID, messageID, best, bestDetail)
-	return false
+	return best, bestDetail
 }
 
 func (s *Service) executeVerdict(ctx context.Context, chat model.Chat, userID int64, messageID int, v verdict, detail string) {

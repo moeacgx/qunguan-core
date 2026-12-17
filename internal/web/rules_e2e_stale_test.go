@@ -35,7 +35,7 @@ func TestRuleE2E_OldButtonsStopWorking(t *testing.T) {
 
 	// Leaving the page (back to the group list) kills the confirm button.
 	confirm := w.toConfirm(reZ, reG1, "离开页面")
-	conf := w.btn(confirm, "确认提交")
+	conf := w.btn(confirm, "确认保存")
 	if a := w.click(reZ, confirm.MessageID, "list"); a != "" {
 		t.Fatalf("list refused: %s", a)
 	}
@@ -44,7 +44,7 @@ func TestRuleE2E_OldButtonsStopWorking(t *testing.T) {
 
 	// Switching to another group.
 	confirm = w.toConfirm(reZ, reG1, "切群前草稿")
-	conf = w.btn(confirm, "确认提交")
+	conf = w.btn(confirm, "确认保存")
 	_ = w.click(reZ, confirm.MessageID, "list")
 	_ = w.click(reZ, w.panel(reZ).MessageID, "sel:"+ids(reG2))
 	w.mustRefuse(w.click(reZ, confirm.MessageID, conf), "old confirm after switching group")
@@ -55,7 +55,7 @@ func TestRuleE2E_OldButtonsStopWorking(t *testing.T) {
 	// A wizard in G2 is not confirmable with G1's buttons, and G1 stays empty.
 	confirm2 := w.toConfirm(reZ, reG2, "二群草稿")
 	w.mustRefuse(w.click(reZ, confirm2.MessageID, conf), "G1 confirm on G2's wizard")
-	if a := w.click(reZ, confirm2.MessageID, w.btn(confirm2, "确认提交")); a != "" {
+	if a := w.click(reZ, confirm2.MessageID, w.btn(confirm2, "确认保存")); a != "" {
 		t.Fatalf("G2 confirm refused: %s", a)
 	}
 	if n := len(w.webRules(reZ, reG2)); n != 1 {
@@ -75,7 +75,7 @@ func TestRuleE2E_OldButtonsStopWorking(t *testing.T) {
 
 	// A confirm from another message, another chat, or twice does not work.
 	confirm = w.toConfirm(reX, reG1, "只提交一次")
-	conf = w.btn(confirm, "确认提交")
+	conf = w.btn(confirm, "确认保存")
 	w.mustRefuse(w.click(reX, confirm.MessageID+7, conf), "confirm from another message")
 	w.mustRefuse(w.clickIn(reX, reZ, confirm.MessageID, conf), "confirm from another private chat")
 	w.noRules(reG1, "wrong message / chat")

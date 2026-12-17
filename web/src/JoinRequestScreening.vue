@@ -26,10 +26,10 @@ const blocked = computed(() => typeUnsupported.value || missingInvite.value);
       <span><strong>启用申请审核</strong><small>沿用本群昵称和简介规则，未命中时由 JEV 复核。</small></span>
       <input v-model="draft.enabled" type="checkbox" :disabled="disabled" />
     </label>
-    <fieldset class="jr-checks" :disabled="disabled || !draft.enabled">
+    <fieldset class="jr-checks" :disabled="disabled">
       <legend>检查内容</legend>
       <label class="jr-check"><input v-model="draft.check_nickname" type="checkbox" /><span>昵称</span></label>
-      <label class="jr-check"><input v-model="draft.check_bio" type="checkbox" /><span>简介（可选，读取不到则跳过）</span></label>
+      <label class="jr-check"><input v-model="draft.check_bio" type="checkbox" /><span>个人简介（读取不到时跳过）</span></label>
     </fieldset>
     <ul class="jr-rules">
       <li>判定违规：拒绝本次申请，申请人之后仍可再次申请。</li>

@@ -33,7 +33,7 @@ func validateSpeech(value model.SpeechChecks) (model.SpeechChecks, error) {
 }
 
 func sameSpeech(a, b model.SpeechChecks) bool {
-	return a.RequireLastName == b.RequireLastName && a.RequireChannel == b.RequireChannel &&
+	return a.ProfileChecks == b.ProfileChecks && a.RequireChannel == b.RequireChannel &&
 		a.ReminderDeleteSec == b.ReminderDeleteSec && slices.Equal(a.NicknameWords, b.NicknameWords)
 }
 
@@ -44,9 +44,6 @@ func speechFingerprint(value model.SpeechChecks) string {
 
 func (s *Service) extraSpeechMissing(ctx context.Context, m *tg.Message, checks model.SpeechChecks) []string {
 	missing := []string{}
-	if checks.RequireLastName && trim(m.From.LastName) == "" {
-		missing = append(missing, "姓氏")
-	}
 	for _, word := range checks.NicknameWords {
 		if strings.Contains(strings.ToLower(m.From.Model().Display()), strings.ToLower(word)) {
 			missing = append(missing, "符合昵称要求的姓名")
@@ -117,19 +114,41 @@ func renderSpeech(head, id string, st model.Settings, back tg.InlineButton) (str
 	checks := st.SpeechChecks
 	suffix := ":" + speechFingerprint(checks)
 	prefix := "sc:" + id + ":"
-	body := menuBody(head, "成员发言时，检查个人资料和消息内容。", st.MessageCheckEnabled)
-	if p := penaltyOf(st, model.PenaltyMessage); p != nil {
-		body += "\n<b>处罚：</b>" + penaltyText(p)
+	body := menuBody(head, "成员发言时，检查消息和已选资料。读取不到个人简介时跳过该项。", st.MessageCheckEnabled)
+	active := []string{"消息"}
+	for _, item := range []struct {
+		enabled bool
+		label   string
+	}{
+		{st.RequireAvatar, "头像"}, {st.RequireUsername, "用户名"}, {checks.CheckNickname, "昵称"}, {checks.CheckBio, "个人简介"}, {checks.RequireChannel != 0, "频道订阅"},
+	} {
+		if item.enabled {
+			active = append(active, item.label)
+		}
 	}
+	if st.MessageCheckEnabled {
+		body += "\n<b>生效项：</b>" + strings.Join(active, "、")
+	} else {
+		body += "\n本页已暂停，保留下方选择。"
+	}
+	if len(checks.NicknameWords) > 0 {
+		body += fmt.Sprintf("\n原昵称禁用词 · %d 条，随发言检查生效", len(checks.NicknameWords))
+	}
+	body += "\n<b>发言处罚：</b>" + penaltyText(penaltyOf(st, model.PenaltyMessage))
 	body += "\n<b>违规提醒：</b>" + reminderText(checks.ReminderDeleteSec)
 	if checks.RequireChannel != 0 {
 		body += "\n<b>须订阅频道：</b>" + itoa(checks.RequireChannel)
 	}
+	field := func(label, key string, on bool) []tg.InlineButton {
+		return switchRow(id, label, on, prefix+key+":1"+suffix, prefix+key+":0"+suffix)
+	}
 	return body, keyboard(statusRow(id, "speech", st.MessageCheckEnabled),
-		row(btn(mark(st.RequireAvatar, "必须有头像"), "tg:"+id+":avatar:"+boolBit(!st.RequireAvatar)), btn(mark(st.RequireUsername, "必须有用户名"), "tg:"+id+":username:"+boolBit(!st.RequireUsername))),
-		row(btn(mark(checks.RequireLastName, "必须有姓氏"), prefix+"last:"+boolBit(!checks.RequireLastName)+suffix), btn(mark(checks.RequireChannel != 0, "订阅频道"), prefix+"channel:input"+suffix)),
-		row(btn(fmt.Sprintf("🚫 昵称禁用词 · %d", len(checks.NicknameWords)), prefix+"words:input"+suffix), btn("📋 检查规则", "nav:"+id+":rules-message")),
-		row(penaltyButton(id, model.PenaltyMessage), btn("♻️ 提醒时长", prefix+"delete:input"+suffix)),
+		toggleRow(id, "必须有头像", "avatar", st.RequireAvatar),
+		toggleRow(id, "必须有用户名", "username", st.RequireUsername),
+		field("检查昵称", "nick", checks.CheckNickname),
+		field("检查个人简介", "bio", checks.CheckBio),
+		row(btn(mark(checks.RequireChannel != 0, "📢 订阅频道"), prefix+"channel:input"+suffix), rulesButton(id, "speech")),
+		row(penaltiesButton(id, "speech"), btn("♻️ 提醒时长", prefix+"delete:input"+suffix)),
 		row(back),
 	)
 }
@@ -149,17 +168,24 @@ func (s *Service) cbSpeechChecks(ctx context.Context, q *tg.CallbackQuery, priva
 	if _, err := s.Access(ctx, q.From.ID, chatID, "settings"); err != nil {
 		return err
 	}
+	if p[1] == "last" {
+		return bad("该按钮已失效，请重新打开发言检查")
+	}
 	expected := s.store.Settings(chatID).SpeechChecks
 	if speechFingerprint(expected) != p[3] {
 		return settingsConflict()
 	}
 	next := expected
 	switch p[1] {
-	case "last":
+	case "nick", "bio":
 		if p[2] != "0" && p[2] != "1" {
 			return bad("按钮无效")
 		}
-		next.RequireLastName = p[2] == "1"
+		if p[1] == "nick" {
+			next.CheckNickname = p[2] == "1"
+		} else {
+			next.CheckBio = p[2] == "1"
+		}
 	case "channel", "words", "delete":
 		raw, _ := json.Marshal(expected)
 		return s.promptToolInput(ctx, q.From.ID, privateID, chatID, "speech-"+p[1], string(raw))

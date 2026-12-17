@@ -49,7 +49,7 @@ func TestRuleE2E_StaleWebSnapshotRejectedThenFreshSaveWorks(t *testing.T) {
 	detail := w.openDetail(reX, page, "旧甲")
 	_ = w.click(reX, detail.MessageID, w.btn(detail, "编辑"))
 	confirm := w.fillAdd(reX, w.panel(reX), "私聊改的", "关键词", "删除消息")
-	if a := w.click(reX, confirm.MessageID, w.btn(confirm, "确认提交")); a != "" {
+	if a := w.click(reX, confirm.MessageID, w.btn(confirm, "确认保存")); a != "" {
 		t.Fatalf("private edit refused: %s", a)
 	}
 	latest := w.webRules(reX, reG1)

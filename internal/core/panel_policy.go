@@ -17,10 +17,10 @@ import (
 
 var penaltyLabels = map[string]string{
 	model.PenaltyVerifyFailure: "🤖 验证失败",
-	model.PenaltyKeyword:       panelScreens["keyword"],
+	model.PenaltyKeyword:       "🔇 消息词表",
 	model.PenaltyAd:            "🚫 广告识别",
-	model.PenaltyNickname:      "🪪 昵称检查",
-	model.PenaltyBio:           "📝 简介检查",
+	model.PenaltyNickname:      "🪪 昵称",
+	model.PenaltyBio:           "📝 个人简介",
 	model.PenaltyMessage:       "🔦 发言检查",
 }
 
@@ -98,11 +98,45 @@ func parsePenaltyCode(c string) (*model.Penalty, bool) {
 
 var penaltyPages = map[string]string{
 	model.PenaltyVerifyFailure: "verify",
-	model.PenaltyNickname:      "nick",
-	model.PenaltyBio:           "bio",
-	model.PenaltyMessage:       "speech",
-	model.PenaltyKeyword:       "keyword",
+	model.PenaltyNickname:      "penalties",
+	model.PenaltyBio:           "penalties",
+	model.PenaltyMessage:       "penalties",
+	model.PenaltyKeyword:       "penalties",
 	model.PenaltyAd:            "ad",
+}
+
+func checkStatus(enabled, checked bool) string {
+	if !checked {
+		return "关闭"
+	}
+	if !enabled {
+		return "暂停"
+	}
+	return "生效"
+}
+
+func penaltiesButton(id, origin string) tg.InlineButton {
+	return btn("⚖️ 设置处罚", "nav:"+id+":penalties:"+origin)
+}
+
+func renderGroupPenalties(head, id string, st model.Settings) (string, *tg.InlineKeyboard) {
+	body := head + "\n\n发言和进群共用昵称与个人简介处罚。申请审核仅决定是否拒绝本次申请。"
+	var rows [][]tg.InlineButton
+	for _, kind := range []string{model.PenaltyMessage, model.PenaltyNickname, model.PenaltyBio, model.PenaltyKeyword} {
+		b := penaltyButton(id, kind)
+		b.Text = penaltyLabels[kind] + " · " + penaltyText(penaltyOf(st, kind))
+		rows = append(rows, row(b))
+	}
+	rows = append(rows, row(btn("🔙 返回", "nav:"+id+":penalty-back")))
+	return body, keyboard(rows...)
+}
+
+func renderLegacy(head, id string, st model.Settings) (string, *tg.InlineKeyboard) {
+	checks := st.SpeechChecks
+	body := fmt.Sprintf("%s\n\n消息词表 · %s · %d 个词\n在网页编辑，交给模型判断。\n\n发言昵称禁用词 · %d 个词 · %s\n按发言要求单独提醒和处罚。", head, onOff(st.KeywordEnabled), len(st.Keywords), len(checks.NicknameWords), checkStatus(st.MessageCheckEnabled, len(checks.NicknameWords) > 0))
+	return body, keyboard(toggleRow(id, "消息词表", "keyword", st.KeywordEnabled),
+		row(btn("✏️ 发言昵称禁用词", "sc:"+id+":words:input:"+speechFingerprint(checks))),
+		row(penaltiesButton(id, "legacy")), row(btn("🔙 返回规则列表", "nav:"+id+":rules")))
 }
 
 func verifyPenaltyText(st model.Settings) string {
@@ -170,7 +204,8 @@ func joinReqCode(j model.JoinRequestScreening) string {
 
 func renderJoinReqScreen(head, id string, j model.JoinRequestScreening, back tg.InlineButton) (string, *tg.InlineKeyboard) {
 	exp := ":" + joinReqCode(j)
-	text := menuBody(head, "自动拒绝明确违规的申请，其余留给管理员审核。", j.Enabled)
+	text := menuBody(head, "超级群中仅拒绝明确违规的申请，其余留给管理员审核。", j.Enabled)
+	text += "\n昵称 · " + checkStatus(j.Enabled, j.CheckNickname) + "　个人简介 · " + checkStatus(j.Enabled, j.CheckBio)
 	if !j.Enabled {
 		text += "\n开启前，请授予机器人邀请用户的权限。"
 	}
@@ -178,7 +213,8 @@ func renderJoinReqScreen(head, id string, j model.JoinRequestScreening, back tg.
 		prefix := "jr:" + id + ":" + key + ":"
 		return switchRow(id, label, on, prefix+"1"+exp, prefix+"0"+exp)
 	}
-	return text, keyboard(field("状态", "en", j.Enabled), field("检查昵称", "nk", j.CheckNickname), field("检查简介", "bio", j.CheckBio),
+	return text, keyboard(field("状态", "en", j.Enabled), field("检查昵称", "nk", j.CheckNickname), field("检查个人简介", "bio", j.CheckBio),
+		row(rulesButton(id, "joinreq")),
 		row(btn("📋 查看审核记录", "nav:"+id+":reviews")), row(back))
 }
 

@@ -209,12 +209,13 @@ type Settings struct {
 	KeywordEnabled          bool                  `json:"keyword_enabled"`
 	Keywords                []string              `json:"keywords"`
 	AdEnabled               bool                  `json:"ad_enabled"`
-	NicknameEnabled         bool                  `json:"nickname_enabled"`
-	BioEnabled              bool                  `json:"bio_enabled"`
-	RequireAvatar           bool                  `json:"require_avatar"`
-	RequireUsername         bool                  `json:"require_username"`
-	MessageCheckEnabled     bool                  `json:"message_check_enabled"`
-	ModerationRules         []ModerationRule      `json:"moderation_rules"`
+	// 这两个旧字段只控制进群时的资料检查，与答题开关独立。
+	NicknameEnabled     bool             `json:"nickname_enabled"`
+	BioEnabled          bool             `json:"bio_enabled"`
+	RequireAvatar       bool             `json:"require_avatar"`
+	RequireUsername     bool             `json:"require_username"`
+	MessageCheckEnabled bool             `json:"message_check_enabled"`
+	ModerationRules     []ModerationRule `json:"moderation_rules"`
 	// Penalties holds only the explicitly set kinds. Old state files have none.
 	Penalties            map[string]Penalty   `json:"penalties"`
 	JoinRequestScreening JoinRequestScreening `json:"join_request_screening"`
@@ -304,15 +305,24 @@ type ModLog struct {
 	At      time.Time `json:"at"`
 }
 
+// 列表定位独立于规则草稿，取消或保存后仍可回到原入口。
+type RuleListView struct {
+	Origin string `json:"origin,omitempty"`
+	Scope  string `json:"scope,omitempty"`
+	Page   int    `json:"page,omitempty"`
+}
+
 type Panel struct {
-	ToolKind      string    `json:"tool_kind,omitempty"`
-	ToolChat      int64     `json:"tool_chat,omitempty"`
-	ToolPromptID  int       `json:"tool_prompt_id,omitempty"`
-	ToolExpected  string    `json:"tool_expected,omitempty"`
-	ToolExpiresAt time.Time `json:"tool_expires_at,omitempty"`
-	PrivateChatID int64     `json:"private_chat_id"`
-	MessageID     int       `json:"message_id"`
-	SelectedChat  int64     `json:"selected_chat"`
+	RuleList      RuleListView `json:"rule_list,omitzero"`
+	PenaltyOrigin string       `json:"penalty_origin,omitempty"`
+	ToolKind      string       `json:"tool_kind,omitempty"`
+	ToolChat      int64        `json:"tool_chat,omitempty"`
+	ToolPromptID  int          `json:"tool_prompt_id,omitempty"`
+	ToolExpected  string       `json:"tool_expected,omitempty"`
+	ToolExpiresAt time.Time    `json:"tool_expires_at,omitempty"`
+	PrivateChatID int64        `json:"private_chat_id"`
+	MessageID     int          `json:"message_id"`
+	SelectedChat  int64        `json:"selected_chat"`
 
 	// Rule editing state. The panel is keyed by the private-chat user, so the
 	// actor is always that user. RuleSession changes on every start/cancel/leave,
@@ -325,7 +335,7 @@ type Panel struct {
 	// cleared as soon as the text is taken or the wizard ends.
 	RulePromptID  int             `json:"rule_prompt_id,omitempty"`
 	RuleID        string          `json:"rule_id,omitempty"`    // stable rule ID for edit/delete
-	RuleStep      string          `json:"rule_step,omitempty"`  // "pattern", "kind", "scope", "action", "confirm", "delete"
+	RuleStep      string          `json:"rule_step,omitempty"`  // 输入内容、编辑、确认保存或确认删除
 	RuleExpiresAt time.Time       `json:"rule_expires_at"`      // inactivity deadline for the draft
 	RuleDraft     *ModerationRule `json:"rule_draft,omitempty"` // in-progress rule
 	RuleOrig      *ModerationRule `json:"rule_orig,omitempty"`  // rule as it was when edit/delete started
@@ -333,6 +343,7 @@ type Panel struct {
 
 // GlobalDefaults holds default rules for new groups joining for the first time
 type GlobalDefaults struct {
+	SpeechChecks        ProfileChecks    `json:"speech_checks"`
 	WelcomeEnabled      bool             `json:"welcome_enabled"`
 	WelcomeText         string           `json:"welcome_text"`
 	VerifyEnabled       bool             `json:"verify_enabled"`

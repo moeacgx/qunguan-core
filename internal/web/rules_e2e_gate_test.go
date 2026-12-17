@@ -71,12 +71,12 @@ func TestRuleE2E_NoEmptyDraftAndReplyGate(t *testing.T) {
 	mid := kind.MessageID
 	for _, data := range []string{
 		"mr:mk:" + g1 + ":" + sess + ":regex", "mr:mk:" + g1 + ":" + sess + ":",
-		"mr:ms:" + g1 + ":" + sess + ":message", "mr:ma:" + g1 + ":" + sess + ":delete",
+		"mr:ms:" + g1 + ":" + sess + ":all", "mr:ma:" + g1 + ":" + sess + ":ban",
 		"mr:confirm:" + g1 + ":" + sess,
 	} {
 		w.mustRefuse(w.click(reX, mid, data), "forged "+data)
 	}
-	if step, _ := w.wizardStep(reX); step != "kind" {
+	if step, _ := w.wizardStep(reX); step != "editor" {
 		t.Fatalf("forged buttons moved the wizard to %q", step)
 	}
 	w.mustRefuse(w.click(reX, mid, "mr:mk:"+g1+":"+sess+":keyword:extra"), "extra fields")
@@ -102,11 +102,13 @@ func TestRuleE2E_EveryRuleButtonWorksAndFits(t *testing.T) {
 	if len(list) > 33 {
 		t.Fatalf("rules page has %d buttons; keep it within the list limit", len(list))
 	}
-	if !strings.Contains(page.Text, "仅显示前") {
-		t.Fatalf("the page must say it is truncated: %s", page.Text[:80])
+	if _, ok := dataOf(page.Markup, "下一页"); !ok || !strings.Contains(page.Text, "第 1/4 页") {
+		t.Fatalf("规则缺少分页入口：%s", page.Text)
 	}
 	mid := page.MessageID
 	for _, d := range list {
+		// 新增时会生成独立回复面板，每个入口都从当前列表操作。
+		mid = w.rulesPage(reX, reG1).MessageID
 		if len(d) > 64 {
 			t.Fatalf("callback data %q is %d bytes", d, len(d))
 		}
@@ -139,7 +141,7 @@ func TestRuleE2E_EveryRuleButtonWorksAndFits(t *testing.T) {
 	}
 	check(prompt)
 	w.say(reX, "按钮检查", prompt.MessageID)
-	for _, label := range []string{"域名", "禁言"} {
+	for _, label := range []string{"域名", "个人简介", "禁言", "下一步"} {
 		p := w.panel(reX)
 		check(p)
 		if a := w.click(reX, p.MessageID, w.btn(p, label)); a != "" {

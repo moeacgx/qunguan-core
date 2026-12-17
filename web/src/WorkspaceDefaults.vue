@@ -27,20 +27,19 @@ const readingConflictRules = ref(false);
 const feedback = ref(null);
 const keyword = ref("");
 const answer = ref("");
+const ruleSection = ref(null);
 const verificationTypes = [
   ["image", "图片"], ["grid", "网格"], ["math", "算术"], ["qa", "问答"],
 ];
 const switches = [
   ["keyword_enabled", "关键词检查", "用下方词表辅助模型判断。"],
   ["ad_enabled", "广告识别", "识别消息中的推广和引流内容。"],
-  ["nickname_enabled", "昵称检查", "检查新成员的 Telegram 昵称。", "nickname"],
-  ["bio_enabled", "简介检查", "获取不到简介时跳过。", "bio"],
-  ["message_check_enabled", "发言检查", "对群消息启用内容判断。", "message"],
 ];
 
 function snapshot() {
   return {
     ...defaults,
+    speech_checks: { ...defaults.speech_checks },
     verify_timeout_sec: Number(defaults.verify_timeout_sec),
     moderation_rules: copyRules(defaults.moderation_rules),
   };
@@ -71,6 +70,10 @@ function applyDefaults(data) {
     nickname_enabled: data.nickname_enabled,
     bio_enabled: data.bio_enabled,
     message_check_enabled: data.message_check_enabled,
+    speech_checks: {
+      check_nickname: !!data.speech_checks?.check_nickname,
+      check_bio: !!data.speech_checks?.check_bio,
+    },
     require_avatar: !!data.require_avatar,
     require_username: !!data.require_username,
     moderation_rules: copyRules(data.moderation_rules),
@@ -224,8 +227,11 @@ onMounted(loadDefaults);
         </section>
 
         <section class="ow-panel ow-form-panel" aria-labelledby="ow-verify-title">
-          <div class="ow-section-heading"><span class="ow-icon-tile"><WorkspaceIcon name="defaults" /></span><div><h2 id="ow-verify-title">入群验证</h2><p>让新成员通过验证后再发言。</p></div></div>
-          <label class="ow-toggle"><span><strong>启用入群验证</strong><small>关闭后，新成员无需作答。</small></span><input type="checkbox" v-model="defaults.verify_enabled" /></label>
+          <div class="ow-section-heading"><span class="ow-icon-tile"><WorkspaceIcon name="defaults" /></span><div><h2 id="ow-verify-title">进群验证</h2><p>先查已选资料，再按设置答题。</p></div></div>
+          <label class="ow-toggle">检查昵称<input type="checkbox" v-model="defaults.nickname_enabled" /></label>
+          <label class="ow-toggle">检查个人简介<input type="checkbox" v-model="defaults.bio_enabled" /></label>
+          <a href="#default-rules" @click.prevent="ruleSection?.scrollIntoView({ block: 'start' })">违禁词规则</a>
+          <label class="ow-toggle"><span><strong>答题验证</strong><small>关闭后，新成员无需作答。</small></span><input type="checkbox" v-model="defaults.verify_enabled" /></label>
           <div class="ow-field-grid ow-verify-grid">
             <label class="ow-field"><span>验证方式</span><select v-model="defaults.verify_type" :disabled="!defaults.verify_enabled"><option v-for="[value, label] in verificationTypes" :key="value" :value="value">{{ label }}</option></select></label>
             <label class="ow-field"><span>超时（秒）</span><input v-model.number="defaults.verify_timeout_sec" :disabled="!defaults.verify_enabled" type="number" min="1" max="900" required /></label>
@@ -243,7 +249,7 @@ onMounted(loadDefaults);
 
         <section class="ow-panel ow-form-panel" aria-labelledby="ow-content-title">
           <div class="ow-section-heading"><span class="ow-icon-tile"><WorkspaceIcon name="filter" /></span><div><h2 id="ow-content-title">关键词与反垃圾</h2><p>为新群开启的内容检查项。</p></div></div>
-          <label v-for="[key, label, hint] in switches.slice(0, 2)" :key="key" class="ow-toggle"><span><strong>{{ label }}</strong><small>{{ hint }}</small></span><input type="checkbox" v-model="defaults[key]" /></label>
+          <label v-for="[key, label, hint] in switches" :key="key" class="ow-toggle"><span><strong>{{ label }}</strong><small>{{ hint }}</small></span><input type="checkbox" v-model="defaults[key]" /></label>
           <div class="ow-field">
             <label for="ow-keyword">关键词词表</label>
             <ul v-if="defaults.keywords.length" class="ow-chips"><li v-for="(item, index) in defaults.keywords" :key="item">{{ item }}<button type="button" :aria-label="`移除关键词 ${item}`" @click="defaults.keywords.splice(index, 1)"><WorkspaceIcon name="close" /></button></li></ul>
@@ -252,22 +258,29 @@ onMounted(loadDefaults);
           <ModulePenalties :modules="['keyword', 'ad']" :draft="penalties" :baseline="penaltyBaseline" :form="defaults" :errors="penaltyFieldErrors" :disabled="saving" :bot-can-restrict="null" />
         </section>
 
-        <section v-for="[key, label, hint, scope] in switches.slice(2)" :key="key" class="ow-panel ow-form-panel">
-          <label class="ow-toggle"><span><strong>{{ label }}</strong><small>{{ hint }}</small></span><input type="checkbox" v-model="defaults[key]" /></label>
-          <template v-if="scope === 'message'">
-            <label class="ow-toggle">必须设置头像<input type="checkbox" v-model="defaults.require_avatar" /></label>
-            <label class="ow-toggle">必须设置 Telegram 用户名<input type="checkbox" v-model="defaults.require_username" /></label>
-            <small>开启发言检查后生效。缺少资料时按发言处置执行，未设置处置时仅提示。</small>
-          </template>
-          <CheckRules :rules="defaults.moderation_rules" :scope="scope" :disabled="saving" :penalty="penalties[scope].action" />
-          <ModulePenalties :modules="[scope]" :draft="penalties" :baseline="penaltyBaseline" :form="defaults" :errors="penaltyFieldErrors" :disabled="saving" :bot-can-restrict="null" />
+        <section class="ow-panel ow-form-panel">
+          <label class="ow-toggle"><strong>发言检查</strong><input type="checkbox" v-model="defaults.message_check_enabled" /></label>
+          <label class="ow-toggle">必须设置头像<input type="checkbox" v-model="defaults.require_avatar" /></label>
+          <label class="ow-toggle">必须设置 Telegram 用户名<input type="checkbox" v-model="defaults.require_username" /></label>
+          <label class="ow-toggle">检查昵称<input type="checkbox" v-model="defaults.speech_checks.check_nickname" /></label>
+          <label class="ow-toggle">检查个人简介<input type="checkbox" v-model="defaults.speech_checks.check_bio" /></label>
+          <small>开启发言检查后，检查消息和选中的资料。头像或用户名缺失时，按发言处置执行，未设处置时仅提示。</small>
+          <a href="#default-rules" @click.prevent="ruleSection?.scrollIntoView({ block: 'start' })">违禁词规则</a>
+          <ModulePenalties :modules="['message']" :draft="penalties" :baseline="penaltyBaseline" :form="defaults" :errors="penaltyFieldErrors" :disabled="saving" :bot-can-restrict="null" />
         </section>
 
         <section class="ow-panel ow-form-panel" aria-labelledby="ow-join-title">
           <div class="ow-section-heading"><span class="ow-icon-tile"><WorkspaceIcon name="groups" /></span><div><h2 id="ow-join-title">入群申请审核</h2><p>只处理需要管理员批准的入群申请。</p></div></div>
+          <a href="#default-rules" @click.prevent="ruleSection?.scrollIntoView({ block: 'start' })">违禁词规则</a>
           <JoinRequestScreening :draft="joinScreening" :error="joinFieldError" :disabled="saving" chat-type="" :bot-can-invite="null" />
         </section>
 
+        <section class="ow-panel ow-form-panel" id="default-rules" ref="ruleSection">
+          <h2>违禁词规则</h2>
+          <CheckRules :rules="defaults.moderation_rules" :settings="defaults" :screening="joinScreening" :disabled="saving" />
+          <small>发言和进群共用资料处罚。申请审核只决定是否拒绝申请。</small>
+          <ModulePenalties :modules="['nickname', 'bio']" :draft="penalties" :baseline="penaltyBaseline" :form="defaults" :errors="penaltyFieldErrors" :disabled="saving" :bot-can-restrict="null" />
+        </section>
       </div>
 
       <div class="ow-save-strip">

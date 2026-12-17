@@ -101,6 +101,11 @@ const (
 // generated, IDs must be unique. Used for both global defaults and per-group
 // settings so the two paths cannot diverge.
 func NormalizeModerationRules(in []model.ModerationRule) ([]model.ModerationRule, error) {
+	return normalizeRuleChanges(in, nil)
+}
+
+// 旧资料规则曾允许选择删除。只允许原样保留或停用，修改内容时必须改选有效动作。
+func normalizeRuleChanges(in, previous []model.ModerationRule) ([]model.ModerationRule, error) {
 	if len(in) > maxModerationRules {
 		return nil, bad("审核规则过多")
 	}
@@ -130,7 +135,21 @@ func NormalizeModerationRules(in []model.ModerationRule) ([]model.ModerationRule
 		switch r.Mode {
 		case "direct":
 			switch r.Action {
-			case "allow", "delete", "mute", "kick":
+			case "allow", "mute", "kick":
+			case "delete":
+				if r.Scope != "message" {
+					i, found := findRule(previous, r.ID)
+					if !found || r.ID == "" {
+						return nil, bad("删除消息仅适用于消息规则")
+					}
+					old := previous[i]
+					if r.Disabled {
+						old.Disabled = true
+					}
+					if old != r {
+						return nil, bad("请为资料规则重新选择处理方式")
+					}
+				}
 			default:
 				return nil, bad("直接处理规则的动作只能是放行、删除、禁言或踢出")
 			}
@@ -261,7 +280,11 @@ func (s *Service) putGlobalDefaults(defaults model.GlobalDefaults, expected *[]m
 
 	keepRules := checked && defaults.ModerationRules == nil
 	if !keepRules {
-		rules, err := NormalizeModerationRules(defaults.ModerationRules)
+		var previous []model.ModerationRule
+		if checked && expected != nil {
+			previous = *expected
+		}
+		rules, err := normalizeRuleChanges(defaults.ModerationRules, previous)
 		if err != nil {
 			return err
 		}

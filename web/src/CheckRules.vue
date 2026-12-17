@@ -1,16 +1,33 @@
 <script setup>
-import { computed } from "vue";
-
 const props = defineProps({
   rules: { type: Array, required: true },
-  scope: { type: String, required: true },
+  settings: { type: Object, required: true },
+  screening: { type: Object, required: true },
   disabled: Boolean,
-  penalty: String,
 });
-const visible = computed(() => props.rules.filter(rule => rule.scope === props.scope));
 
 function addRule() {
-  props.rules.push({ id: "", kind: "keyword", pattern: "", scope: props.scope, mode: "review", action: "" });
+  props.rules.push({ id: "", kind: "keyword", pattern: "", scope: "message", mode: "review", action: "" });
+}
+
+function changeScope(rule, scope) {
+  rule.scope = scope;
+  if (scope !== "message" && rule.action === "delete") rule.action = "";
+}
+
+function effect(rule) {
+  if (rule.disabled) return "已停用";
+  const places = [];
+  const { settings, screening } = props;
+  if (rule.scope === "message") {
+    if (settings.message_check_enabled) places.push("发言");
+  } else {
+    const flag = rule.scope === "nickname" ? "check_nickname" : "check_bio";
+    if (settings.message_check_enabled && settings.speech_checks[flag]) places.push("发言");
+    if (screening.enabled && screening[flag]) places.push("申请审核");
+    if (settings[rule.scope + "_enabled"]) places.push("进群");
+  }
+  return places.length ? "生效位置 · " + places.join("、") : "对应检查均已关闭，开启后才生效。";
 }
 
 function removeRule(rule) {
@@ -27,11 +44,11 @@ function choose(rule, value) {
 <template>
   <div class="check-rules">
     <div class="rules-heading">
-      <strong>检查规则 · {{ visible.length }}</strong>
-      <button v-if="!disabled" type="button" :disabled="rules.length >= 200" @click="addRule">添加规则</button>
+      <strong>共 {{ rules.length }} 条</strong>
+      <button v-if="!disabled" type="button" :disabled="rules.length >= 200" @click="addRule">新增规则</button>
     </div>
-    <small>按顺序采用首条明确结论。其余情况交给 JEV 复核。</small>
-    <div v-for="(rule, index) in visible" :key="rule.id || `draft-${index}`" class="rule-item">
+    <small>每条规则选择一个范围。按顺序采用首条直接命中的规则，其余交给模型复核。群内违规优先执行对应的处罚设置。</small>
+    <div v-for="(rule, index) in rules" :key="rule.id || `draft-${index}`" class="rule-item">
       <div class="rules-heading">
         <label><input type="checkbox" :checked="!rule.disabled" :disabled="disabled" @change="rule.disabled = !$event.target.checked" /> 启用规则 {{ index + 1 }}</label>
         <button v-if="!disabled" type="button" @click="removeRule(rule)">移除</button>
@@ -43,16 +60,25 @@ function choose(rule, value) {
         </select>
       </label>
       <label>匹配内容<input v-model="rule.pattern" type="text" maxlength="128" required :disabled="disabled" /></label>
+      <label>应用于
+        <select :value="rule.scope" :disabled="disabled" @change="changeScope(rule, $event.target.value)">
+          <option value="message">消息</option>
+          <option value="nickname">昵称</option>
+          <option value="bio">个人简介</option>
+        </select>
+      </label>
       <label>命中后
-        <select :value="rule.mode === 'review' ? 'review' : rule.action" :disabled="disabled" @change="choose(rule, $event.target.value)">
-          <option value="review">JEV 复核</option>
+        <select :value="rule.mode === 'review' ? 'review' : rule.action" :disabled="disabled" required @change="choose(rule, $event.target.value)">
+          <option disabled value="">请重新选择处理方式</option>
+          <option v-if="rule.scope !== 'message' && rule.action === 'delete'" disabled value="delete">旧动作，修改时请重新选择</option>
+          <option value="review">智能复核</option>
           <option value="allow">明确放行</option>
-          <option v-if="scope === 'message' || rule.action === 'delete'" value="delete">违规 · 删除消息</option>
+          <option v-if="rule.scope === 'message'" value="delete">违规 · 删除消息</option>
           <option value="mute">违规 · 禁言</option>
           <option value="kick">违规 · 踢出</option>
         </select>
       </label>
-      <small v-if="penalty && rule.mode === 'direct' && rule.action !== 'allow'">违规时优先执行本功能的处置设置。</small>
+      <small>{{ effect(rule) }}</small>
     </div>
   </div>
 </template>
