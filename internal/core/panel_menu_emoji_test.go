@@ -46,8 +46,8 @@ func TestPrivatePanelOutgoingMenusUseConsistentEmoji(t *testing.T) {
 		{"💬 发言检查", "📨 入群申请审核"},
 		{"📊 群组统计", "📈 人数统计"},
 		{"⚙️ 控制权限", "🌙 夜间模式"},
-		{"📨 反垃圾", "🔄 切换群组"},
-		{"↩️ 返回"},
+		{"📨 反垃圾", "🔒 新成员限制"},
+		{"🔄 切换群组", "↩️ 返回"},
 	})
 	assertMenuCallbacks(t, home.Markup, [][]string{
 		{"nav:-1005001:verify", "nav:-1005001:welcome"},
@@ -56,8 +56,8 @@ func TestPrivatePanelOutgoingMenusUseConsistentEmoji(t *testing.T) {
 		{"nav:-1005001:speech", "nav:-1005001:joinreq"},
 		{"nav:-1005001:statistics", "nav:-1005001:members"},
 		{"nav:-1005001:control", "nav:-1005001:night"},
-		{"nav:-1005001:spam", "list"},
-		{"list"},
+		{"nav:-1005001:spam", "nav:-1005001:new-member"},
+		{"list", "list"},
 	})
 	assertBound(t, home.Markup, i5G1)
 

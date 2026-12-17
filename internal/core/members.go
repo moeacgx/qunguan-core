@@ -91,11 +91,17 @@ func (s *Service) onChatMember(ctx context.Context, ev *tg.ChatMemberUpdated) {
 	if had && prev.IsManager() && !next.IsManager() {
 		_ = s.store.AddAudit(ev.Chat.ID, user.ID, "admin_revoked", next.Status)
 	}
-	if next.Status == "left" || next.Status == "kicked" {
+	departed := next.Status == "left" || next.Status == "kicked" ||
+		(next.Status == "restricted" && ev.NewChatMember.IsMember != nil && !*ev.NewChatMember.IsMember)
+	if departed {
 		_ = s.store.AddAudit(ev.Chat.ID, user.ID, "member_left", next.Status)
 		if model.IsGroupType(ev.Chat.Type) {
 			s.cancelVerifyOnDeparture(ev.Chat.ID, user.ID)
 		}
+	}
+	// 退群或其他管理员接管个人限制后，旧的入群记录不再授权机器人解禁。
+	if ev.Chat.Type == "supergroup" && (departed || (ev.From.ID != 0 && ev.From.ID != botID && ev.OldChatMember.Status == "restricted")) {
+		s.forgetNewMemberMute(ev, departed)
 	}
 	// Whether this person gained or lost the right to manage is read from the event's
 	// own old and new member. The stored record may already be current (a web request
@@ -107,9 +113,26 @@ func (s *Service) onChatMember(ctx context.Context, ev *tg.ChatMemberUpdated) {
 		}
 	}
 	old := ev.OldChatMember.Status
-	joined := (old == "left" || old == "kicked" || old == "") && (next.Status == "member" || next.Status == "restricted")
+	wasOutside := old == "left" || old == "kicked" || old == "" || (old == "restricted" && ev.OldChatMember.IsMember != nil && !*ev.OldChatMember.IsMember)
+	joined := wasOutside && !next.IsManager() && memberPresent(ev.NewChatMember)
 	if joined && !user.IsBot {
-		s.onJoin(ctx, ev.Chat, user)
+		s.onJoinAt(ctx, ev.Chat, user, ev.Date)
+	}
+}
+
+func (s *Service) forgetNewMemberMute(ev *tg.ChatMemberUpdated, departed bool) {
+	chatID, userID := ev.Chat.ID, ev.NewChatMember.User.ID
+	s.muteMu.Lock()
+	defer s.muteMu.Unlock()
+	lock, ok := s.store.MuteLock(chatID, userID)
+	if !ok || !lock.NewMember {
+		return
+	}
+	if !departed && (!ownsMute(lock, ev.OldChatMember) || ownsMute(lock, ev.NewChatMember)) {
+		return
+	}
+	if err := s.store.SetMuteLock(chatID, userID, model.MuteLock{}); err != nil {
+		s.modlog(chatID, userID, "new_member", "save_failed", "清除已失效的入群限制记录失败")
 	}
 }
 
@@ -147,7 +170,10 @@ func (s *Service) onceJoin(chatID, userID int64) bool {
 	return true
 }
 
-func (s *Service) onJoin(ctx context.Context, chat tg.Chat, user tg.User) {
+func (s *Service) onJoinAt(ctx context.Context, chat tg.Chat, user tg.User, joined int64) {
+	if joined <= 0 || joined > time.Now().Unix() {
+		joined = time.Now().Unix()
+	}
 	if user.IsBot || user.ID == s.botIdentity().ID || !model.IsGroupType(chat.Type) {
 		return
 	}
@@ -160,19 +186,67 @@ func (s *Service) onJoin(ctx context.Context, chat tg.Chat, user tg.User) {
 		return
 	}
 	stored, ok := s.store.Chat(chat.ID)
-	if !ok {
+	if !ok || stored.Removed {
 		return
 	}
 	if s.judgeProfile(ctx, stored, user) {
 		return
 	}
 	st := s.store.Settings(chat.ID)
+	if st.NewMemberRestriction != nil && st.NewMemberRestriction.Enabled && stored.Type == "supergroup" {
+		s.applyNewMemberRestriction(ctx, stored.ID, user.ID, joined, *st.NewMemberRestriction)
+	}
 	if st.VerifyEnabled {
 		if s.startVerify(ctx, stored, user, st) {
 			return
 		}
 	}
 	s.sendWelcome(ctx, stored, user, st)
+}
+
+// 先建立入群禁言，验证流程会记录它的原始截止时间，答对后仅恢复剩余限制。
+func (s *Service) applyNewMemberRestriction(ctx context.Context, chatID, userID, joined int64, rule model.NewMemberRestriction) {
+	if rule.Minutes < 0 || rule.Minutes > model.MaxMuteMinutes || userID <= 0 {
+		return
+	}
+	if _, pending := s.store.PendingVerify(chatID, userID); pending {
+		return
+	}
+	bot, err := s.tg.GetChatMember(ctx, chatID, s.botIdentity().ID)
+	if err != nil || !bot.IsManager() || !bot.Flags().CanRestrictMembers {
+		s.modlog(chatID, userID, "new_member", "skipped_no_bot_permission", "无法确认机器人限制成员权限")
+		return
+	}
+	s.muteMu.Lock()
+	defer s.muteMu.Unlock()
+	member, err := s.tg.GetChatMember(ctx, chatID, userID)
+	if err != nil || !memberPresent(member) || member.IsManager() || member.User.IsBot {
+		return
+	}
+	var until int64
+	if rule.Minutes > 0 {
+		until = joined + int64(rule.Minutes)*60
+		if until-time.Now().Unix() < 40 {
+			s.modlog(chatID, userID, "new_member", "skipped_expiry", "入群消息延迟，剩余时长过短或已到期")
+			return
+		}
+		// 长期个人权限无法由更短的临时禁言覆盖，否则到期将丢失原限制。
+		if member.Status == "restricted" && (member.UntilDate == 0 || member.UntilDate > until) {
+			s.modlog(chatID, userID, "new_member", "kept_restricted", "保留原有的长期个人限制")
+			return
+		}
+	}
+	if current := s.store.Settings(chatID).NewMemberRestriction; current == nil || *current != rule {
+		return
+	}
+	if member.Status == "restricted" && permsOfMember(member) == model.ClosedPermissions() && (member.UntilDate == 0 || member.UntilDate == until) {
+		return
+	}
+	if err := s.applyMemberMute(ctx, chatID, userID, until, member, true); err != nil {
+		s.modlog(chatID, userID, "new_member", "skipped_api", err.Error())
+		return
+	}
+	s.modlog(chatID, userID, "new_member", "restricted", "新成员禁言："+newMemberDuration(rule.Minutes))
 }
 
 func (s *Service) sendWelcome(ctx context.Context, chat model.Chat, user tg.User, st model.Settings) {

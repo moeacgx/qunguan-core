@@ -112,6 +112,9 @@ func (s *Service) showScreen(ctx context.Context, userID, privateChat int64, mes
 	if _, ok := panelScreens[screen]; !ok {
 		return bad("没有这项功能")
 	}
+	if screen == "new-member" && acc.Chat.Type != "supergroup" {
+		return denied("新成员限制仅适用于超级群")
+	}
 	if acc.Chat.IsChannel() && groupOnly(screen) {
 		return denied("频道没有这项群功能")
 	}
@@ -125,7 +128,7 @@ func (s *Service) showScreen(ctx context.Context, userID, privateChat int64, mes
 
 func groupOnly(screen string) bool {
 	switch screen {
-	case "verify", "welcome", "nick", "bio", "speech", "rules-message", "rules-nickname", "rules-bio", "joinreq", "control", "statistics", "members", "night", "spam", "spam-penalty":
+	case "verify", "welcome", "nick", "bio", "speech", "rules-message", "rules-nickname", "rules-bio", "joinreq", "control", "statistics", "members", "night", "spam", "spam-penalty", "new-member":
 		return true
 	default:
 		return false
@@ -137,7 +140,7 @@ func groupOnly(screen string) bool {
 var panelScreens = map[string]struct{}{
 	"home": {}, "verify": {}, "welcome": {}, "keyword": {}, "ad": {},
 	"nick": {}, "bio": {}, "speech": {}, "rules-message": {}, "rules-nickname": {}, "rules-bio": {},
-	"joinreq": {}, "control": {}, "statistics": {}, "members": {}, "night": {}, "spam": {}, "spam-penalty": {},
+	"joinreq": {}, "control": {}, "statistics": {}, "members": {}, "night": {}, "spam": {}, "spam-penalty": {}, "new-member": {},
 }
 
 func (s *Service) renderScreen(acc Access, screen string) (string, *tg.InlineKeyboard) {
@@ -154,6 +157,8 @@ func (s *Service) renderScreen(acc Access, screen string) (string, *tg.InlineKey
 		return renderMemberStatistics(head, id, st)
 	case "spam", "spam-penalty":
 		return renderSpam(head, id, st.AntiSpam, screen == "spam-penalty")
+	case "new-member":
+		return renderNewMemberRestriction(head, id, *st.NewMemberRestriction)
 	case "night":
 		return renderNight(head, id, st)
 	case "verify":
@@ -241,7 +246,7 @@ func (s *Service) home(acc Access, st model.Settings) (string, *tg.InlineKeyboar
 		onOff(st.VerifyEnabled), verifyLabel(st.VerifyType), onOff(st.WelcomeEnabled),
 		onOff(st.KeywordEnabled), len(st.Keywords), onOff(st.AdEnabled),
 		onOff(st.NicknameEnabled), onOff(st.BioEnabled), onOff(st.MessageCheckEnabled))
-	return text, two(
+	items := []tg.InlineButton{
 		btn("🛡️ 入群验证", "nav:"+id+":verify"),
 		btn("👋 欢迎语", "nav:"+id+":welcome"),
 		btn("🔑 关键词", "nav:"+id+":keyword"),
@@ -255,9 +260,12 @@ func (s *Service) home(acc Access, st model.Settings) (string, *tg.InlineKeyboar
 		btn("⚙️ 控制权限", "nav:"+id+":control"),
 		btn("🌙 夜间模式", "nav:"+id+":night"),
 		btn("📨 反垃圾", "nav:"+id+":spam"),
-		btn("🔄 切换群组", "list"),
-		btn("↩️ 返回", "list"),
-	)
+	}
+	if acc.Chat.Type == "supergroup" {
+		items = append(items, btn("🔒 新成员限制", "nav:"+id+":new-member"))
+	}
+	items = append(items, btn("🔄 切换群组", "list"), btn("↩️ 返回", "list"))
+	return text, two(items...)
 }
 
 func (s *Service) head(acc Access, st model.Settings) string {

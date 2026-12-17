@@ -112,6 +112,7 @@ const form = reactive({
   require_username: false,
   control_access: "all",
   anti_spam: spamDraft(),
+  new_member_restriction: { enabled: false, minutes: 1 },
   speech_checks: speechDraft(),
   statistics_enabled: false,
   member_statistics_enabled: false,
@@ -298,6 +299,7 @@ function fillForm(s) {
   form.require_username = !!s.require_username;
   form.control_access = s.control_access || "all";
   form.anti_spam = spamDraft(s.anti_spam);
+  form.new_member_restriction = { enabled: false, minutes: 1, ...s.new_member_restriction };
   form.speech_checks = speechDraft(s.speech_checks);
   nicknameWords.value = form.speech_checks.nickname_words.join("\n");
   form.statistics_enabled = !!s.statistics_enabled;
@@ -421,6 +423,15 @@ function settingsBody() {
     if (JSON.stringify(form.night_mode) !== JSON.stringify(current.value.settings.night_mode)) {
       body.night_mode = { ...form.night_mode };
       body.expected_night_mode = current.value.settings.night_mode;
+    }
+    const savedRestriction = current.value.settings.new_member_restriction ?? { enabled: false, minutes: 1 };
+    const restriction = form.new_member_restriction;
+    if (current.value.chat.type === "supergroup" && (restriction.enabled !== savedRestriction.enabled || restriction.minutes !== savedRestriction.minutes)) {
+      if (!Number.isInteger(restriction.minutes) || restriction.minutes < 0 || restriction.minutes > 40000) {
+        throw new Error("新成员禁言时长需为 0 到 40000 的整数分钟数");
+      }
+      body.new_member_restriction = { ...form.new_member_restriction };
+      body.expected_new_member_restriction = savedRestriction;
     }
     for (const key of ["require_avatar", "require_username"]) {
       if (form[key] !== !!current.value.settings[key]) body[key] = form[key];
@@ -841,6 +852,18 @@ onMounted(async () => {
               <button type="button" @click="form.keywords = addWord(form.keywords, keywordText); keywordText = ''">添加</button>
             </div>
             <ModulePenalties v-if="!isChannel" :modules="['keyword', 'ad']" :draft="penalties" :baseline="chatPenaltyBaseline" :form="form" :errors="penaltyFieldErrors" :disabled="readOnly" :bot-can-restrict="current.bot_can_restrict" />
+          </fieldset>
+
+          <fieldset v-if="current.chat.type === 'supergroup'" :disabled="readOnly || !current.can_set_new_member_restriction">
+            <legend>新成员限制</legend>
+            <label><input type="checkbox" v-model="form.new_member_restriction.enabled" :disabled="!current.bot_can_restrict && !form.new_member_restriction.enabled" /> 新成员入群后禁言</label>
+            <label>禁言时长（分钟，0 表示永久）
+              <input type="number" min="0" max="40000" step="1" required v-model.number="form.new_member_restriction.minutes" />
+            </label>
+            <p v-if="!current.bot_can_restrict" class="hint">启用前请授予机器人限制成员权限。</p>
+            <p v-else-if="!current.can_set_new_member_restriction" class="hint">修改此项需要设置机器人和限制成员的权限。</p>
+            <p v-else-if="form.new_member_restriction.minutes === 0" class="hint">永久禁言需要管理员手动解除。关闭开关只影响以后入群的成员。</p>
+            <p v-else class="hint">从入群开始计时，验证通过后保留剩余禁言时间。修改只影响以后入群的成员。</p>
           </fieldset>
 
           <fieldset v-if="!isChannel">

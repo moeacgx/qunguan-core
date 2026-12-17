@@ -189,31 +189,32 @@ type JoinRequestScreening struct {
 }
 
 type Settings struct {
-	AntiSpam                AntiSpam         `json:"anti_spam"`
-	SpeechChecks            SpeechChecks     `json:"speech_checks"`
-	NightMode               NightMode        `json:"night_mode"`
-	MemberStatisticsEnabled bool             `json:"member_statistics_enabled"`
-	StatisticsEnabled       bool             `json:"statistics_enabled"`
-	ControlAccess           string           `json:"control_access"`
-	JEVModel                string           `json:"jev_model,omitempty"`
-	ChatID                  int64            `json:"chat_id"`
-	WelcomeEnabled          bool             `json:"welcome_enabled"`
-	WelcomeText             string           `json:"welcome_text"`
-	VerifyEnabled           bool             `json:"verify_enabled"`
-	VerifyType              string           `json:"verify_type"`
-	VerifyTimeoutSec        int              `json:"verify_timeout_sec"`
-	VerifyFailAction        string           `json:"verify_fail_action"`
-	QAQuestion              string           `json:"qa_question"`
-	QAAnswers               []string         `json:"qa_answers"`
-	KeywordEnabled          bool             `json:"keyword_enabled"`
-	Keywords                []string         `json:"keywords"`
-	AdEnabled               bool             `json:"ad_enabled"`
-	NicknameEnabled         bool             `json:"nickname_enabled"`
-	BioEnabled              bool             `json:"bio_enabled"`
-	RequireAvatar           bool             `json:"require_avatar"`
-	RequireUsername         bool             `json:"require_username"`
-	MessageCheckEnabled     bool             `json:"message_check_enabled"`
-	ModerationRules         []ModerationRule `json:"moderation_rules"`
+	NewMemberRestriction    *NewMemberRestriction `json:"new_member_restriction"`
+	AntiSpam                AntiSpam              `json:"anti_spam"`
+	SpeechChecks            SpeechChecks          `json:"speech_checks"`
+	NightMode               NightMode             `json:"night_mode"`
+	MemberStatisticsEnabled bool                  `json:"member_statistics_enabled"`
+	StatisticsEnabled       bool                  `json:"statistics_enabled"`
+	ControlAccess           string                `json:"control_access"`
+	JEVModel                string                `json:"jev_model,omitempty"`
+	ChatID                  int64                 `json:"chat_id"`
+	WelcomeEnabled          bool                  `json:"welcome_enabled"`
+	WelcomeText             string                `json:"welcome_text"`
+	VerifyEnabled           bool                  `json:"verify_enabled"`
+	VerifyType              string                `json:"verify_type"`
+	VerifyTimeoutSec        int                   `json:"verify_timeout_sec"`
+	VerifyFailAction        string                `json:"verify_fail_action"`
+	QAQuestion              string                `json:"qa_question"`
+	QAAnswers               []string              `json:"qa_answers"`
+	KeywordEnabled          bool                  `json:"keyword_enabled"`
+	Keywords                []string              `json:"keywords"`
+	AdEnabled               bool                  `json:"ad_enabled"`
+	NicknameEnabled         bool                  `json:"nickname_enabled"`
+	BioEnabled              bool                  `json:"bio_enabled"`
+	RequireAvatar           bool                  `json:"require_avatar"`
+	RequireUsername         bool                  `json:"require_username"`
+	MessageCheckEnabled     bool                  `json:"message_check_enabled"`
+	ModerationRules         []ModerationRule      `json:"moderation_rules"`
 	// Penalties holds only the explicitly set kinds. Old state files have none.
 	Penalties            map[string]Penalty   `json:"penalties"`
 	JoinRequestScreening JoinRequestScreening `json:"join_request_screening"`
@@ -224,41 +225,45 @@ type Settings struct {
 
 func DefaultSettings(chatID int64) Settings {
 	return Settings{
-		AntiSpam:         DefaultAntiSpam(),
-		NightMode:        DefaultNightMode(),
-		ChatID:           chatID,
-		VerifyType:       "math",
-		VerifyTimeoutSec: 60,
-		VerifyFailAction: "kick",
-		WelcomeText:      "欢迎加入。请先看群规；若开启了入群验证，通过之前不能发言。",
-		QAAnswers:        []string{},
-		Keywords:         []string{},
-		ModerationRules:  []ModerationRule{},
-		Penalties:        map[string]Penalty{},
-		MemberPerms:      FullPermissions(),
+		AntiSpam:             DefaultAntiSpam(),
+		NightMode:            DefaultNightMode(),
+		NewMemberRestriction: &NewMemberRestriction{Minutes: 1},
+		ChatID:               chatID,
+		VerifyType:           "math",
+		VerifyTimeoutSec:     60,
+		VerifyFailAction:     "kick",
+		WelcomeText:          "欢迎加入。请先看群规；若开启了入群验证，通过之前不能发言。",
+		QAAnswers:            []string{},
+		Keywords:             []string{},
+		ModerationRules:      []ModerationRule{},
+		Penalties:            map[string]Penalty{},
+		MemberPerms:          FullPermissions(),
 	}
 }
 
 type MuteLock struct {
+	NewMember       bool        `json:"new_member,omitempty"`
 	AppliedUntil    int64       `json:"applied_until"`
+	Permanent       bool        `json:"permanent,omitempty"`
 	PriorPerms      Permissions `json:"prior_perms"`
 	PriorRestricted bool        `json:"prior_restricted"`
 	PriorUntil      int64       `json:"prior_until"`
 }
 
 type Verification struct {
-	ID          string    `json:"id"`
-	ChatID      int64     `json:"chat_id"`
-	UserID      int64     `json:"user_id"`
-	Type        string    `json:"type"`
-	Answer      string    `json:"answer"`
-	Prompt      string    `json:"prompt"`
-	Attempts    int       `json:"attempts"`
-	MaxAttempts int       `json:"max_attempts"`
-	ExpiresAt   time.Time `json:"expires_at"`
-	Status      string    `json:"status"`
-	MessageID   int       `json:"message_id"`
-	FailAction  string    `json:"fail_action"`
+	NewMemberMuted bool      `json:"new_member_muted,omitempty"`
+	ID             string    `json:"id"`
+	ChatID         int64     `json:"chat_id"`
+	UserID         int64     `json:"user_id"`
+	Type           string    `json:"type"`
+	Answer         string    `json:"answer"`
+	Prompt         string    `json:"prompt"`
+	Attempts       int       `json:"attempts"`
+	MaxAttempts    int       `json:"max_attempts"`
+	ExpiresAt      time.Time `json:"expires_at"`
+	Status         string    `json:"status"`
+	MessageID      int       `json:"message_id"`
+	FailAction     string    `json:"fail_action"`
 	// FailPenalty is the explicit verify_failure penalty captured when this
 	// verification started. Nil (every verification saved by an older build) means
 	// FailAction alone decides, so a session in flight keeps the rule it began with.

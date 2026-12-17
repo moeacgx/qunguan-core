@@ -20,6 +20,11 @@ func (s *Service) applyMute(ctx context.Context, chatID, target, until int64) er
 	if err != nil || (m.Status != "member" && !(m.Status == "restricted" && restrictedMemberPresent(m))) {
 		return denied("无法确认目标成员，未执行")
 	}
+	return s.applyMemberMute(ctx, chatID, target, until, m, false)
+}
+
+// 调用方持有 muteMu，并已核实目标是当前普通成员。
+func (s *Service) applyMemberMute(ctx context.Context, chatID, target, until int64, m tg.ChatMember, newMember bool) error {
 	previous, known := s.store.MuteLock(chatID, target)
 	owned := known && ownsMute(previous, m)
 	lock := previous
@@ -29,23 +34,34 @@ func (s *Service) applyMute(ctx context.Context, chatID, target, until int64) er
 			lock.PriorPerms, lock.PriorUntil = permsOfMember(m), m.UntilDate
 		}
 	}
-	if m.Status == "restricted" {
+	if until > 0 && m.Status == "restricted" {
 		if permsOfMember(m) == model.ClosedPermissions() && (m.UntilDate == 0 || m.UntilDate >= until) {
 			return nil
 		}
 		until = max(until, m.UntilDate)
 	}
+	if until == 0 && m.Status == "restricted" && m.UntilDate == 0 && permsOfMember(m) == model.ClosedPermissions() {
+		return nil
+	}
 	lock.AppliedUntil = until
+	lock.Permanent = until == 0
+	lock.NewMember = newMember
 	// Persist before calling Telegram: a lost response must not discard the snapshot.
 	if err := s.store.SetMuteLock(chatID, target, lock); err != nil {
 		return bad("无法保存禁言前的权限，未执行")
 	}
+	if until > 0 && until-time.Now().Unix() < 40 {
+		_ = s.store.SetMuteLock(chatID, target, previous)
+		return bad("剩余时间过短，已跳过以免变为永久禁言")
+	}
 	if err := s.tg.RestrictChatMember(ctx, chatID, target, model.ClosedPermissions(), until); err != nil {
-		// If Telegram confirms the older owned mute is still active, keep its snapshot usable.
-		if owned {
-			if current, lookupErr := s.tg.GetChatMember(ctx, chatID, target); lookupErr == nil && ownsMute(previous, current) {
-				_ = s.store.SetMuteLock(chatID, target, previous)
-			}
+		// 网络错误时以实时状态为准，避免把失败的写入当作自己持有的永久禁言。
+		current, lookupErr := s.tg.GetChatMember(ctx, chatID, target)
+		if lookupErr == nil && ownsMute(lock, current) {
+			return nil
+		}
+		if lookupErr == nil || lock.Permanent {
+			_ = s.store.SetMuteLock(chatID, target, previous)
 		}
 		return bad("禁言接口失败，没有改用其他处罚")
 	}

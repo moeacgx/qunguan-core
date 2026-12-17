@@ -164,15 +164,24 @@ func (s *Store) MuteLock(chatID, userID int64) (lock model.MuteLock, ok bool) {
 }
 
 func (s *Store) SetMuteLock(chatID, userID int64, lock model.MuteLock) error {
-	return s.Update(func(st *State) error {
-		key := adminKey(chatID, userID)
-		if lock.AppliedUntil == 0 {
-			delete(st.Mutes, key)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := adminKey(chatID, userID)
+	prev, had := s.st.Mutes[key]
+	if lock.AppliedUntil == 0 && !lock.Permanent {
+		delete(s.st.Mutes, key)
+	} else {
+		s.st.Mutes[key] = lock
+	}
+	if err := s.persist(); err != nil {
+		if had {
+			s.st.Mutes[key] = prev
 		} else {
-			st.Mutes[key] = lock
+			delete(s.st.Mutes, key)
 		}
-		return nil
-	})
+		return err
+	}
+	return nil
 }
 
 func (s *Store) View(fn func(*State)) {
@@ -306,6 +315,12 @@ func (s *Store) Settings(chatID int64) model.Settings {
 }
 
 func cloneSettings(in model.Settings) model.Settings {
+	// 旧群没有此字段，显式保存的 0 则表示永久，两者需分开处理。
+	restriction := model.NewMemberRestriction{Minutes: 1}
+	if in.NewMemberRestriction != nil {
+		restriction = *in.NewMemberRestriction
+	}
+	in.NewMemberRestriction = &restriction
 	if in.AntiSpam.Action == "" {
 		in.AntiSpam = model.DefaultAntiSpam()
 	}

@@ -433,35 +433,40 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		WelcomeEnabled                  *bool               `json:"welcome_enabled"`
-		SpeechChecks                    *model.SpeechChecks `json:"speech_checks"`
-		ExpectedSpeechChecks            *model.SpeechChecks `json:"expected_speech_checks"`
-		AntiSpam                        *model.AntiSpam     `json:"anti_spam"`
-		ExpectedAntiSpam                *model.AntiSpam     `json:"expected_anti_spam"`
-		NightMode                       *model.NightMode    `json:"night_mode"`
-		ExpectedNightMode               *model.NightMode    `json:"expected_night_mode"`
-		MemberStatisticsEnabled         *bool               `json:"member_statistics_enabled"`
-		ExpectedMemberStatisticsEnabled *bool               `json:"expected_member_statistics_enabled"`
-		StatisticsEnabled               *bool               `json:"statistics_enabled"`
-		ExpectedStatisticsEnabled       *bool               `json:"expected_statistics_enabled"`
-		ControlAccess                   *string             `json:"control_access"`
-		ExpectedControlAccess           *string             `json:"expected_control_access"`
-		WelcomeText                     *string             `json:"welcome_text"`
-		VerifyEnabled                   *bool               `json:"verify_enabled"`
-		VerifyType                      *string             `json:"verify_type"`
-		VerifyTimeoutSec                *int                `json:"verify_timeout_sec"`
-		VerifyFailAction                *string             `json:"verify_fail_action"`
-		QAQuestion                      *string             `json:"qa_question"`
-		QAAnswers                       *[]string           `json:"qa_answers"`
-		KeywordEnabled                  *bool               `json:"keyword_enabled"`
-		Keywords                        *[]string           `json:"keywords"`
-		AdEnabled                       *bool               `json:"ad_enabled"`
-		NicknameEnabled                 *bool               `json:"nickname_enabled"`
-		BioEnabled                      *bool               `json:"bio_enabled"`
-		JEVModel                        *string             `json:"jev_model"`
-		RequireAvatar                   *bool               `json:"require_avatar"`
-		RequireUsername                 *bool               `json:"require_username"`
-		MessageCheckEnabled             *bool               `json:"message_check_enabled"`
+		WelcomeEnabled       *bool               `json:"welcome_enabled"`
+		SpeechChecks         *model.SpeechChecks `json:"speech_checks"`
+		ExpectedSpeechChecks *model.SpeechChecks `json:"expected_speech_checks"`
+		AntiSpam             *model.AntiSpam     `json:"anti_spam"`
+		ExpectedAntiSpam     *model.AntiSpam     `json:"expected_anti_spam"`
+		NewMemberRestriction *struct {
+			Enabled *bool `json:"enabled"`
+			Minutes *int  `json:"minutes"`
+		} `json:"new_member_restriction"`
+		ExpectedNewMemberRestriction    *model.NewMemberRestriction `json:"expected_new_member_restriction"`
+		NightMode                       *model.NightMode            `json:"night_mode"`
+		ExpectedNightMode               *model.NightMode            `json:"expected_night_mode"`
+		MemberStatisticsEnabled         *bool                       `json:"member_statistics_enabled"`
+		ExpectedMemberStatisticsEnabled *bool                       `json:"expected_member_statistics_enabled"`
+		StatisticsEnabled               *bool                       `json:"statistics_enabled"`
+		ExpectedStatisticsEnabled       *bool                       `json:"expected_statistics_enabled"`
+		ControlAccess                   *string                     `json:"control_access"`
+		ExpectedControlAccess           *string                     `json:"expected_control_access"`
+		WelcomeText                     *string                     `json:"welcome_text"`
+		VerifyEnabled                   *bool                       `json:"verify_enabled"`
+		VerifyType                      *string                     `json:"verify_type"`
+		VerifyTimeoutSec                *int                        `json:"verify_timeout_sec"`
+		VerifyFailAction                *string                     `json:"verify_fail_action"`
+		QAQuestion                      *string                     `json:"qa_question"`
+		QAAnswers                       *[]string                   `json:"qa_answers"`
+		KeywordEnabled                  *bool                       `json:"keyword_enabled"`
+		Keywords                        *[]string                   `json:"keywords"`
+		AdEnabled                       *bool                       `json:"ad_enabled"`
+		NicknameEnabled                 *bool                       `json:"nickname_enabled"`
+		BioEnabled                      *bool                       `json:"bio_enabled"`
+		JEVModel                        *string                     `json:"jev_model"`
+		RequireAvatar                   *bool                       `json:"require_avatar"`
+		RequireUsername                 *bool                       `json:"require_username"`
+		MessageCheckEnabled             *bool                       `json:"message_check_enabled"`
 		// nil keeps the saved rules, an empty list clears them, otherwise the
 		// list replaces them after server-side validation.
 		ModerationRules *[]model.ModerationRule `json:"moderation_rules"`
@@ -481,8 +486,17 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, coreBad("设置无法解析"))
 		return
 	}
+	var restriction *model.NewMemberRestriction
+	if value := body.NewMemberRestriction; value != nil {
+		if value.Enabled == nil || value.Minutes == nil {
+			writeErr(w, coreBad("请明确设置启用状态和禁言时长，0 表示永久"))
+			return
+		}
+		restriction = &model.NewMemberRestriction{Enabled: *value.Enabled, Minutes: *value.Minutes}
+	}
 	st, err := s.svc.PatchSettings(r.Context(), u.ID, id, core.SettingsPatch{
 		AntiSpam: body.AntiSpam, ExpectedAntiSpam: body.ExpectedAntiSpam,
+		NewMemberRestriction: restriction, ExpectedNewMemberRestriction: body.ExpectedNewMemberRestriction,
 		SpeechChecks: body.SpeechChecks, ExpectedSpeechChecks: body.ExpectedSpeechChecks,
 		NightMode: body.NightMode, ExpectedNightMode: body.ExpectedNightMode,
 		MemberStatisticsEnabled: body.MemberStatisticsEnabled, ExpectedMemberStatisticsEnabled: body.ExpectedMemberStatisticsEnabled,

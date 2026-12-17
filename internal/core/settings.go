@@ -11,6 +11,8 @@ import (
 )
 
 type SettingsPatch struct {
+	NewMemberRestriction            *model.NewMemberRestriction
+	ExpectedNewMemberRestriction    *model.NewMemberRestriction
 	AntiSpam                        *model.AntiSpam
 	ExpectedAntiSpam                *model.AntiSpam
 	SpeechChecks                    *model.SpeechChecks
@@ -64,7 +66,7 @@ func sameRules(a, b []model.ModerationRule) bool {
 }
 
 func (p SettingsPatch) groupOnly() bool {
-	return p.AntiSpam != nil || p.SpeechChecks != nil || p.NightMode != nil ||
+	return p.NewMemberRestriction != nil || p.AntiSpam != nil || p.SpeechChecks != nil || p.NightMode != nil ||
 		p.MemberStatisticsEnabled != nil || p.StatisticsEnabled != nil || p.ControlAccess != nil ||
 		p.ModerationRules != nil || p.JEVModel != nil || p.WelcomeEnabled != nil || p.WelcomeText != nil || p.VerifyEnabled != nil ||
 		p.VerifyType != nil || p.VerifyTimeoutSec != nil || p.VerifyFailAction != nil ||
@@ -83,6 +85,17 @@ func (s *Service) PatchSettings(ctx context.Context, actor, chatID int64, p Sett
 	}
 	if p.ControlAccess != nil && acc.Member.Status != "creator" {
 		return s.store.Settings(chatID), denied("只有群创建者可以修改控制权限")
+	}
+	if p.NewMemberRestriction != nil {
+		if acc.Chat.Type != "supergroup" {
+			return model.Settings{}, denied("新成员限制仅适用于超级群")
+		}
+		if !acc.Member.Flags().CanRestrictMembers {
+			return model.Settings{}, denied("设置新成员限制需要限制成员权限")
+		}
+		if p.NewMemberRestriction.Enabled && !acc.Bot.Flags().CanRestrictMembers {
+			return model.Settings{}, denied("机器人需要限制成员权限才能启用新成员限制")
+		}
 	}
 	if p.NightMode != nil && !acc.Member.Flags().CanRestrictMembers {
 		return model.Settings{}, denied("设置夜间模式需要限制成员权限")
@@ -133,6 +146,16 @@ func (s *Service) PatchSettings(ctx context.Context, actor, chatID int64, p Sett
 // applyPatch validates p and applies it to st. It runs inside the store lock, so
 // fields the patch does not mention keep whatever a concurrent writer saved.
 func applyPatch(st *model.Settings, p SettingsPatch) error {
+	if p.NewMemberRestriction != nil {
+		if p.ExpectedNewMemberRestriction == nil || st.NewMemberRestriction == nil || *p.ExpectedNewMemberRestriction != *st.NewMemberRestriction {
+			return settingsConflict()
+		}
+		if p.NewMemberRestriction.Minutes < 0 || p.NewMemberRestriction.Minutes > model.MaxMuteMinutes {
+			return bad("新成员禁言时长需为 0 到 40000 分钟")
+		}
+		next := *p.NewMemberRestriction
+		st.NewMemberRestriction = &next
+	}
 	if p.AntiSpam != nil {
 		if p.ExpectedAntiSpam == nil || !sameSpam(*p.ExpectedAntiSpam, st.AntiSpam) {
 			return settingsConflict()

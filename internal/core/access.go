@@ -17,14 +17,15 @@ type Access struct {
 }
 
 type ChatView struct {
-	CanScheduleNight bool           `json:"can_schedule_night"`
-	Chat             model.Chat     `json:"chat"`
-	Settings         model.Settings `json:"settings"`
-	ReadOnly         bool           `json:"read_only"`
-	CanManage        bool           `json:"can_manage"`
-	CanControlAccess bool           `json:"can_control_access"`
-	BotCanRestrict   bool           `json:"bot_can_restrict"`
-	BotCanDelete     bool           `json:"bot_can_delete"`
+	CanSetNewMemberRestriction bool           `json:"can_set_new_member_restriction"`
+	CanScheduleNight           bool           `json:"can_schedule_night"`
+	Chat                       model.Chat     `json:"chat"`
+	Settings                   model.Settings `json:"settings"`
+	ReadOnly                   bool           `json:"read_only"`
+	CanManage                  bool           `json:"can_manage"`
+	CanControlAccess           bool           `json:"can_control_access"`
+	BotCanRestrict             bool           `json:"bot_can_restrict"`
+	BotCanDelete               bool           `json:"bot_can_delete"`
 	// BotCanInviteUsers is the live can_invite_users of the bot, needed to decide
 	// join requests. It is false whenever the lookup did not return it.
 	BotCanInviteUsers bool   `json:"bot_can_invite_users"`
@@ -156,15 +157,16 @@ func (s *Service) viewOf(acc Access) ChatView {
 		role = "owner_view"
 	}
 	return ChatView{
-		CanScheduleNight:  !acc.ReadOnly && acc.Member.Flags().CanRestrictMembers,
-		Chat:              acc.Chat,
-		Settings:          st,
-		ReadOnly:          acc.ReadOnly,
-		CanManage:         !acc.ReadOnly && controlAllowed(acc.Member, st.ControlAccess) && acc.Bot.IsManager(),
-		CanControlAccess:  !acc.ReadOnly && acc.Member.Status == "creator" && acc.Bot.IsManager(),
-		BotCanRestrict:    acc.Bot.Flags().CanRestrictMembers,
-		BotCanDelete:      acc.Bot.Flags().CanDeleteMessages,
-		BotCanInviteUsers: acc.Bot.IsManager() && acc.Bot.Flags().CanInviteUsers,
-		Role:              role,
+		CanSetNewMemberRestriction: acc.Chat.Type == "supergroup" && !acc.ReadOnly && acc.Member.Flags().CanRestrictMembers && controlAllowed(acc.Member, st.ControlAccess) && acc.Bot.IsManager(),
+		CanScheduleNight:           !acc.ReadOnly && acc.Member.Flags().CanRestrictMembers,
+		Chat:                       acc.Chat,
+		Settings:                   st,
+		ReadOnly:                   acc.ReadOnly,
+		CanManage:                  !acc.ReadOnly && controlAllowed(acc.Member, st.ControlAccess) && acc.Bot.IsManager(),
+		CanControlAccess:           !acc.ReadOnly && acc.Member.Status == "creator" && acc.Bot.IsManager(),
+		BotCanRestrict:             acc.Bot.Flags().CanRestrictMembers,
+		BotCanDelete:               acc.Bot.Flags().CanDeleteMessages,
+		BotCanInviteUsers:          acc.Bot.IsManager() && acc.Bot.Flags().CanInviteUsers,
+		Role:                       role,
 	}
 }

@@ -95,6 +95,11 @@ func (s *Service) startVerify(ctx context.Context, chat model.Chat, user tg.User
 		PriorPerms: snap.perms, PriorUntil: snap.until, PriorKnown: snap.known,
 		PriorRestricted: snap.restricted, AppliedUntil: until,
 	}
+	// 验证锁覆盖入群禁言期间，保留其来源和截止时间供通过验证后使用。
+	if st.NewMemberRestriction != nil && st.NewMemberRestriction.Enabled && snap.restricted && snap.perms == model.ClosedPermissions() {
+		lock, ok := s.store.MuteLock(chat.ID, user.ID)
+		v.NewMemberMuted = ok && lock.NewMember && lock.AppliedUntil == snap.until
+	}
 	// An explicit verify_failure penalty is fixed now, so changing the group's
 	// setting later does not change a session already in flight.
 	if p, ok := st.Penalties[model.PenaltyVerifyFailure]; ok {
@@ -346,13 +351,17 @@ func (s *Service) completeVerifyPass(ctx context.Context, claimed model.Verifica
 		_, _ = s.tg.SendMessage(ctx, claimed.ChatID, "验证已通过，但恢复发言失败。请管理员手动解除限制。", nil)
 		return bad("答案正确，但恢复发言失败，请联系管理员")
 	}
-	if !speak {
+	if !speak && claimed.NewMemberMuted {
+		s.modlog(claimed.ChatID, claimed.UserID, "verify", "passed", "通过验证，仍受发言限制")
+		_, _ = s.tg.SendMessage(ctx, claimed.ChatID, "验证已通过，当前仍在禁言期。", nil)
+	} else if !speak {
 		s.modlog(claimed.ChatID, claimed.UserID, "verify", "passed", "原有或管理员限制仍在，没有额外放宽")
 		_, _ = s.tg.SendMessage(ctx, claimed.ChatID, "验证已通过，但还有其他限制，没有放宽发言。", nil)
 		return nil
+	} else {
+		_, _ = s.tg.SendMessage(ctx, claimed.ChatID, "验证通过，可以发言了。", nil)
+		s.modlog(claimed.ChatID, claimed.UserID, "verify", "passed", claimed.Type)
 	}
-	_, _ = s.tg.SendMessage(ctx, claimed.ChatID, "验证通过，可以发言了。", nil)
-	s.modlog(claimed.ChatID, claimed.UserID, "verify", "passed", claimed.Type)
 	if u, ok := s.store.User(claimed.UserID); ok {
 		chat, _ := s.store.Chat(claimed.ChatID)
 		s.sendWelcome(ctx, chat, tg.User{ID: u.ID, FirstName: u.FirstName, LastName: u.LastName, Username: u.Username}, s.store.Settings(claimed.ChatID))
@@ -492,6 +501,12 @@ func (s *Service) muteAfterVerify(ctx context.Context, v model.Verification, min
 	}
 	if v.PriorRestricted && v.PriorUntil != 0 {
 		until = max(until, v.PriorUntil)
+	}
+	if v.NewMemberMuted {
+		// 验证失败改为更长禁言时，手动解禁应恢复入群前的个人权限。
+		if prior, ok := s.store.MuteLock(v.ChatID, v.UserID); ok && prior.NewMember && prior.AppliedUntil == v.PriorUntil {
+			v.PriorPerms, v.PriorUntil, v.PriorRestricted = prior.PriorPerms, prior.PriorUntil, prior.PriorRestricted
+		}
 	}
 	lock := model.MuteLock{
 		AppliedUntil: until, PriorRestricted: v.PriorRestricted,

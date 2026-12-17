@@ -78,7 +78,7 @@ func (s *Service) onGroupMessage(ctx context.Context, m *tg.Message) {
 		s.store.PutUser(m.From.Model())
 	}
 	for _, u := range m.NewChatMembers {
-		s.onJoin(ctx, m.Chat, u)
+		s.onJoinAt(ctx, m.Chat, u, m.Date)
 	}
 	st := s.store.Settings(m.Chat.ID)
 	if m.SenderChat != nil {
@@ -293,6 +293,9 @@ func (s *Service) dispatchCallback(ctx context.Context, q *tg.CallbackQuery) err
 	if !strings.HasPrefix(data, "mr:") {
 		// Any other page ends a rule wizard, so its old buttons stop working.
 		s.clearRuleState(q.From.ID)
+	}
+	if strings.HasPrefix(data, "nmr:") {
+		return s.cbNewMemberRestriction(ctx, q, privateID, mid, strings.TrimPrefix(data, "nmr:"))
 	}
 	s.clearToolInput(q.From.ID)
 	switch {
