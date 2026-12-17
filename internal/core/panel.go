@@ -43,16 +43,54 @@ func two(items ...tg.InlineButton) *tg.InlineKeyboard {
 
 func mark(on bool, label string) string {
 	if on {
-		return "● " + label
+		return "✅ " + label
 	}
 	return label
 }
 
-func markIcon(on bool, icon, label string) string {
-	if on {
-		return mark(true, label)
+func keyboard(rows ...[]tg.InlineButton) *tg.InlineKeyboard {
+	return &tg.InlineKeyboard{InlineKeyboard: rows}
+}
+
+func row(items ...tg.InlineButton) []tg.InlineButton { return items }
+
+// 左侧栏目只标明这一行的用途，点击时不修改设置。
+func rowLabel(id, label string) tg.InlineButton {
+	return btn(label+"：", "label:"+id)
+}
+
+func switchRow(id, label string, enabled bool, on, off string) []tg.InlineButton {
+	return row(rowLabel(id, label), btn(mark(enabled, "开启"), on), btn(mark(!enabled, "关闭"), off))
+}
+
+func statusRow(id, key string, enabled bool) []tg.InlineButton {
+	prefix := "tg:" + id + ":" + key
+	return switchRow(id, "状态", enabled, prefix+":1", prefix+":0")
+}
+
+func menuBody(head, description string, enabled bool) string {
+	status := "关闭"
+	if enabled {
+		status = "开启 ✅"
 	}
-	return icon + " " + label
+	return head + "\n\n" + description + "\n\n<b>状态：</b>" + status
+}
+
+func durationText(seconds int) string {
+	if seconds < 60 {
+		return fmt.Sprintf("%d 秒", seconds)
+	}
+	if seconds%60 == 0 {
+		return fmt.Sprintf("%d 分钟", seconds/60)
+	}
+	return fmt.Sprintf("%d 分 %d 秒", seconds/60, seconds%60)
+}
+
+func reminderText(seconds int) string {
+	if seconds == 0 {
+		return "保留"
+	}
+	return durationText(seconds) + "后删除"
 }
 
 func (s *Service) showList(ctx context.Context, userID, privateChat int64, messageID int) {
@@ -120,7 +158,10 @@ func (s *Service) showScreen(ctx context.Context, userID, privateChat int64, mes
 	}
 	text, kb := s.renderScreen(acc, screen)
 	if acc.ReadOnly {
-		kb = two(btn("🔃 切换", "list"))
+		if screen != "home" {
+			text = "👁 只读 · " + text
+		}
+		kb = oneEach(btn("🔃 切换", "list"))
 	}
 	s.present(ctx, userID, privateChat, messageID, text, kb, chatID)
 	return nil
@@ -128,19 +169,21 @@ func (s *Service) showScreen(ctx context.Context, userID, privateChat int64, mes
 
 func groupOnly(screen string) bool {
 	switch screen {
-	case "verify", "welcome", "nick", "bio", "speech", "rules-message", "rules-nickname", "rules-bio", "joinreq", "control", "statistics", "members", "night", "spam", "spam-penalty", "new-member":
+	case "verify", "welcome", "nick", "bio", "speech", "rules-message", "rules-nickname", "rules-bio", "joinreq", "reviews", "control", "statistics", "members", "night", "spam", "spam-penalty", "new-member":
 		return true
 	default:
 		return false
 	}
 }
 
-// panelScreens are the private-panel pages that already have a working action.
-// Anything else is rejected instead of being rendered as a home screen.
-var panelScreens = map[string]struct{}{
-	"home": {}, "verify": {}, "welcome": {}, "keyword": {}, "ad": {},
-	"nick": {}, "bio": {}, "speech": {}, "rules-message": {}, "rules-nickname": {}, "rules-bio": {},
-	"joinreq": {}, "control": {}, "statistics": {}, "members": {}, "night": {}, "spam": {}, "spam-penalty": {}, "new-member": {},
+// 首页和子页使用同一份功能名称。
+var panelScreens = map[string]string{
+	"home": "", "verify": "🤖 进群验证", "welcome": "🎉 进群欢迎",
+	"keyword": "🔇 关键词", "ad": "🚫 广告识别", "nick": "🪪 昵称检查", "bio": "📝 简介检查",
+	"speech": "🔦 发言检查", "joinreq": "📨 入群申请审核", "reviews": "📋 最近审核记录",
+	"statistics": "📊 群组统计", "members": "📈 人数统计", "control": "⚙️ 控制权限",
+	"night": "🌙 夜间模式", "spam": "📨 反垃圾", "spam-penalty": "⚖️ 反垃圾处罚", "new-member": "🔒 新成员限制",
+	"rules-message": "📋 发言规则", "rules-nickname": "📋 昵称规则", "rules-bio": "📋 简介规则",
 }
 
 func (s *Service) renderScreen(acc Access, screen string) (string, *tg.InlineKeyboard) {
@@ -148,7 +191,7 @@ func (s *Service) renderScreen(acc Access, screen string) (string, *tg.InlineKey
 		return panelHome(acc)
 	}
 	st := s.store.Settings(acc.Chat.ID)
-	head := panelHeading(acc, false)
+	head := "<b>" + panelScreens[screen] + "</b>"
 	id := itoa(acc.Chat.ID)
 	back := btn("🔙 返回", "home:"+id)
 	switch screen {
@@ -165,75 +208,89 @@ func (s *Service) renderScreen(acc Access, screen string) (string, *tg.InlineKey
 	case "night":
 		return renderNight(head, id, st)
 	case "verify":
-		body := head + fmt.Sprintf("\n\n入群验证：%s\n类型：%s\n超时：%d 秒\n问答：%s",
-			onOff(st.VerifyEnabled), verifyLabel(st.VerifyType), st.VerifyTimeoutSec, qaState(st))
-		return body, two(
-			btn(toggleText(st.VerifyEnabled, "🤖 进群验证"), "tg:"+id+":verify"),
-			btn("⏱️ 超时 "+strconv.Itoa(st.VerifyTimeoutSec)+" 秒", "to:"+id),
-			btn(markIcon(st.VerifyType == "image", "🖼️", "图片"), "vt:"+id+":image"),
-			btn(markIcon(st.VerifyType == "grid", "🔲", "网格"), "vt:"+id+":grid"),
-			btn(markIcon(st.VerifyType == "math", "➗", "算术"), "vt:"+id+":math"),
-			btn(markIcon(st.VerifyType == "qa", "❓", "问答"), "vt:"+id+":qa"),
-			penaltyButton(id, model.PenaltyVerifyFailure, st),
-			back,
-		)
+		return renderVerify(head, id, st, back)
 	case "welcome":
-		preview := st.WelcomeText
-		if utf8.RuneCountInString(preview) > 120 {
-			preview = string([]rune(preview)[:120]) + "…"
-		}
-		body := head + "\n\n欢迎语：" + onOff(st.WelcomeEnabled) + "\n" + esc(preview)
-		return body, two(
-			btn(toggleText(st.WelcomeEnabled, "🎉 进群欢迎"), "tg:"+id+":welcome"),
-			btn("🔄 恢复默认文案", "tg:"+id+":welcome_default"),
-			back,
+		body := menuBody(head, "新成员进群后，机器人会发送欢迎语。", st.WelcomeEnabled)
+		body += "\n\n<b>欢迎语预览</b>\n" + esc(clip(st.WelcomeText, 120))
+		return body, keyboard(
+			statusRow(id, screen, st.WelcomeEnabled),
+			row(btn("🔄 恢复默认欢迎语", "tg:"+id+":welcome_reset")),
+			row(back),
 		)
-	case "keyword":
-		body := head + fmt.Sprintf("\n\n关键词：%s（%d）\n可在网页设置中编辑词表。", onOff(st.KeywordEnabled), len(st.Keywords))
-		toggle := btn(toggleText(st.KeywordEnabled, "🔇 关键词"), "tg:"+id+":keyword")
-		if acc.Chat.IsChannel() {
-			return body, two(toggle, back)
-		}
-		return body, two(toggle, penaltyButton(id, model.PenaltyKeyword, st), back)
-	case "ad":
-		body := head + "\n\n广告识别：" + onOff(st.AdEnabled) + ""
-		toggle := btn(toggleText(st.AdEnabled, "🚫 广告识别"), "tg:"+id+":ad")
-		if acc.Chat.IsChannel() {
-			return body, two(toggle, back)
-		}
-		return body, two(toggle, penaltyButton(id, model.PenaltyAd, st), back)
-	case "nick":
-		body := head + "\n\n昵称检查：" + onOff(st.NicknameEnabled) + "\n无法获取昵称时跳过。"
-		return body, two(btn(toggleText(st.NicknameEnabled, "🪪 昵称检查"), "tg:"+id+":nick"), penaltyButton(id, model.PenaltyNickname, st), btn("📋 检查规则", "nav:"+id+":rules-nickname"), back)
-	case "bio":
-		body := head + "\n\n简介检查：" + onOff(st.BioEnabled) + "\n拿不到简介就跳过，不会当成违规。"
-		return body, two(btn(toggleText(st.BioEnabled, "📝 简介检查"), "tg:"+id+":bio"), penaltyButton(id, model.PenaltyBio, st), btn("📋 检查规则", "nav:"+id+":rules-bio"), back)
+	case "keyword", "ad", "nick", "bio":
+		return renderCheck(head, id, screen, st, acc.Chat.IsChannel(), back)
 	case "speech":
-		body := head + fmt.Sprintf("\n\n发言检查：%s\n必须设置头像：%s\n必须设置用户名：%s", onOff(st.MessageCheckEnabled), onOff(st.RequireAvatar), onOff(st.RequireUsername))
-		body += "\n开启发言检查后生效。缺少资料时按发言处置执行，未设置处置时仅提示。"
-		body += fmt.Sprintf("\n必须设置姓氏：%s\n订阅频道：%d\n昵称禁止词：%d 项\n提醒删除：%d 秒",
-			onOff(st.SpeechChecks.RequireLastName), st.SpeechChecks.RequireChannel, len(st.SpeechChecks.NicknameWords), st.SpeechChecks.ReminderDeleteSec)
-		items := []tg.InlineButton{
-			btn(toggleText(st.MessageCheckEnabled, "🔦 发言检查"), "tg:"+id+":speech"),
-			penaltyButton(id, model.PenaltyMessage, st),
-			btn(toggleText(st.RequireAvatar, "🖼️ 头像要求"), "tg:"+id+":avatar"),
-			btn(toggleText(st.RequireUsername, "👤 用户名要求"), "tg:"+id+":username"),
-		}
-		items = append(items, speechButtons(id, st)...)
-		items = append(items, btn("📋 检查规则", "nav:"+id+":rules-message"), back)
-		return body, two(items...)
+		return renderSpeech(head, id, st, back)
 	case "rules-message", "rules-nickname", "rules-bio":
 		scope := strings.TrimPrefix(screen, "rules-")
 		return s.renderRulesScreen(head, id, st, scope)
 	case "joinreq":
-		text, kb := renderJoinReqScreen(head, id, st.JoinRequestScreening, back)
-		return text + s.recentJoinReviews(acc.Chat.ID), kb
+		return renderJoinReqScreen(head, id, st.JoinRequestScreening, back)
+	case "reviews":
+		return head + s.recentJoinReviews(acc.Chat.ID), oneEach(btn("🔄 刷新记录", "nav:"+id+":reviews"), btn("🔙 返回", "nav:"+id+":joinreq"))
 	default:
 		return panelHome(acc)
 	}
 }
 
-func panelHeading(acc Access, home bool) string {
+func renderVerify(head, id string, st model.Settings, back tg.InlineButton) (string, *tg.InlineKeyboard) {
+	body := menuBody(head, "新成员完成验证后才能发言。", st.VerifyEnabled)
+	body += "\n<b>验证时长：</b>" + durationText(st.VerifyTimeoutSec)
+	body += "\n<b>超时处理：</b>" + verifyPenaltyText(st)
+	if st.VerifyType == "qa" && (trim(st.QAQuestion) == "" || len(st.QAAnswers) == 0) {
+		body += "\n\n⚠️ 请先在网页设置中填写问题和答案。"
+	}
+	modes := row(rowLabel(id, "模式"))
+	for _, mode := range []struct{ key, label string }{{"math", "算术"}, {"image", "图片"}, {"grid", "网格"}, {"qa", "问答"}} {
+		modes = append(modes, btn(mark(st.VerifyType == mode.key, mode.label), "vt:"+id+":"+mode.key))
+	}
+	times := row(rowLabel(id, "验证时长"))
+	for _, minutes := range []int{1, 5, 10} {
+		seconds := minutes * 60
+		times = append(times, btn(mark(st.VerifyTimeoutSec == seconds, strconv.Itoa(minutes)+"分钟"), "to:"+id+":"+strconv.Itoa(seconds)))
+	}
+	return body, keyboard(
+		statusRow(id, "verify", st.VerifyEnabled),
+		modes,
+		times,
+		verifyPenaltyRow(id, st),
+		row(btn("⚖️ 更多处理方式", "pa:"+id+":"+model.PenaltyVerifyFailure+":v:v")),
+		row(back),
+	)
+}
+
+func renderCheck(head, id, screen string, st model.Settings, channel bool, back tg.InlineButton) (string, *tg.InlineKeyboard) {
+	var kind, description string
+	var enabled bool
+	switch screen {
+	case "keyword":
+		kind, enabled = model.PenaltyKeyword, st.KeywordEnabled
+		description = fmt.Sprintf("检查消息中的关键词，当前共 %d 个。\n可在网页设置中编辑词表。", len(st.Keywords))
+	case "ad":
+		kind, enabled, description = model.PenaltyAd, st.AdEnabled, "自动识别并处理广告消息。"
+	case "nick":
+		kind, enabled, description = model.PenaltyNickname, st.NicknameEnabled, "检查成员昵称是否违规。"
+	case "bio":
+		kind, enabled, description = model.PenaltyBio, st.BioEnabled, "检查成员的个人简介，无法读取时跳过。"
+	}
+	body := menuBody(head, description, enabled)
+	kb := keyboard(statusRow(id, screen, enabled))
+	if !channel {
+		if p := penaltyOf(st, kind); p != nil {
+			body += "\n<b>处罚：</b>" + penaltyText(p)
+		}
+		actions := row(penaltyButton(id, kind))
+		if screen == "nick" || screen == "bio" {
+			actions = append(actions, btn("📋 检查规则", "nav:"+id+":rules-"+kind))
+		}
+		kb.InlineKeyboard = append(kb.InlineKeyboard, actions)
+	}
+	kb.InlineKeyboard = append(kb.InlineKeyboard, row(back))
+	return body, kb
+}
+
+func panelHome(acc Access) (string, *tg.InlineKeyboard) {
+	id := itoa(acc.Chat.ID)
 	title := strings.Join(strings.Fields(acc.Chat.Title), " ")
 	if title == "" {
 		title = "未命名"
@@ -241,47 +298,44 @@ func panelHeading(acc Access, home bool) string {
 	label := "<b>" + esc(title) + "</b>"
 	if acc.ReadOnly {
 		label = "👁 只读 · " + label
-	} else if home {
+	} else {
 		label = "⏳ 正在设置 " + label + "，请选择要更改的项目\n"
 	}
-	return label + "\nID：" + itoa(acc.Chat.ID)
-}
-
-func panelHome(acc Access) (string, *tg.InlineKeyboard) {
-	id := itoa(acc.Chat.ID)
-	text := panelHeading(acc, true)
+	text := label + "\nID：" + id
 	if acc.Chat.IsChannel() {
 		return text, two(
-			btn("🔇 关键词", "nav:"+id+":keyword"),
-			btn("🚫 广告识别", "nav:"+id+":ad"),
+			btn(panelScreens["keyword"], "nav:"+id+":keyword"),
+			btn(panelScreens["ad"], "nav:"+id+":ad"),
 			btn("🔃 切换频道", "list"),
 		)
 	}
 	items := []tg.InlineButton{
-		btn("🤖 进群验证", "nav:"+id+":verify"),
-		btn("🎉 进群欢迎", "nav:"+id+":welcome"),
-		btn("🔇 关键词", "nav:"+id+":keyword"),
-		btn("🚫 广告识别", "nav:"+id+":ad"),
-		btn("🪪 昵称检查", "nav:"+id+":nick"),
-		btn("📝 简介检查", "nav:"+id+":bio"),
-		btn("🔦 发言检查", "nav:"+id+":speech"),
-		btn("📨 入群申请审核", "nav:"+id+":joinreq"),
-		btn("📊 群组统计", "nav:"+id+":statistics"),
-		btn("📈 人数统计", "nav:"+id+":members"),
-		btn("⚙️ 控制权限", "nav:"+id+":control"),
-		btn("🌙 夜间模式", "nav:"+id+":night"),
-		btn("📨 反垃圾", "nav:"+id+":spam"),
+		btn(panelScreens["verify"], "nav:"+id+":verify"),
+		btn(panelScreens["welcome"], "nav:"+id+":welcome"),
+		btn(panelScreens["keyword"], "nav:"+id+":keyword"),
+		btn(panelScreens["ad"], "nav:"+id+":ad"),
+		btn(panelScreens["nick"], "nav:"+id+":nick"),
+		btn(panelScreens["bio"], "nav:"+id+":bio"),
+		btn(panelScreens["speech"], "nav:"+id+":speech"),
+		btn(panelScreens["joinreq"], "nav:"+id+":joinreq"),
+		btn(panelScreens["statistics"], "nav:"+id+":statistics"),
+		btn(panelScreens["members"], "nav:"+id+":members"),
+		btn(panelScreens["control"], "nav:"+id+":control"),
+		btn(panelScreens["night"], "nav:"+id+":night"),
+		btn(panelScreens["spam"], "nav:"+id+":spam"),
 	}
 	if acc.Chat.Type == "supergroup" {
-		items = append(items, btn("🔒 新成员限制", "nav:"+id+":new-member"))
+		items = append(items, btn(panelScreens["new-member"], "nav:"+id+":new-member"))
 	}
-	items = append(items, btn("🔃 切换群", "list"))
-	return text, two(items...)
+	kb := two(items...)
+	kb.InlineKeyboard = append(kb.InlineKeyboard, row(btn("🔃 切换群", "list")))
+	return text, kb
 }
 
 func (s *Service) present(ctx context.Context, userID, privateChat int64, messageID int, text string, kb *tg.InlineKeyboard, selected int64) {
 	if messageID > 0 {
-		if _, err := s.tg.EditMessageText(ctx, privateChat, messageID, text, kb); err == nil {
+		_, err := s.tg.EditMessageText(ctx, privateChat, messageID, text, kb)
+		if err == nil || strings.Contains(strings.ToLower(err.Error()), "message is not modified") {
 			s.savePanelDisplay(userID, messageID, selected)
 			return
 		}
@@ -301,41 +355,6 @@ func (s *Service) savePanelDisplay(userID int64, messageID int, selected int64) 
 		p.SelectedChat = selected
 		return nil
 	})
-}
-func toggleText(enabled bool, name string) string {
-	if enabled {
-		return "关闭" + name
-	}
-	return "开启" + name
-}
-
-func verifyLabel(t string) string {
-	switch t {
-	case "image":
-		return "图片"
-	case "grid":
-		return "网格"
-	case "qa":
-		return "问答"
-	case "math":
-		return "算术"
-	default:
-		return t
-	}
-}
-
-func failLabel(a string) string {
-	if a == "restrict" {
-		return "保持限制"
-	}
-	return "踢出"
-}
-
-func qaState(st model.Settings) string {
-	if trim(st.QAQuestion) == "" || len(st.QAAnswers) == 0 {
-		return "未配置，开启后也不会误拦"
-	}
-	return "已配置"
 }
 
 func parseChatID(s string) (int64, error) {

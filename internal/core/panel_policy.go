@@ -40,6 +40,12 @@ func penaltyText(p *model.Penalty) string {
 	}
 	switch p.Action {
 	case model.PenaltyMute:
+		if p.MuteMinutes == 1440 {
+			return "禁言 1 天"
+		}
+		if p.MuteMinutes == 60 {
+			return "禁言 1 小时"
+		}
 		return fmt.Sprintf("禁言 %d 分钟", p.MuteMinutes)
 	case model.PenaltyKick:
 		return "踢出（可重新加入）"
@@ -99,32 +105,55 @@ var penaltyPages = map[string]string{
 	model.PenaltyAd:            "ad",
 }
 
-func penaltyButton(id, kind string, st model.Settings) tg.InlineButton {
-	cur := penaltyOf(st, kind)
-	label := penaltyText(cur)
-	if cur == nil && kind == model.PenaltyVerifyFailure {
-		label = failLabel(st.VerifyFailAction)
+func verifyPenaltyText(st model.Settings) string {
+	if p := penaltyOf(st, model.PenaltyVerifyFailure); p != nil {
+		return penaltyText(p)
 	}
-	return btn("⚖️ 违规处置 · "+label, "pa:"+id+":"+kind+":v:v")
+	if st.VerifyFailAction == "restrict" {
+		return "保持禁言"
+	}
+	return "踢出"
+}
+
+func penaltyButton(id, kind string) tg.InlineButton {
+	return btn("⚖️ 设置处罚", "pa:"+id+":"+kind+":v:v")
+}
+
+func verifyPenaltyRow(id string, st model.Settings) []tg.InlineButton {
+	kind := model.PenaltyVerifyFailure
+	current := penaltyCode(penaltyOf(st, kind))
+	prefix := "vp:" + id + ":" + kind + ":"
+	mute := btn("禁言10分钟", prefix+"m10:"+current)
+	if strings.HasPrefix(current, "m") || current == "n" && st.VerifyFailAction == "restrict" {
+		mute = btn("✅ 禁言", "pa:"+id+":"+kind+":v:v")
+	}
+	kick := current == "k" || current == "n" && st.VerifyFailAction != "restrict"
+	kickButton := btn(mark(kick, "踢出"), prefix+"k:"+current)
+	if kick {
+		kickButton.CallbackData = "label:" + id
+	}
+	return row(rowLabel(id, "超时处理"), mute, kickButton)
 }
 
 func renderPenaltyKind(head, id, kind string, st model.Settings) (string, *tg.InlineKeyboard) {
 	cur := penaltyOf(st, kind)
 	exp := penaltyCode(cur)
 	mk := func(label, code string) tg.InlineButton {
-		icon := map[string]string{"m10": "🔇", "m30": "🔇", "m60": "🔇", "m1440": "🔇", "k": "👢", "b": "🚫"}[code]
-		return btn(markIcon(exp == code, icon, label), "pa:"+id+":"+kind+":"+code+":"+exp)
+		return btn(mark(exp == code, label), "pa:"+id+":"+kind+":"+code+":"+exp)
 	}
-	text := head + "\n\n" + penaltyLabels[kind] + "处罚\n当前：" + penaltyText(cur)
-	items := []tg.InlineButton{
-		mk("禁言 10 分钟", "m10"), mk("禁言 30 分钟", "m30"), mk("禁言 60 分钟", "m60"), mk("禁言 1 天", "m1440"),
-		mk("踢出可重进", "k"), mk("封禁至解封", "b"),
+	text := head + "\n\n选择禁言时长，或直接踢出、封禁。\n\n<b>当前处罚：</b>" + penaltyText(cur)
+	if kind == model.PenaltyVerifyFailure && cur == nil {
+		text += "\n<b>超时处理：</b>" + verifyPenaltyText(st)
 	}
+	kb := keyboard(
+		row(rowLabel(id, "禁言"), mk("10分", "m10"), mk("30分", "m30"), mk("1小时", "m60"), mk("1天", "m1440")),
+		row(mk("踢出（可重进）", "k"), mk("封禁至解封", "b")),
+	)
 	if cur != nil {
-		items = append(items, btn("🔄 恢复未设置", "pa:"+id+":"+kind+":n:"+exp))
+		kb.InlineKeyboard = append(kb.InlineKeyboard, row(mk("🔄 恢复默认处理", "n")))
 	}
-	items = append(items, btn("🔙 返回", "nav:"+id+":"+penaltyPages[kind]))
-	return text, two(items...)
+	kb.InlineKeyboard = append(kb.InlineKeyboard, row(btn("🔙 返回", "nav:"+id+":"+penaltyPages[kind])))
+	return text, kb
 }
 
 func boolBit(v bool) string {
@@ -140,16 +169,17 @@ func joinReqCode(j model.JoinRequestScreening) string {
 }
 
 func renderJoinReqScreen(head, id string, j model.JoinRequestScreening, back tg.InlineButton) (string, *tg.InlineKeyboard) {
-	exp := joinReqCode(j)
-	text := head + fmt.Sprintf("\n\n入群申请审核：%s\n检查昵称：%s\n检查简介：%s\n明确违规时拒绝本次申请；拿不准的申请保持待审。开启需要机器人是管理员并有“邀请用户”权限。",
-		onOff(j.Enabled), onOff(j.CheckNickname), onOff(j.CheckBio))
-	return text, two(
-		btn(toggleText(j.Enabled, "📨 申请审核"), "jr:"+id+":en:"+boolBit(!j.Enabled)+":"+exp),
-		btn(toggleText(j.CheckNickname, "🪪 检查昵称"), "jr:"+id+":nk:"+boolBit(!j.CheckNickname)+":"+exp),
-		btn(toggleText(j.CheckBio, "📝 检查简介"), "jr:"+id+":bio:"+boolBit(!j.CheckBio)+":"+exp),
-		btn("🔄 刷新审核记录", "nav:"+id+":joinreq"),
-		back,
-	)
+	exp := ":" + joinReqCode(j)
+	text := menuBody(head, "自动拒绝明确违规的申请，其余留给管理员审核。", j.Enabled)
+	if !j.Enabled {
+		text += "\n开启前，请授予机器人邀请用户的权限。"
+	}
+	field := func(label, key string, on bool) []tg.InlineButton {
+		prefix := "jr:" + id + ":" + key + ":"
+		return switchRow(id, label, on, prefix+"1"+exp, prefix+"0"+exp)
+	}
+	return text, keyboard(field("状态", "en", j.Enabled), field("检查昵称", "nk", j.CheckNickname), field("检查简介", "bio", j.CheckBio),
+		row(btn("📋 查看审核记录", "nav:"+id+":reviews")), row(back))
 }
 
 func (s *Service) recentJoinReviews(chatID int64) string {

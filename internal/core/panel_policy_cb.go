@@ -44,12 +44,11 @@ func (s *Service) manageView(ctx context.Context, uid, chatID int64) (Access, er
 }
 
 func (s *Service) drawPenaltyKind(ctx context.Context, uid, privateID int64, mid int, chatID int64, kind string) error {
-	acc, err := s.manageView(ctx, uid, chatID)
-	if err != nil {
+	if _, err := s.manageView(ctx, uid, chatID); err != nil {
 		return err
 	}
 	st := s.store.Settings(chatID)
-	text, kb := renderPenaltyKind(panelHeading(acc, false), itoa(chatID), kind, st)
+	text, kb := renderPenaltyKind("<b>"+penaltyLabels[kind]+" · 处罚</b>", itoa(chatID), kind, st)
 	s.present(ctx, uid, privateID, mid, text, kb, chatID)
 	return nil
 }
@@ -71,6 +70,10 @@ func (s *Service) cbPenalty(ctx context.Context, q *tg.CallbackQuery, privateID 
 	if err := s.policyTarget(q, privateID, mid, chatID); err != nil {
 		return err
 	}
+	quick := strings.HasPrefix(q.Data, "vp:")
+	if quick && (kind != model.PenaltyVerifyFailure || (f[2] != "m10" && f[2] != "k")) {
+		return bad("按钮无效")
+	}
 	if f[2] == "v" {
 		return s.drawPenaltyKind(ctx, q.From.ID, privateID, mid, chatID, kind)
 	}
@@ -86,11 +89,16 @@ func (s *Service) cbPenalty(ctx context.Context, q *tg.CallbackQuery, privateID 
 		Penalties:         map[string]*model.Penalty{kind: next},
 		ExpectedPenalties: map[string]*model.Penalty{kind: want},
 	})
-	// Redraw from what is stored now: after a conflict the person sees the real value.
-	if derr := s.drawPenaltyKind(ctx, q.From.ID, privateID, mid, chatID, kind); werr == nil {
-		return derr
+	var redrawErr error
+	if quick {
+		redrawErr = s.showScreen(ctx, q.From.ID, privateID, mid, chatID, "verify")
+	} else {
+		redrawErr = s.drawPenaltyKind(ctx, q.From.ID, privateID, mid, chatID, kind)
 	}
-	return werr
+	if werr != nil {
+		return werr
+	}
+	return redrawErr
 }
 
 func parseJoinCode(c string) (model.JoinRequestScreening, bool) {

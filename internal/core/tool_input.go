@@ -21,17 +21,17 @@ func (s *Service) clearToolInput(userID int64) {
 
 func (s *Service) promptToolInput(ctx context.Context, userID, privateID, chatID int64, kind, expected string) error {
 	prompt := map[string]string{
-		"spam-allow":         "发送完整白名单，用户或频道 ID 用空格隔开，发送「清空」移除全部 ID。",
-		"spam-name":          "发送昵称长度上限，1 到 256 字。",
-		"spam-length":        "发送消息长度上限，1 到 4096 字。",
-		"spam-minutes":       "发送禁言时长，1 到 40000 分钟。",
-		"spam-delete":        "发送提醒保留秒数，范围 0 到 86400，0 表示保留。",
-		"night-time":         "发送时段，例如 0-6 或 23:00-07:30。",
-		"night-zone":         "发送 IANA 时区，例如 Asia/Shanghai 或 Europe/Berlin。",
-		"speech-channel":     "发送你与机器人共同管理的频道 ID，填 0 取消订阅要求。",
-		"speech-delete":      "发送提醒保留秒数，范围 0 到 86400，0 表示保留。",
-		"speech-words":       "发送完整昵称禁止词表，每行一个词，最多 50 项。发送「清空」移除词表。",
-		"new-member-minutes": "请输入新成员入群禁言时长（0 到 40000 分钟）。输入 0 表示永久禁言。",
+		"spam-allow":         "发送完整白名单，用空格分隔用户或频道 ID。发送「清空」可移除全部 ID。",
+		"spam-name":          "输入昵称字数上限（1–256）。",
+		"spam-length":        "输入消息字数上限（1–4096）。",
+		"spam-minutes":       "输入禁言时长（1–40000 分钟）。",
+		"spam-delete":        "输入提醒保留时长（0–86400 秒），0 表示一直保留。",
+		"night-time":         "输入每天的限制时段，例如 <code>23:00-07:30</code> 或 <code>0-6</code>。",
+		"night-zone":         "输入时区，例如 <code>Asia/Shanghai</code> 或 <code>Europe/Berlin</code>。",
+		"speech-channel":     "输入你和机器人共同管理的频道 ID。输入 0 取消订阅要求。",
+		"speech-delete":      "输入提醒保留时长（0–86400 秒），0 表示一直保留。",
+		"speech-words":       "每行输入一个昵称禁用词，最多 50 个。发送「清空」移除全部禁用词。",
+		"new-member-minutes": "输入新成员禁言时长（0–40000 分钟）。\n输入 0 表示永久禁言。",
 	}[kind]
 	if prompt == "" {
 		return bad("未知输入类型")
@@ -46,7 +46,20 @@ func (s *Service) promptToolInput(ctx context.Context, userID, privateID, chatID
 		suffix := ":" + settingsFingerprint(value)
 		keyboard = two(btn("🔒 永久", prefix+"forever"+suffix), btn("❌ 取消", prefix+"cancel"+suffix))
 	} else {
-		prompt = "请回复这条消息，" + prompt
+		prompt = "<b>请回复这条消息</b>\n\n" + prompt
+		if kind == "spam-allow" {
+			var cfg model.AntiSpam
+			if json.Unmarshal([]byte(expected), &cfg) != nil {
+				return bad("设置已过期")
+			}
+			var ids []string
+			for _, id := range cfg.Allow {
+				ids = append(ids, itoa(id))
+			}
+			if len(ids) > 0 {
+				prompt += "\n\n<b>当前白名单</b>\n<code>" + strings.Join(ids, " ") + "</code>"
+			}
+		}
 	}
 	msg, err := s.tg.SendMessage(ctx, privateID, prompt+"\n发送 /start 取消。", keyboard)
 	if err != nil {

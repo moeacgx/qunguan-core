@@ -22,12 +22,10 @@ func newMemberDuration(minutes int) string {
 func renderNewMemberRestriction(head, id string, value model.NewMemberRestriction) (string, *tg.InlineKeyboard) {
 	prefix := "nmr:" + id + ":"
 	suffix := ":" + settingsFingerprint(value)
-	text := fmt.Sprintf("%s\n\n🔒 新成员限制\n状态：%s\n禁言时长：%s\n只对之后入群的普通成员生效。", head, onOff(value.Enabled), newMemberDuration(value.Minutes))
-	return text, &tg.InlineKeyboard{InlineKeyboard: [][]tg.InlineButton{
-		{btn(markIcon(value.Enabled, "▫️", "开启"), prefix+"on"+suffix), btn(markIcon(!value.Enabled, "▫️", "关闭"), prefix+"off"+suffix)},
-		{btn("⚙️ 设置禁言时长", prefix+"edit"+suffix)},
-		{btn("🏠 返回首页", "home:"+id)},
-	}}
+	text := menuBody(head, "新加入的普通成员会先被禁言。", value.Enabled)
+	text += "\n<b>禁言时长：</b>" + newMemberDuration(value.Minutes)
+	return text, keyboard(switchRow(id, "状态", value.Enabled, prefix+"on"+suffix, prefix+"off"+suffix),
+		row(btn("⏱️ 设置禁言时长", prefix+"edit"+suffix)), row(btn("🔙 返回", "home:"+id)))
 }
 
 func (s *Service) cbNewMemberRestriction(ctx context.Context, q *tg.CallbackQuery, privateID int64, mid int, rest string) error {

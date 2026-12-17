@@ -113,15 +113,25 @@ func (s *Service) deleteDueMessages(ctx context.Context) {
 	}
 }
 
-func speechButtons(id string, st model.Settings) []tg.InlineButton {
-	value := st.SpeechChecks
-	hash := speechFingerprint(value)
-	return []tg.InlineButton{
-		btn(toggleText(value.RequireLastName, "👤 姓氏要求"), "sc:"+id+":last:"+boolBit(!value.RequireLastName)+":"+hash),
-		btn("📢 订阅频道", "sc:"+id+":channel:input:"+hash),
-		btn("🚫 昵称禁止词", "sc:"+id+":words:input:"+hash),
-		btn(fmt.Sprintf("♻️ 提醒删除 %d 秒", value.ReminderDeleteSec), "sc:"+id+":delete:input:"+hash),
+func renderSpeech(head, id string, st model.Settings, back tg.InlineButton) (string, *tg.InlineKeyboard) {
+	checks := st.SpeechChecks
+	suffix := ":" + speechFingerprint(checks)
+	prefix := "sc:" + id + ":"
+	body := menuBody(head, "成员发言时，检查个人资料和消息内容。", st.MessageCheckEnabled)
+	if p := penaltyOf(st, model.PenaltyMessage); p != nil {
+		body += "\n<b>处罚：</b>" + penaltyText(p)
 	}
+	body += "\n<b>违规提醒：</b>" + reminderText(checks.ReminderDeleteSec)
+	if checks.RequireChannel != 0 {
+		body += "\n<b>须订阅频道：</b>" + itoa(checks.RequireChannel)
+	}
+	return body, keyboard(statusRow(id, "speech", st.MessageCheckEnabled),
+		row(btn(mark(st.RequireAvatar, "必须有头像"), "tg:"+id+":avatar:"+boolBit(!st.RequireAvatar)), btn(mark(st.RequireUsername, "必须有用户名"), "tg:"+id+":username:"+boolBit(!st.RequireUsername))),
+		row(btn(mark(checks.RequireLastName, "必须有姓氏"), prefix+"last:"+boolBit(!checks.RequireLastName)+suffix), btn(mark(checks.RequireChannel != 0, "订阅频道"), prefix+"channel:input"+suffix)),
+		row(btn(fmt.Sprintf("🚫 昵称禁用词 · %d", len(checks.NicknameWords)), prefix+"words:input"+suffix), btn("📋 检查规则", "nav:"+id+":rules-message")),
+		row(penaltyButton(id, model.PenaltyMessage), btn("♻️ 提醒时长", prefix+"delete:input"+suffix)),
+		row(back),
+	)
 }
 
 func (s *Service) cbSpeechChecks(ctx context.Context, q *tg.CallbackQuery, privateID int64, mid int, rest string) error {

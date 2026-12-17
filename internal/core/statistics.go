@@ -147,18 +147,15 @@ func (s *Service) statisticsRanks(counts map[int64]int) []model.StatisticsRank {
 }
 
 func (s *Service) renderStatistics(head, id string, st model.Settings) (string, *tg.InlineKeyboard) {
-	return head + "\n\n📊 群组统计\n状态：" + onOff(st.StatisticsEnabled) +
-			"\n统计开启后收到的成员发言和进退群事件。保留最近 93 天，时区为 Asia/Shanghai。\n邀请仅统计 Telegram 提供的邀请人，无法归因的入群仍计入进群人数。",
-		two(btn(toggleText(st.StatisticsEnabled, "📊 统计"), "gs:"+id+":toggle:"+boolBit(!st.StatisticsEnabled)+":"+boolBit(st.StatisticsEnabled)),
-			btn("💬 今日发言排名", "gs:"+id+":message:today:0"),
-			btn("💬 7 日发言排名", "gs:"+id+":message:week:0"),
-			btn("💬 本月发言排名", "gs:"+id+":message:month:0"),
-			btn("📨 今日邀请排名", "gs:"+id+":invite:today:0"),
-			btn("📨 7 日邀请排名", "gs:"+id+":invite:week:0"),
-			btn("📨 本月邀请排名", "gs:"+id+":invite:month:0"),
-			btn("👥 今日进退群", "gs:"+id+":daily:today:0"),
-			btn("👥 7 日统计", "gs:"+id+":daily:week:0"),
-			btn("🔙 返回", "home:"+id))
+	body := menuBody(head, "开启后统计发言、邀请和进退群人数。", st.StatisticsEnabled)
+	prefix := "gs:" + id + ":"
+	suffix := ":" + boolBit(st.StatisticsEnabled)
+	periods := func(label, kind string) []tg.InlineButton {
+		key := prefix + kind + ":"
+		return row(rowLabel(id, label), btn("今日", key+"today:0"), btn("近7天", key+"week:0"), btn("本月", key+"month:0"))
+	}
+	return body, keyboard(switchRow(id, "状态", st.StatisticsEnabled, prefix+"toggle:1"+suffix, prefix+"toggle:0"+suffix),
+		periods("发言排行", "message"), periods("邀请排行", "invite"), periods("进退群", "daily"), row(btn("🔙 返回", "home:"+id)))
 }
 
 func (s *Service) cbStatistics(ctx context.Context, q *tg.CallbackQuery, privateID int64, mid int, rest string) error {
@@ -191,7 +188,7 @@ func (s *Service) cbStatistics(ctx context.Context, q *tg.CallbackQuery, private
 	if err != nil || page < 0 || page > 4 {
 		return bad("统计页码无效")
 	}
-	body := fmt.Sprintf("📊 %s\n发言 %d 条，已归因邀请 %d 人\n进群 %d 人，退群 %d 人\n", map[string]string{"today": "今日", "week": "最近 7 天", "month": "本月"}[p[2]], report.Messages, report.Invites, report.Joined, report.Left)
+	body := fmt.Sprintf("<b>📊 %s</b>\n发言 %d 条，邀请 %d 人\n进群 %d 人，退群 %d 人\n", map[string]string{"today": "今日", "week": "最近 7 天", "month": "本月"}[p[2]], report.Messages, report.Invites, report.Joined, report.Left)
 	kb := []tg.InlineButton{}
 	if p[1] == "daily" {
 		for _, d := range report.Days {
@@ -230,8 +227,12 @@ func (s *Service) cbStatistics(ctx context.Context, q *tg.CallbackQuery, private
 			kb = append(kb, btn("➡️ 下一页", prefix+strconv.Itoa(page+1)))
 		}
 	}
-	body += "\n\n从开启后收到的事件开始统计。时区 Asia/Shanghai。"
-	kb = append(kb, btn("🔙 返回统计", "nav:"+p[0]+":statistics"))
-	s.present(ctx, q.From.ID, privateID, mid, body, two(kb...), chatID)
+	body += "\n\n按北京时间统计，邀请仅计入能确认邀请人的记录。"
+	rows := keyboard()
+	if len(kb) > 0 {
+		rows.InlineKeyboard = append(rows.InlineKeyboard, kb)
+	}
+	rows.InlineKeyboard = append(rows.InlineKeyboard, row(btn("🔙 返回", "nav:"+p[0]+":statistics")))
+	s.present(ctx, q.From.ID, privateID, mid, body, rows, chatID)
 	return nil
 }

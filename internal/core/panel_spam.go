@@ -14,35 +14,50 @@ import (
 func renderSpam(head, id string, cfg model.AntiSpam, penalty bool) (string, *tg.InlineKeyboard) {
 	prefix := "sp:" + id + ":"
 	hash := ":" + settingsFingerprint(cfg)
-	var buttons []tg.InlineButton
-	add := func(label, key string) { buttons = append(buttons, btn(label, prefix+key+hash)) }
+	button := func(label, key string) tg.InlineButton { return btn(label, prefix+key+hash) }
+	summary := "\n\n<b>处罚：</b>" + spamSummary(cfg)
 	if penalty {
-		for _, a := range []string{"warn", "delete", "mute", "kick", "ban"} {
-			add(markIcon(a == cfg.Action, "▫️", spamActionLabel(a)), "act-"+a)
+		action := func(key string) tg.InlineButton {
+			return button(mark(cfg.Action == key, spamActionLabel(key)), "act-"+key)
 		}
+		kb := keyboard(row(action("warn"), action("mute"), action("kick")), row(action("ban"), action("delete")))
 		if cfg.Action == "warn" {
+			counts := row()
 			for i := 1; i <= 5; i++ {
 				n := strconv.Itoa(i)
-				add(markIcon(i == cfg.Warnings, "▫️", "警告 "+n+" 次"), "warn-"+n)
+				counts = append(counts, button(mark(i == cfg.Warnings, n+"次"), "warn-"+n))
 			}
-			for _, a := range []string{"mute", "kick", "ban"} {
-				add(markIcon(a == cfg.Escalation, "▫️", "随后"+spamActionLabel(a)), "after-"+a)
+			after := func(key string) tg.InlineButton {
+				return button(mark(cfg.Escalation == key, spamActionLabel(key)), "after-"+key)
 			}
+			kb.InlineKeyboard = append(kb.InlineKeyboard, row(btn("警告次数", "label:"+id)), counts,
+				row(btn("警告达到 "+strconv.Itoa(cfg.Warnings)+" 次后", "label:"+id)), row(after("mute"), after("kick"), after("ban")))
 		}
-		add("⏱️ 设置禁言时长", "minutes")
-		buttons = append(buttons, btn("🔙 返回", "nav:"+id+":spam"))
-	} else {
-		for _, item := range spamOptions {
-			add(markIcon(cfg.Filters[item.key], "▫️", item.label), "filter-"+item.key)
-		}
-		add("💬 消息字数", "length")
-		add("👤 昵称字数", "name")
-		add("⚖️ 惩罚", "penalty")
-		add("☀️ 白名单", "allow")
-		add("♻️ 删除提醒", "delete")
-		buttons = append(buttons, btn("🔙 返回", "home:"+id))
+		kb.InlineKeyboard = append(kb.InlineKeyboard, row(button("⏱️ 禁言时长 · "+strconv.Itoa(cfg.Minutes)+" 分钟", "minutes")), row(btn("🔙 返回", "nav:"+id+":spam")))
+		return head + summary, kb
 	}
-	return head + "\n\n📨 反垃圾\n" + spamSummary(cfg) + "\n频道马甲和清除命令仅删除消息。", two(buttons...)
+	body := head + "\n\n勾选要拦截的消息类型。" + summary + "\n<b>违规提醒：</b>" + reminderText(cfg.DeleteSec)
+	if cfg.Filters["sender"] && cfg.Filters["command"] {
+		body += "\n频道身份发言和命令消息仅删除。"
+	} else if cfg.Filters["sender"] {
+		body += "\n频道身份发言仅删除。"
+	} else if cfg.Filters["command"] {
+		body += "\n命令消息仅删除。"
+	}
+	var filters []tg.InlineButton
+	for _, item := range spamOptions {
+		label := "▫️ " + item.label
+		if cfg.Filters[item.key] {
+			label = mark(true, item.label)
+		}
+		filters = append(filters, button(label, "filter-"+item.key))
+	}
+	kb := two(filters...)
+	kb.InlineKeyboard = append(kb.InlineKeyboard,
+		row(button("消息上限 · "+strconv.Itoa(cfg.MessageLimit)+" 字", "length"), button("昵称上限 · "+strconv.Itoa(cfg.NameLimit)+" 字", "name")),
+		row(button("⚖️ 处罚", "penalty"), button("☀️ 白名单 · "+strconv.Itoa(len(cfg.Allow)), "allow")),
+		row(button("♻️ 设置提醒时长", "delete")), row(btn("🔙 返回", "home:"+id)))
+	return body, kb
 }
 
 func (s *Service) cbSpam(ctx context.Context, q *tg.CallbackQuery, privateID int64, mid int, rest string) error {
@@ -69,6 +84,9 @@ func (s *Service) cbSpam(ctx context.Context, q *tg.CallbackQuery, privateID int
 		return s.showScreen(ctx, q.From.ID, privateID, mid, chatID, screen)
 	case "filter":
 		next.Filters = maps.Clone(prev.Filters)
+		if next.Filters == nil {
+			next.Filters = make(map[string]bool)
+		}
 		next.Filters[value] = !next.Filters[value]
 		screen = "spam"
 	case "act":

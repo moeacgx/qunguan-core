@@ -102,7 +102,7 @@ func ruleScopeLabel(sc string) string {
 
 func ruleActionLabel(r model.ModerationRule) string {
 	if r.Mode == "review" {
-		return "交给模型审核"
+		return "智能复核"
 	}
 	switch r.Action {
 	case "allow":
@@ -145,7 +145,11 @@ func (s *Service) renderRulesScreen(head, id string, st model.Settings, scope st
 	}
 	var b strings.Builder
 	b.WriteString(head)
-	b.WriteString(fmt.Sprintf("\n\n%s规则（%d）", ruleScopeLabel(scope), len(rules)))
+	if len(rules) == 0 {
+		b.WriteString("\n\n暂无规则，可添加关键词或域名。")
+	} else {
+		fmt.Fprintf(&b, "\n\n共 %d 条，点击规则查看或修改。", len(rules))
+	}
 	var items []tg.InlineButton
 	for i, r := range rules {
 		if i >= ruleListLimit {
@@ -156,7 +160,6 @@ func (s *Service) renderRulesScreen(head, id string, st model.Settings, scope st
 		if r.Disabled {
 			n = "已停用 " + n
 		}
-		b.WriteString("\n" + n + ". " + ruleKindLabel(r.Kind) + " · " + ruleScopeLabel(r.Scope) + " · " + ruleActionLabel(r) + "：" + esc(clip(r.Pattern, 40)))
 		items = append(items, btn("📋 "+n+". "+ruleKindLabel(r.Kind)+" "+clip(r.Pattern, 12), "mr:v:"+id+":"+r.ID))
 	}
 	items = append(items, btn("➕ 新增规则", "mr:add:"+id+":"+scope), back)
@@ -183,13 +186,9 @@ func (s *Service) managerAccess(ctx context.Context, uid, chatID int64) error {
 }
 
 func ruleDetailText(title string, r model.ModerationRule) string {
-	mode := "直接处理"
-	if r.Mode == "review" {
-		mode = "审核（交给模型判断）"
-	}
-	return "<b>" + esc(title) + "</b>\n\n规则详情\n内容：" + esc(r.Pattern) +
-		"\n类型：" + ruleKindLabel(r.Kind) + "\n范围：" + ruleScopeLabel(r.Scope) +
-		"\n启用：" + onOff(!r.Disabled) + "\n方式：" + mode + "\n动作：" + ruleActionLabel(r)
+	return "<b>📋 规则详情</b> · " + esc(clip(title, 16)) + "\n\n<b>内容：</b>" + esc(r.Pattern) +
+		"\n<b>类型：</b>" + ruleKindLabel(r.Kind) + "\n<b>范围：</b>" + ruleScopeLabel(r.Scope) +
+		"\n<b>状态：</b>" + onOff(!r.Disabled) + "\n<b>处理：</b>" + ruleActionLabel(r)
 }
 
 // ruleWizardView renders the screen for the panel's current wizard step.
@@ -197,7 +196,7 @@ func ruleWizardView(title string, p model.Panel) (string, *tg.InlineKeyboard) {
 	id := itoa(p.RuleChat)
 	pre := "mr:%s:" + id + ":" + p.RuleSession
 	cancel := btn("❌ 取消", fmt.Sprintf(pre, "cancel"))
-	head := "<b>" + esc(title) + "</b>\n\n"
+	head := "<b>📋 检查规则</b> · " + esc(clip(title, 16)) + "\n\n"
 	d := p.RuleDraft
 	if d == nil {
 		d = &model.ModerationRule{}
@@ -205,12 +204,12 @@ func ruleWizardView(title string, p model.Panel) (string, *tg.InlineKeyboard) {
 	switch p.RuleStep {
 	case "pattern":
 		if p.RuleOp == "edit" && p.RuleOrig != nil {
-			return head + "编辑规则。当前内容：" + esc(p.RuleOrig.Pattern) + "\n请回复这条消息，输入新的词或域名。",
+			return head + "当前内容：" + esc(p.RuleOrig.Pattern) + "\n请回复这条消息，输入新的词或域名。",
 				oneEach(btn("⏭️ 保持当前内容", fmt.Sprintf(pre, "keep")), cancel)
 		}
-		return head + "新增规则。请回复这条消息，输入规则的词或域名。", oneEach(cancel)
+		return head + "请回复这条消息，输入关键词或域名。", oneEach(cancel)
 	case "kind":
-		return head + "请选择规则类型：", oneEach(
+		return head + "请选择规则类型", two(
 			btn("🔤 关键词", fmt.Sprintf(pre, "mk")+":keyword"),
 			btn("🌐 域名", fmt.Sprintf(pre, "mk")+":domain"),
 			cancel)
@@ -224,13 +223,15 @@ func ruleWizardView(title string, p model.Panel) (string, *tg.InlineKeyboard) {
 		if d.Scope == "message" {
 			choices = append(choices, btn("🗑️ 删除消息", fmt.Sprintf(pre, "ma")+":delete"))
 		}
-		return head + ruleScopeLabel(d.Scope) + "规则。请选择处理动作。已配置模块处置时，违规按该模块的选择执行。", oneEach(append(choices, cancel)...)
+		kb := two(choices...)
+		kb.InlineKeyboard = append(kb.InlineKeyboard, row(cancel))
+		return head + ruleScopeLabel(d.Scope) + "违规时如何处理？\n已设置的功能处罚优先生效。", kb
 	case "confirm":
 		title := "确认提交规则"
 		if p.RuleOp == "edit" {
 			title = "确认提交规则（修改）"
 		}
-		return head + title + "\n类型：" + ruleKindLabel(d.Kind) + "\n模式：" + esc(d.Pattern) +
+		return head + title + "\n类型：" + ruleKindLabel(d.Kind) + "\n内容：" + esc(d.Pattern) +
 				"\n范围：" + ruleScopeLabel(d.Scope) + "\n动作：" + ruleActionLabel(*d),
 			oneEach(btn("✅ 确认提交", fmt.Sprintf(pre, "confirm")), cancel)
 	case "delete":
@@ -295,12 +296,12 @@ func (s *Service) showRuleDetail(ctx context.Context, uid, privateID int64, mid 
 	if r.Disabled {
 		switchAction, label = "on", "▶️ 启用"
 	}
-	items := []tg.InlineButton{
-		btn("✏️ 编辑", "mr:ed:"+id+":"+r.ID),
-		btn(label, "mr:"+switchAction+":"+id+":"+r.ID),
-	}
-	items = append(items, btn("🗑️ 删除", "mr:del:"+id+":"+r.ID), btn("🔙 返回规则列表", "nav:"+id+":rules-"+r.Scope))
-	s.present(ctx, uid, privateID, mid, ruleDetailText(s.chatTitle(chatID), r), oneEach(items...), chatID)
+	kb := keyboard(
+		row(btn("✏️ 编辑", "mr:ed:"+id+":"+r.ID), btn(label, "mr:"+switchAction+":"+id+":"+r.ID)),
+		row(btn("🗑️ 删除", "mr:del:"+id+":"+r.ID)),
+		row(btn("🔙 返回规则列表", "nav:"+id+":rules-"+r.Scope)),
+	)
+	s.present(ctx, uid, privateID, mid, ruleDetailText(s.chatTitle(chatID), r), kb, chatID)
 	return nil
 }
 

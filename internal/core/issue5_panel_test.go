@@ -516,7 +516,7 @@ func TestIssue5StartSelectAndGrid(t *testing.T) {
 	w.reset()
 	w.click(i5A, i5A, msg.MessageID, "nav:-1005001:welcome")
 	page := w.panel(i5A)
-	if !strings.Contains(page.Text, "欢迎语：关") || !strings.Contains(page.Text, "ID：-1005001") {
+	if !strings.Contains(page.Text, "<b>状态：</b>关闭") || !strings.Contains(page.Text, "<b>🎉 进群欢迎</b>") {
 		t.Fatalf("welcome page: %s", page.Text)
 	}
 	assertBound(t, page.Markup, i5G1)
@@ -526,7 +526,7 @@ func TestIssue5StartSelectAndGrid(t *testing.T) {
 	if !w.snap(i5G1).Welcome || w.snap(i5G2).Welcome || w.snap(i5Ch).Welcome {
 		t.Fatalf("welcome toggle leaked: g1 %+v g2 %+v ch %+v", w.snap(i5G1), w.snap(i5G2), w.snap(i5Ch))
 	}
-	if !strings.Contains(w.panel(i5A).Text, "欢迎语：开") {
+	if !strings.Contains(w.panel(i5A).Text, "<b>状态：</b>开启") {
 		t.Fatalf("toggled page: %s", w.panel(i5A).Text)
 	}
 	w.sameExcept(before, i5G1)
@@ -1044,7 +1044,7 @@ func TestIssue5RuleEdit(t *testing.T) {
 	w.reset()
 	w.click(i5A, i5A, home.MessageID, rulesButtonData)
 	rulesScreen := w.panel(i5A)
-	if !strings.Contains(rulesScreen.Text, "消息内容规则") {
+	if !strings.Contains(rulesScreen.Text, "📋 发言规则") {
 		t.Fatalf("rules screen: %s", rulesScreen.Text)
 	}
 
@@ -1071,7 +1071,7 @@ func TestIssue5RuleEdit(t *testing.T) {
 
 	w.click(i5A, i5A, rulesScreen.MessageID, newRuleButtonData)
 	patternPrompt := w.panel(i5A)
-	if !strings.Contains(patternPrompt.Text, "请回复这条消息") && !strings.Contains(patternPrompt.Text, "规则的词或域名") {
+	if !strings.Contains(patternPrompt.Text, "请回复这条消息") && !strings.Contains(patternPrompt.Text, "输入关键词或域名") {
 		t.Fatalf("pattern prompt: %s", patternPrompt.Text)
 	}
 
@@ -1179,7 +1179,7 @@ func TestIssue5RuleCompleteFlow(t *testing.T) {
 	actionScreen := w.panel(i5A)
 
 	// Step 9: Action selection
-	if !strings.Contains(actionScreen.Text, "请选择处理动作") {
+	if !strings.Contains(actionScreen.Text, "违规时如何处理") {
 		t.Fatalf("expected action selection, got: %s", actionScreen.Text)
 	}
 
@@ -1213,7 +1213,7 @@ func TestIssue5RuleCompleteFlow(t *testing.T) {
 	finalScreen := w.panel(i5A)
 
 	// Step 11: Back to rules list
-	if !strings.Contains(finalScreen.Text, "消息内容规则") {
+	if !strings.Contains(finalScreen.Text, "📋 发言规则") {
 		t.Fatalf("should be back at rules screen: %s", finalScreen.Text)
 	}
 

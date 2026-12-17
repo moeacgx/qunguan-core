@@ -290,6 +290,9 @@ func (s *Service) dispatchCallback(ctx context.Context, q *tg.CallbackQuery) err
 	privateID := q.Message.Chat.ID
 	mid := q.Message.MessageID
 	data := q.Data
+	if strings.HasPrefix(data, "label:") {
+		return nil
+	}
 	if !strings.HasPrefix(data, "mr:") {
 		// Any other page ends a rule wizard, so its old buttons stop working.
 		s.clearRuleState(q.From.ID)
@@ -328,6 +331,8 @@ func (s *Service) dispatchCallback(ctx context.Context, q *tg.CallbackQuery) err
 		return s.cbTimeout(ctx, q, privateID, mid, strings.TrimPrefix(data, "to:"))
 	case strings.HasPrefix(data, "mr:"):
 		return s.cbModerateRule(ctx, q, privateID, mid, strings.TrimPrefix(data, "mr:"))
+	case strings.HasPrefix(data, "vp:"):
+		return s.cbPenalty(ctx, q, privateID, mid, strings.TrimPrefix(data, "vp:"))
 	case strings.HasPrefix(data, "pa:"):
 		return s.cbPenalty(ctx, q, privateID, mid, strings.TrimPrefix(data, "pa:"))
 	case strings.HasPrefix(data, "jr:"):
@@ -366,60 +371,59 @@ func (s *Service) cbToggle(ctx context.Context, q *tg.CallbackQuery, privateID i
 	if err != nil {
 		return err
 	}
+	key, setting, explicit := strings.Cut(key, ":")
+	if explicit && setting != "0" && setting != "1" {
+		return bad("按钮无效")
+	}
+	if explicit || key == "welcome_reset" || key == "avatar" || key == "username" {
+		if err := s.policyTarget(q, privateID, mid, chatID); err != nil {
+			return err
+		}
+	}
+	// 旧消息只提供开关名称，新面板直接保存用户选中的值。
+	enabled := func(current bool) *bool {
+		value := !current
+		if explicit {
+			value = setting == "1"
+		}
+		return &value
+	}
 	cur, err := s.ChatDetail(ctx, q.From.ID, chatID)
 	if err != nil {
 		return err
 	}
 	st := cur.Settings
 	p := SettingsPatch{}
-	screen := "home"
+	screen := key
 	switch key {
 	case "verify":
-		v := !st.VerifyEnabled
-		p.VerifyEnabled = &v
-		screen = "verify"
+		p.VerifyEnabled = enabled(st.VerifyEnabled)
 	case "welcome":
-		v := !st.WelcomeEnabled
-		p.WelcomeEnabled = &v
-		screen = "welcome"
-	case "welcome_default":
+		p.WelcomeEnabled = enabled(st.WelcomeEnabled)
+	case "welcome_default", "welcome_reset":
 		text := model.DefaultSettings(chatID).WelcomeText
-		on := true
 		p.WelcomeText = &text
-		p.WelcomeEnabled = &on
+		if key == "welcome_default" {
+			on := true
+			p.WelcomeEnabled = &on
+		}
 		screen = "welcome"
 	case "keyword":
-		v := !st.KeywordEnabled
-		p.KeywordEnabled = &v
-		screen = "keyword"
+		p.KeywordEnabled = enabled(st.KeywordEnabled)
 	case "ad":
-		v := !st.AdEnabled
-		p.AdEnabled = &v
-		screen = "ad"
+		p.AdEnabled = enabled(st.AdEnabled)
 	case "nick":
-		v := !st.NicknameEnabled
-		p.NicknameEnabled = &v
-		screen = "nick"
+		p.NicknameEnabled = enabled(st.NicknameEnabled)
 	case "bio":
-		v := !st.BioEnabled
-		p.BioEnabled = &v
-		screen = "bio"
-	case "avatar", "username":
-		if err := s.policyTarget(q, privateID, mid, chatID); err != nil {
-			return err
-		}
-		if key == "avatar" {
-			v := !st.RequireAvatar
-			p.RequireAvatar = &v
-		} else {
-			v := !st.RequireUsername
-			p.RequireUsername = &v
-		}
+		p.BioEnabled = enabled(st.BioEnabled)
+	case "avatar":
+		p.RequireAvatar = enabled(st.RequireAvatar)
+		screen = "speech"
+	case "username":
+		p.RequireUsername = enabled(st.RequireUsername)
 		screen = "speech"
 	case "speech":
-		v := !st.MessageCheckEnabled
-		p.MessageCheckEnabled = &v
-		screen = "speech"
+		p.MessageCheckEnabled = enabled(st.MessageCheckEnabled)
 	default:
 		return bad("未知设置")
 	}
@@ -434,6 +438,9 @@ func (s *Service) cbVerifyType(ctx context.Context, q *tg.CallbackQuery, private
 	if err != nil {
 		return err
 	}
+	if err := s.policyTarget(q, privateID, mid, chatID); err != nil {
+		return err
+	}
 	if _, err := s.PatchSettings(ctx, q.From.ID, chatID, SettingsPatch{VerifyType: &typ}); err != nil {
 		return err
 	}
@@ -441,22 +448,34 @@ func (s *Service) cbVerifyType(ctx context.Context, q *tg.CallbackQuery, private
 }
 
 func (s *Service) cbTimeout(ctx context.Context, q *tg.CallbackQuery, privateID int64, mid int, rest string) error {
-	chatID, err := parseChatID(rest)
+	chatText, value, explicit := strings.Cut(rest, ":")
+	chatID, err := parseChatID(chatText)
 	if err != nil {
 		return bad("聊天无效")
 	}
-	cur, err := s.ChatDetail(ctx, q.From.ID, chatID)
-	if err != nil {
+	if err := s.policyTarget(q, privateID, mid, chatID); err != nil {
 		return err
 	}
 	next := 60
-	switch cur.Settings.VerifyTimeoutSec {
-	case 60:
-		next = 180
-	case 180:
-		next = 300
-	default:
-		next = 60
+	if explicit {
+		switch value {
+		case "60":
+			next = 60
+		case "300":
+			next = 300
+		case "600":
+			next = 600
+		default:
+			return bad("请选择有效的验证时长")
+		}
+	} else {
+		// 兼容旧消息中的循环时长按钮。
+		switch s.store.Settings(chatID).VerifyTimeoutSec {
+		case 60:
+			next = 180
+		case 180:
+			next = 300
+		}
 	}
 	if _, err := s.PatchSettings(ctx, q.From.ID, chatID, SettingsPatch{VerifyTimeoutSec: &next}); err != nil {
 		return err

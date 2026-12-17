@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 	"unicode/utf8"
 
 	"qunguan/internal/jev"
@@ -14,11 +13,11 @@ import (
 )
 
 var spamOptions = []struct{ key, label string }{
-	{"ai", "AI 屏蔽垃圾消息"}, {"sender", "频道马甲"},
+	{"ai", "智能识别垃圾消息"}, {"sender", "频道马甲"},
 	{"channel", "频道转发"}, {"user", "用户转发"}, {"external", "外部引用"},
 	{"editmedia", "编辑后的媒体"}, {"edited", "编辑消息"}, {"rich", "富文本"},
 	{"link", "链接"}, {"mention", "@用户"}, {"command", "清除命令消息"},
-	{"emoji", "自定义贴纸和表情"}, {"long", "超长消息"}, {"name", "超长昵称"},
+	{"emoji", "自定义贴纸与表情"}, {"long", "超长消息"}, {"name", "超长昵称"},
 }
 
 func validateSpam(value model.AntiSpam) (model.AntiSpam, error) {
@@ -219,12 +218,5 @@ func spamSummary(cfg model.AntiSpam) string {
 	if cfg.Action == "mute" || cfg.Action == "warn" && cfg.Escalation == "mute" {
 		label += fmt.Sprintf(" %d 分钟", cfg.Minutes)
 	}
-	var ids []string
-	for _, id := range cfg.Allow {
-		ids = append(ids, itoa(id))
-	}
-	if len(ids) == 0 {
-		ids = []string{"空"}
-	}
-	return fmt.Sprintf("处置：%s\n超长阈值：消息 %d 字，昵称 %d 字\n提醒删除：%d 秒（0 保留）\n白名单：%s", label, cfg.MessageLimit, cfg.NameLimit, cfg.DeleteSec, strings.Join(ids, "、"))
+	return label
 }

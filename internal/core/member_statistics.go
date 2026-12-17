@@ -103,11 +103,15 @@ func (s *Service) MemberStatistics(ctx context.Context, actor, chatID int64, day
 }
 
 func renderMemberStatistics(head, id string, st model.Settings) (string, *tg.InlineKeyboard) {
-	return head + "\n\n📈 人数统计\n状态：" + onOff(st.MemberStatisticsEnabled) +
-			"\n开启后每分钟检查采集任务，每日保存首次成功获取的群人数。时区 Asia/Shanghai，保留最近 93 天。历史缺少样本时显示“未采集”。",
-		two(btn(toggleText(st.MemberStatisticsEnabled, "📈 人数统计"), "mc:"+id+":toggle:"+boolBit(!st.MemberStatisticsEnabled)+":"+boolBit(st.MemberStatisticsEnabled)),
-			btn("📈 最近 7 天", "mc:"+id+":view:7:0"), btn("📈 最近 30 天", "mc:"+id+":view:30:0"),
-			btn("🔙 返回", "home:"+id))
+	body := menuBody(head, "每天记录一次群人数，查看人数变化趋势。", st.MemberStatisticsEnabled)
+	prefix := "mc:" + id + ":toggle:"
+	suffix := ":" + boolBit(st.MemberStatisticsEnabled)
+	return body, keyboard(switchRow(id, "状态", st.MemberStatisticsEnabled, prefix+"1"+suffix, prefix+"0"+suffix),
+		memberPeriods(id, 0), row(btn("🔙 返回", "home:"+id)))
+}
+
+func memberPeriods(id string, days int) []tg.InlineButton {
+	return row(rowLabel(id, "人数趋势"), btn(mark(days == 7, "近7天"), "mc:"+id+":view:7:0"), btn(mark(days == 30, "近30天"), "mc:"+id+":view:30:0"))
 }
 
 func (s *Service) cbMemberStatistics(ctx context.Context, q *tg.CallbackQuery, privateID int64, mid int, rest string) error {
@@ -140,7 +144,7 @@ func (s *Service) cbMemberStatistics(ctx context.Context, q *tg.CallbackQuery, p
 	if err != nil {
 		return err
 	}
-	body := fmt.Sprintf("📈 最近 %d 天群人数\n时区 Asia/Shanghai\n", days)
+	body := fmt.Sprintf("<b>📈 近 %d 天群人数</b>\n按北京时间统计\n", days)
 	body += "\n" + memberTrend(report.Days) + "\n"
 	for _, day := range report.Days {
 		if day.Count == nil {
@@ -154,9 +158,7 @@ func (s *Service) cbMemberStatistics(ctx context.Context, q *tg.CallbackQuery, p
 			}
 		}
 	}
-	s.present(ctx, q.From.ID, privateID, mid, body, two(
-		btn("📈 7 天", "mc:"+p[0]+":view:7:0"), btn("📈 30 天", "mc:"+p[0]+":view:30:0"),
-		btn("🔙 返回", "nav:"+p[0]+":members")), chatID)
+	s.present(ctx, q.From.ID, privateID, mid, body, keyboard(memberPeriods(p[0], days), row(btn("🔙 返回", "nav:"+p[0]+":members"))), chatID)
 	return nil
 }
 

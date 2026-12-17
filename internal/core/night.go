@@ -231,20 +231,16 @@ func (s *Service) applyNight(ctx context.Context, chatID int64, lock model.Night
 
 func renderNight(head, id string, st model.Settings) (string, *tg.InlineKeyboard) {
 	n := normalizeNight(st.NightMode)
-	mode := "全员禁言"
-	if n.Mode == "media" {
-		mode = "禁止媒体"
-	}
-	hash := settingsFingerprint(n)
-	body := fmt.Sprintf("%s\n\n🌙 夜间模式\n状态：%s\n模式：%s\n时段：%s—%s\n时区：%s\n开始与结束通知：%s\n按分钟检查，设置保存后自动生效。", head, onOff(n.Enabled), mode, n.Start, n.End, esc(n.Timezone), onOff(n.Notify))
-	return body, two(
-		btn(toggleText(n.Enabled, "🌙 夜间模式"), "nm:"+id+":enabled:"+boolBit(!n.Enabled)+":"+hash),
-		btn(markIcon(n.Mode == "mute", "🤫", "全员禁言"), "nm:"+id+":mode:mute:"+hash),
-		btn(markIcon(n.Mode == "media", "🖼️", "禁止媒体"), "nm:"+id+":mode:media:"+hash),
-		btn("⏱️ 设置时段", "nm:"+id+":time:input:"+hash),
-		btn("🌐 设置时区", "nm:"+id+":zone:input:"+hash),
-		btn(toggleText(n.Notify, "🔔 开始与结束通知"), "nm:"+id+":notify:"+boolBit(!n.Notify)+":"+hash),
-		btn("🔙 返回", "home:"+id))
+	prefix := "nm:" + id + ":"
+	suffix := ":" + settingsFingerprint(n)
+	body := menuBody(head, "每天在指定时段限制群成员发言或发送媒体。", n.Enabled)
+	body += "\n<b>时段：</b>" + esc(n.Start) + " – " + esc(n.End) + "\n<b>时区：</b>" + esc(n.Timezone)
+	return body, keyboard(
+		switchRow(id, "状态", n.Enabled, prefix+"enabled:1"+suffix, prefix+"enabled:0"+suffix),
+		row(rowLabel(id, "模式"), btn(mark(n.Mode == "mute", "全员禁言"), prefix+"mode:mute"+suffix), btn(mark(n.Mode == "media", "禁止媒体"), prefix+"mode:media"+suffix)),
+		row(btn("⏱️ 设置时段", prefix+"time:input"+suffix), btn("🌐 设置时区", prefix+"zone:input"+suffix)),
+		switchRow(id, "起止通知", n.Notify, prefix+"notify:1"+suffix, prefix+"notify:0"+suffix),
+		row(btn("🔙 返回", "home:"+id)))
 }
 
 func (s *Service) cbNight(ctx context.Context, q *tg.CallbackQuery, privateID int64, mid int, rest string) error {

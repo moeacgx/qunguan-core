@@ -49,11 +49,11 @@ func settingsConflict() error {
 func (s *Service) renderControl(head, id string, st model.Settings) (string, *tg.InlineKeyboard) {
 	var buttons []tg.InlineButton
 	for _, mode := range controlModes {
-		buttons = append(buttons, btn(markIcon(controlMode(st.ControlAccess) == mode.Value, "⚙️", mode.Label),
+		buttons = append(buttons, btn(mark(controlMode(st.ControlAccess) == mode.Value, mode.Label),
 			"ca:"+id+":"+mode.Value+":"+controlMode(st.ControlAccess)))
 	}
 	buttons = append(buttons, btn("🔙 返回", "home:"+id))
-	return head + "\n\n⚙️ 控制权限\n决定哪些管理员可以配置机器人。\n只有群创建者可以修改本项。", two(buttons...)
+	return head + "\n\n选择哪些管理员可以设置机器人。\n仅群主可更改此项。", oneEach(buttons...)
 }
 
 func (s *Service) cbControl(ctx context.Context, q *tg.CallbackQuery, privateID int64, mid int, rest string) error {
