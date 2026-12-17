@@ -499,7 +499,7 @@ func TestIssue5StartSelectAndGrid(t *testing.T) {
 	}
 	assertCols(t, home.Markup)
 	assertBound(t, home.Markup, i5G1)
-	want := []string{"🤖 进群验证", "🎉 进群欢迎", "🔇 关键词", "🚫 广告识别", "🪪 昵称检查", "📝 简介检查", "🔦 发言检查", "📨 入群申请审核", "📊 群组统计", "📈 人数统计", "⚙️ 控制权限", "🌙 夜间模式", "📨 反垃圾", "🔒 新成员限制", "🔃 切换群"}
+	want := []string{"🤖 进群验证", "🎉 进群欢迎", "⚙️ 控制权限", "📨 入群申请审核", "📊 群组统计", "📈 人数统计", "🌙 夜间模式", "🔦 发言检查", "🔇 违禁词", "📨 反垃圾", "🪪 昵称检查", "📝 简介检查", "🚫 广告识别", "🔒 新成员限制", "🔃 切换群"}
 	if got := i5Texts(home.Markup); strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("group grid:\n got %v\n want %v", got, want)
 	}
@@ -560,7 +560,7 @@ func TestIssue5StaleButtonAndIncompleteInput(t *testing.T) {
 	if ch.Text != "⏳ 正在设置 <b>港务广播</b>，请选择要更改的项目\n\nID：-1005003" {
 		t.Fatalf("channel home: %s", ch.Text)
 	}
-	want := []string{"🔇 关键词", "🚫 广告识别", "🔃 切换频道"}
+	want := []string{"🔇 违禁词", "🚫 广告识别", "🔃 切换频道"}
 	if got := i5Texts(ch.Markup); strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("channel grid: %v", got)
 	}

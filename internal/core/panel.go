@@ -179,7 +179,7 @@ func groupOnly(screen string) bool {
 // 首页和子页使用同一份功能名称。
 var panelScreens = map[string]string{
 	"home": "", "verify": "🤖 进群验证", "welcome": "🎉 进群欢迎",
-	"keyword": "🔇 关键词", "ad": "🚫 广告识别", "nick": "🪪 昵称检查", "bio": "📝 简介检查",
+	"keyword": "🔇 违禁词", "ad": "🚫 广告识别", "nick": "🪪 昵称检查", "bio": "📝 简介检查",
 	"speech": "🔦 发言检查", "joinreq": "📨 入群申请审核", "reviews": "📋 最近审核记录",
 	"statistics": "📊 群组统计", "members": "📈 人数统计", "control": "⚙️ 控制权限",
 	"night": "🌙 夜间模式", "spam": "📨 反垃圾", "spam-penalty": "⚖️ 反垃圾处罚", "new-member": "🔒 新成员限制",
@@ -210,11 +210,11 @@ func (s *Service) renderScreen(acc Access, screen string) (string, *tg.InlineKey
 	case "verify":
 		return renderVerify(head, id, st, back)
 	case "welcome":
-		body := menuBody(head, "新成员进群后，机器人会发送欢迎语。", st.WelcomeEnabled)
-		body += "\n\n<b>欢迎语预览</b>\n" + esc(clip(st.WelcomeText, 120))
+		body := menuBody(head, "新成员进群后，自动发送欢迎消息。", st.WelcomeEnabled)
+		body += "\n\n<b>消息预览</b>\n" + esc(clip(st.WelcomeText, 120))
 		return body, keyboard(
 			statusRow(id, screen, st.WelcomeEnabled),
-			row(btn("🔄 恢复默认欢迎语", "tg:"+id+":welcome_reset")),
+			row(btn("🔄 恢复默认内容", "tg:"+id+":welcome_reset")),
 			row(back),
 		)
 	case "keyword", "ad", "nick", "bio":
@@ -265,7 +265,7 @@ func renderCheck(head, id, screen string, st model.Settings, channel bool, back 
 	switch screen {
 	case "keyword":
 		kind, enabled = model.PenaltyKeyword, st.KeywordEnabled
-		description = fmt.Sprintf("检查消息中的关键词，当前共 %d 个。\n可在网页设置中编辑词表。", len(st.Keywords))
+		description = fmt.Sprintf("检查消息中的违禁词，共 %d 个。\n可在网页设置中编辑词表。", len(st.Keywords))
 	case "ad":
 		kind, enabled, description = model.PenaltyAd, st.AdEnabled, "自动识别并处理广告消息。"
 	case "nick":
@@ -312,17 +312,17 @@ func panelHome(acc Access) (string, *tg.InlineKeyboard) {
 	items := []tg.InlineButton{
 		btn(panelScreens["verify"], "nav:"+id+":verify"),
 		btn(panelScreens["welcome"], "nav:"+id+":welcome"),
-		btn(panelScreens["keyword"], "nav:"+id+":keyword"),
-		btn(panelScreens["ad"], "nav:"+id+":ad"),
-		btn(panelScreens["nick"], "nav:"+id+":nick"),
-		btn(panelScreens["bio"], "nav:"+id+":bio"),
-		btn(panelScreens["speech"], "nav:"+id+":speech"),
+		btn(panelScreens["control"], "nav:"+id+":control"),
 		btn(panelScreens["joinreq"], "nav:"+id+":joinreq"),
 		btn(panelScreens["statistics"], "nav:"+id+":statistics"),
 		btn(panelScreens["members"], "nav:"+id+":members"),
-		btn(panelScreens["control"], "nav:"+id+":control"),
 		btn(panelScreens["night"], "nav:"+id+":night"),
+		btn(panelScreens["speech"], "nav:"+id+":speech"),
+		btn(panelScreens["keyword"], "nav:"+id+":keyword"),
 		btn(panelScreens["spam"], "nav:"+id+":spam"),
+		btn(panelScreens["nick"], "nav:"+id+":nick"),
+		btn(panelScreens["bio"], "nav:"+id+":bio"),
+		btn(panelScreens["ad"], "nav:"+id+":ad"),
 	}
 	if acc.Chat.Type == "supergroup" {
 		items = append(items, btn(panelScreens["new-member"], "nav:"+id+":new-member"))

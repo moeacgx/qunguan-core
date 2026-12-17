@@ -17,7 +17,7 @@ import (
 
 var penaltyLabels = map[string]string{
 	model.PenaltyVerifyFailure: "🤖 验证失败",
-	model.PenaltyKeyword:       "🔇 关键词",
+	model.PenaltyKeyword:       panelScreens["keyword"],
 	model.PenaltyAd:            "🚫 广告识别",
 	model.PenaltyNickname:      "🪪 昵称检查",
 	model.PenaltyBio:           "📝 简介检查",

@@ -41,22 +41,22 @@ func TestPrivatePanelOutgoingMenusUseConsistentEmoji(t *testing.T) {
 	home := world.panel(i5A)
 	assertMenuRows(t, home.Markup, [][]string{
 		{"🤖 进群验证", "🎉 进群欢迎"},
-		{"🔇 关键词", "🚫 广告识别"},
-		{"🪪 昵称检查", "📝 简介检查"},
-		{"🔦 发言检查", "📨 入群申请审核"},
+		{"⚙️ 控制权限", "📨 入群申请审核"},
 		{"📊 群组统计", "📈 人数统计"},
-		{"⚙️ 控制权限", "🌙 夜间模式"},
-		{"📨 反垃圾", "🔒 新成员限制"},
+		{"🌙 夜间模式", "🔦 发言检查"},
+		{"🔇 违禁词", "📨 反垃圾"},
+		{"🪪 昵称检查", "📝 简介检查"},
+		{"🚫 广告识别", "🔒 新成员限制"},
 		{"🔃 切换群"},
 	})
 	assertMenuCallbacks(t, home.Markup, [][]string{
 		{"nav:-1005001:verify", "nav:-1005001:welcome"},
-		{"nav:-1005001:keyword", "nav:-1005001:ad"},
-		{"nav:-1005001:nick", "nav:-1005001:bio"},
-		{"nav:-1005001:speech", "nav:-1005001:joinreq"},
+		{"nav:-1005001:control", "nav:-1005001:joinreq"},
 		{"nav:-1005001:statistics", "nav:-1005001:members"},
-		{"nav:-1005001:control", "nav:-1005001:night"},
-		{"nav:-1005001:spam", "nav:-1005001:new-member"},
+		{"nav:-1005001:night", "nav:-1005001:speech"},
+		{"nav:-1005001:keyword", "nav:-1005001:spam"},
+		{"nav:-1005001:nick", "nav:-1005001:bio"},
+		{"nav:-1005001:ad", "nav:-1005001:new-member"},
 		{"list"},
 	})
 	assertBound(t, home.Markup, i5G1)
@@ -66,7 +66,7 @@ func TestPrivatePanelOutgoingMenusUseConsistentEmoji(t *testing.T) {
 	world.click(i5A, i5A, list.MessageID, "sel:-1005003")
 	channel := world.panel(i5A)
 	assertMenuRows(t, channel.Markup, [][]string{
-		{"🔇 关键词", "🚫 广告识别"},
+		{"🔇 违禁词", "🚫 广告识别"},
 		{"🔃 切换频道"},
 	})
 	assertMenuCallbacks(t, channel.Markup, [][]string{
@@ -103,7 +103,7 @@ func TestPrivatePanelSubmenuActionsShowSelectedValues(t *testing.T) {
 	assertMenuButton(t, verify.Markup, "⚖️ 更多处理方式", "pa:-1005001:verify_failure:v:v")
 	assertMenuButton(t, verify.Markup, "🔙 返回", "home:-1005001")
 	welcome := show("welcome")
-	assertMenuButton(t, welcome.Markup, "🔄 恢复默认欢迎语", "tg:-1005001:welcome_reset")
+	assertMenuButton(t, welcome.Markup, "🔄 恢复默认内容", "tg:-1005001:welcome_reset")
 	for _, screen := range []string{"welcome", "keyword", "ad", "nick", "bio", "speech"} {
 		page := show(screen)
 		assertMenuButton(t, page.Markup, "开启", "tg:-1005001:"+screen+":1")
