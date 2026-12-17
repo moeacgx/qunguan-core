@@ -17,12 +17,13 @@ type Access struct {
 }
 
 type ChatView struct {
-	Chat           model.Chat     `json:"chat"`
-	Settings       model.Settings `json:"settings"`
-	ReadOnly       bool           `json:"read_only"`
-	CanManage      bool           `json:"can_manage"`
-	BotCanRestrict bool           `json:"bot_can_restrict"`
-	BotCanDelete   bool           `json:"bot_can_delete"`
+	Chat             model.Chat     `json:"chat"`
+	Settings         model.Settings `json:"settings"`
+	ReadOnly         bool           `json:"read_only"`
+	CanManage        bool           `json:"can_manage"`
+	CanControlAccess bool           `json:"can_control_access"`
+	BotCanRestrict   bool           `json:"bot_can_restrict"`
+	BotCanDelete     bool           `json:"bot_can_delete"`
 	// BotCanInviteUsers is the live can_invite_users of the bot, needed to decide
 	// join requests. It is false whenever the lookup did not return it.
 	BotCanInviteUsers bool   `json:"bot_can_invite_users"`
@@ -81,6 +82,9 @@ func (s *Service) Access(ctx context.Context, userID, chatID int64, need string)
 	}
 
 	acc := Access{Chat: chat, Bot: botMember, Member: member}
+	if need == "settings" && !controlAllowed(member, s.store.Settings(chatID).ControlAccess) {
+		return acc, denied("当前控制权限不允许你配置机器人")
+	}
 	if !botMember.IsManager() && need != "view" {
 		return acc, denied("机器人不是管理员，未执行")
 	}
@@ -88,12 +92,8 @@ func (s *Service) Access(ctx context.Context, userID, chatID int64, need string)
 		return acc, denied("频道没有这项群功能")
 	}
 	switch need {
-	case "view":
+	case "view", "settings":
 		return acc, nil
-	case "settings":
-		if !member.Flags().CanSettings() {
-			return acc, denied("你没有修改本聊天设置的权限")
-		}
 	case "restrict", "perms":
 		if !member.Flags().CanRestrictMembers {
 			return acc, denied("你没有限制成员的权限")
@@ -158,7 +158,8 @@ func (s *Service) viewOf(acc Access) ChatView {
 		Chat:              acc.Chat,
 		Settings:          st,
 		ReadOnly:          acc.ReadOnly,
-		CanManage:         !acc.ReadOnly && acc.Member.IsManager() && acc.Bot.IsManager(),
+		CanManage:         !acc.ReadOnly && controlAllowed(acc.Member, st.ControlAccess) && acc.Bot.IsManager(),
+		CanControlAccess:  !acc.ReadOnly && acc.Member.Status == "creator" && acc.Bot.IsManager(),
 		BotCanRestrict:    acc.Bot.Flags().CanRestrictMembers,
 		BotCanDelete:      acc.Bot.Flags().CanDeleteMessages,
 		BotCanInviteUsers: acc.Bot.IsManager() && acc.Bot.Flags().CanInviteUsers,

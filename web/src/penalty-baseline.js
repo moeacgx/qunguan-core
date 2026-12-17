@@ -5,6 +5,7 @@ export const MAX_MUTE_MINUTES = 40000;
 
 // 服务端按 code 和状态区分三类过期基线：409 表示别处已改，428 表示缺基线；两者都整次未写入。
 const STALE_CODES = {
+  settings_conflict: { scope: "settings", status: 409 },
   rules_conflict: { scope: "rules", status: 409 },
   rules_baseline_required: { scope: "rules", status: 428 },
   penalties_conflict: { scope: "penalties", status: 409 },

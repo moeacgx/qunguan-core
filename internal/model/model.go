@@ -189,6 +189,7 @@ type JoinRequestScreening struct {
 }
 
 type Settings struct {
+	ControlAccess       string           `json:"control_access"`
 	JEVModel            string           `json:"jev_model,omitempty"`
 	ChatID              int64            `json:"chat_id"`
 	WelcomeEnabled      bool             `json:"welcome_enabled"`

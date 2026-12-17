@@ -283,6 +283,8 @@ func (s *Service) dispatchCallback(ctx context.Context, q *tg.CallbackQuery) err
 		return s.cbPenalty(ctx, q, privateID, mid, strings.TrimPrefix(data, "pa:"))
 	case strings.HasPrefix(data, "jr:"):
 		return s.cbJoinRequest(ctx, q, privateID, mid, strings.TrimPrefix(data, "jr:"))
+	case strings.HasPrefix(data, "ca:"):
+		return s.cbControl(ctx, q, privateID, mid, strings.TrimPrefix(data, "ca:"))
 	default:
 		return bad("无法识别的按钮")
 	}

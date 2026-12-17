@@ -44,14 +44,16 @@ func TestPrivatePanelOutgoingMenusUseConsistentEmoji(t *testing.T) {
 		{"🔑 关键词", "🚫 广告识别"},
 		{"🪪 昵称检查", "📝 简介检查"},
 		{"💬 发言检查", "📨 入群申请审核"},
-		{"🔄 切换群组", "↩️ 返回"},
+		{"⚙️ 控制权限", "🔄 切换群组"},
+		{"↩️ 返回"},
 	})
 	assertMenuCallbacks(t, home.Markup, [][]string{
 		{"nav:-1005001:verify", "nav:-1005001:welcome"},
 		{"nav:-1005001:keyword", "nav:-1005001:ad"},
 		{"nav:-1005001:nick", "nav:-1005001:bio"},
 		{"nav:-1005001:speech", "nav:-1005001:joinreq"},
-		{"list", "list"},
+		{"nav:-1005001:control", "list"},
+		{"list"},
 	})
 	assertBound(t, home.Markup, i5G1)
 

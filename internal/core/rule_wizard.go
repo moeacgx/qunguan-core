@@ -511,7 +511,8 @@ var errRuleExpired = bad("规则编辑已过期，请重新开始")
 // chat, message, step, deadline and the draft. An expired or replaced wizard
 // writes nothing.
 func (s *Service) commitWizard(ctx context.Context, uid, privateID int64, mid int, chatID int64, action, sess string) error {
-	if _, err := s.Access(ctx, uid, chatID, "settings"); err != nil {
+	acc, err := s.Access(ctx, uid, chatID, "settings")
+	if err != nil {
 		return err
 	}
 	var (
@@ -519,7 +520,7 @@ func (s *Service) commitWizard(ctx context.Context, uid, privateID int64, mid in
 		op, rid string
 		orig    *model.ModerationRule
 	)
-	_, err := s.store.UpdatePanelAndSettings(uid, chatID,
+	_, err = s.store.UpdatePanelAndSettings(uid, chatID,
 		func(p *model.Panel) error {
 			if p.RuleSession == "" || p.RuleSession != sess || p.RuleChat != chatID || p.MessageID != mid || p.PrivateChatID != privateID {
 				return bad("按钮已失效，请重新开始")
@@ -546,6 +547,9 @@ func (s *Service) commitWizard(ctx context.Context, uid, privateID int64, mid in
 			return nil
 		},
 		func(st *model.Settings) error {
+			if !controlAllowed(acc.Member, st.ControlAccess) {
+				return denied("当前控制权限不允许你配置机器人")
+			}
 			next, err := applyRuleChange(append([]model.ModerationRule(nil), st.ModerationRules...), op, rid, final, orig)
 			if err != nil {
 				return err

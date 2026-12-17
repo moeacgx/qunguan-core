@@ -11,24 +11,26 @@ import (
 )
 
 type SettingsPatch struct {
-	JEVModel            *string
-	WelcomeEnabled      *bool
-	WelcomeText         *string
-	VerifyEnabled       *bool
-	VerifyType          *string
-	VerifyTimeoutSec    *int
-	VerifyFailAction    *string
-	QAQuestion          *string
-	QAAnswers           *[]string
-	KeywordEnabled      *bool
-	Keywords            *[]string
-	AdEnabled           *bool
-	NicknameEnabled     *bool
-	BioEnabled          *bool
-	RequireAvatar       *bool
-	RequireUsername     *bool
-	MessageCheckEnabled *bool
-	ModerationRules     *[]model.ModerationRule
+	ControlAccess         *string
+	ExpectedControlAccess *string
+	JEVModel              *string
+	WelcomeEnabled        *bool
+	WelcomeText           *string
+	VerifyEnabled         *bool
+	VerifyType            *string
+	VerifyTimeoutSec      *int
+	VerifyFailAction      *string
+	QAQuestion            *string
+	QAAnswers             *[]string
+	KeywordEnabled        *bool
+	Keywords              *[]string
+	AdEnabled             *bool
+	NicknameEnabled       *bool
+	BioEnabled            *bool
+	RequireAvatar         *bool
+	RequireUsername       *bool
+	MessageCheckEnabled   *bool
+	ModerationRules       *[]model.ModerationRule
 	// ExpectedModerationRules is the snapshot of the rules the caller read and
 	// based ModerationRules on. It is required whenever ModerationRules is set.
 	ExpectedModerationRules *[]model.ModerationRule
@@ -52,7 +54,7 @@ func sameRules(a, b []model.ModerationRule) bool {
 }
 
 func (p SettingsPatch) groupOnly() bool {
-	return p.ModerationRules != nil || p.JEVModel != nil || p.WelcomeEnabled != nil || p.WelcomeText != nil || p.VerifyEnabled != nil ||
+	return p.ControlAccess != nil || p.ModerationRules != nil || p.JEVModel != nil || p.WelcomeEnabled != nil || p.WelcomeText != nil || p.VerifyEnabled != nil ||
 		p.VerifyType != nil || p.VerifyTimeoutSec != nil || p.VerifyFailAction != nil ||
 		p.QAQuestion != nil || p.QAAnswers != nil || p.NicknameEnabled != nil ||
 		p.BioEnabled != nil || p.MessageCheckEnabled != nil || p.RequireAvatar != nil ||
@@ -67,6 +69,9 @@ func (s *Service) PatchSettings(ctx context.Context, actor, chatID int64, p Sett
 	if acc.Chat.IsChannel() && p.groupOnly() {
 		return s.store.Settings(chatID), denied("频道没有这项群功能")
 	}
+	if p.ControlAccess != nil && acc.Member.Status != "creator" {
+		return s.store.Settings(chatID), denied("只有群创建者可以修改控制权限")
+	}
 	if p.Policy.enablesScreening() {
 		// Telegram only lets a bot decide join requests with can_invite_users. This is
 		// the live permission read by Access just now, not anything the page sent.
@@ -78,6 +83,9 @@ func (s *Service) PatchSettings(ctx context.Context, actor, chatID int64, p Sett
 		}
 	}
 	return s.store.UpdateSettings(chatID, func(st *model.Settings) error {
+		if !controlAllowed(acc.Member, st.ControlAccess) {
+			return denied("当前控制权限不允许你配置机器人")
+		}
 		return applyPatch(st, p)
 	})
 }
@@ -85,6 +93,17 @@ func (s *Service) PatchSettings(ctx context.Context, actor, chatID int64, p Sett
 // applyPatch validates p and applies it to st. It runs inside the store lock, so
 // fields the patch does not mention keep whatever a concurrent writer saved.
 func applyPatch(st *model.Settings, p SettingsPatch) error {
+	if p.ControlAccess != nil {
+		if p.ExpectedControlAccess == nil || controlMode(*p.ExpectedControlAccess) != controlMode(st.ControlAccess) {
+			return settingsConflict()
+		}
+		switch *p.ControlAccess {
+		case "all", "promote", "creator", "restrict":
+			st.ControlAccess = *p.ControlAccess
+		default:
+			return bad("控制权限模式无效")
+		}
+	}
 	// A whole-list rules write is only valid against the rules it was based on.
 	// This runs first and inside the store lock: on a mismatch nothing in the
 	// request, rules or other fields, is written.

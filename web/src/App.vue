@@ -80,6 +80,7 @@ const form = reactive({
   message_check_enabled: false,
   require_avatar: false,
   require_username: false,
+  control_access: "all",
   jev_model: "",
   moderation_rules: [],
 });
@@ -260,6 +261,7 @@ function fillForm(s) {
   form.message_check_enabled = !!s.message_check_enabled;
   form.require_avatar = !!s.require_avatar;
   form.require_username = !!s.require_username;
+  form.control_access = s.control_access || "all";
   chatRuleBaseline.value = copyRules(s.moderation_rules);
   form.moderation_rules = copyRules(s.moderation_rules);
   chatPenaltyBaseline.value = copyPenalties(s.penalties);
@@ -346,7 +348,14 @@ function settingsBody() {
       ...penaltyPatch(penalties, chatPenaltyBaseline.value),
       ...joinPatch(joinScreening, chatJoinBaseline.value),
     });
-    // 仅提交本页改动的资料要求，避免冲掉私聊中刚切换的另一项。
+    // 表单只提交有修改的常规字段，避免覆盖管理员刚在私聊切换的开关。
+    for (const key of ["keyword_enabled", "ad_enabled", "verify_enabled", "welcome_enabled", "nickname_enabled", "bio_enabled", "message_check_enabled"]) {
+      if (body[key] === !!current.value.settings[key]) delete body[key];
+    }
+    if (form.control_access !== (current.value.settings.control_access || "all")) {
+      body.control_access = form.control_access;
+      body.expected_control_access = current.value.settings.control_access || "all";
+    }
     for (const key of ["require_avatar", "require_username"]) {
       if (form[key] !== !!current.value.settings[key]) body[key] = form[key];
     }
@@ -769,6 +778,18 @@ onMounted(async () => {
           </fieldset>
 
           <fieldset v-if="!isChannel">
+            <legend>控制权限</legend>
+            <label for="control-access">可配置机器人的管理员</label>
+            <select id="control-access" v-model="form.control_access" :disabled="readOnly || !current.can_control_access">
+              <option value="all">所有管理员</option>
+              <option value="promote">拥有添加管理员权限</option>
+              <option value="creator">仅创建者</option>
+              <option value="restrict">拥有封禁权限</option>
+            </select>
+            <p class="hint">只有群创建者可以修改控制权限。</p>
+          </fieldset>
+
+          <fieldset v-if="!isChannel">
             <legend>入群与欢迎</legend>
             <label><input type="checkbox" v-model="form.welcome_enabled" :disabled="readOnly" /> 欢迎语</label>
             <textarea v-model="form.welcome_text" :disabled="readOnly" rows="3"></textarea>
@@ -812,9 +833,9 @@ onMounted(async () => {
 
           <p v-if="isChannel" class="hint">频道支持关键词和广告识别。</p>
           <button v-if="!readOnly" type="submit" :disabled="chatConflict">{{ chatSaving ? '正在保存…' : `保存到「${current.chat.title || '未命名'}」` }}</button>
-          <p v-else class="hint">当前是只读。所有者可以查看，但不能代替管理员改设置。</p>
+          <p v-else class="hint">当前账号只有查看权限。</p>
           <div v-if="chatConflict" class="error" role="alert">
-            <p>规则基线已失效。当前草稿未被覆盖，请记录需要的改动，再重新读取后手动编辑。</p>
+            <p>群设置已在别处修改。当前草稿已保留，请记录需要的改动，再重新读取后手动编辑。</p>
             <button type="button" class="btn-secondary" @click="openChat(current.chat.id, true)">放弃当前改动并重新读取</button>
           </div>
           </fieldset>

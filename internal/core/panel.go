@@ -125,7 +125,7 @@ func (s *Service) showScreen(ctx context.Context, userID, privateChat int64, mes
 
 func groupOnly(screen string) bool {
 	switch screen {
-	case "verify", "welcome", "nick", "bio", "speech", "rules-message", "rules-nickname", "rules-bio", "joinreq":
+	case "verify", "welcome", "nick", "bio", "speech", "rules-message", "rules-nickname", "rules-bio", "joinreq", "control":
 		return true
 	default:
 		return false
@@ -137,7 +137,7 @@ func groupOnly(screen string) bool {
 var panelScreens = map[string]struct{}{
 	"home": {}, "verify": {}, "welcome": {}, "keyword": {}, "ad": {},
 	"nick": {}, "bio": {}, "speech": {}, "rules-message": {}, "rules-nickname": {}, "rules-bio": {},
-	"joinreq": {},
+	"joinreq": {}, "control": {},
 }
 
 func (s *Service) renderScreen(acc Access, screen string) (string, *tg.InlineKeyboard) {
@@ -146,6 +146,8 @@ func (s *Service) renderScreen(acc Access, screen string) (string, *tg.InlineKey
 	id := itoa(acc.Chat.ID)
 	back := btn("↩️ 返回", "home:"+id)
 	switch screen {
+	case "control":
+		return s.renderControl(head, id, st)
 	case "verify":
 		body := head + fmt.Sprintf("\n\n入群验证：%s\n类型：%s\n超时：%d 秒\n问答：%s",
 			onOff(st.VerifyEnabled), verifyLabel(st.VerifyType), st.VerifyTimeoutSec, qaState(st))
@@ -236,6 +238,7 @@ func (s *Service) home(acc Access, st model.Settings) (string, *tg.InlineKeyboar
 		btn("📝 简介检查", "nav:"+id+":bio"),
 		btn("💬 发言检查", "nav:"+id+":speech"),
 		btn("📨 入群申请审核", "nav:"+id+":joinreq"),
+		btn("⚙️ 控制权限", "nav:"+id+":control"),
 		btn("🔄 切换群组", "list"),
 		btn("↩️ 返回", "list"),
 	)
