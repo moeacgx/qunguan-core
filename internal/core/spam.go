@@ -12,12 +12,21 @@ import (
 	"qunguan/internal/tg"
 )
 
-var spamOptions = []struct{ key, label string }{
-	{"ai", "智能识别垃圾消息"}, {"sender", "频道马甲"},
-	{"channel", "频道转发"}, {"user", "用户转发"}, {"external", "外部引用"},
-	{"editmedia", "编辑后的媒体"}, {"edited", "编辑消息"}, {"rich", "富文本"},
-	{"link", "链接"}, {"mention", "@用户"}, {"command", "清除命令消息"},
-	{"emoji", "自定义贴纸与表情"}, {"long", "超长消息"}, {"name", "超长昵称"},
+type spamOption struct {
+	key   string
+	label string
+}
+
+var spamRows = [][]spamOption{
+	{{"ai", "AI屏蔽垃圾消息"}},
+	{{"sender", "屏蔽频道马甲"}},
+	{{"channel", "屏蔽频道转发"}, {"user", "屏蔽用户转发"}},
+	{{"external", "屏蔽外部引用"}, {"editmedia", "屏蔽编辑消息为媒体"}},
+	{{"edited", "屏蔽编辑消息"}, {"rich", "屏蔽富文本"}},
+	{{"link", "屏蔽链接"}, {"mention", "屏蔽@用户"}},
+	{{"command", "清除命令消息"}, {"emoji", "屏蔽自定义贴纸"}},
+	{{"long", "屏蔽超长消息"}},
+	{{"name", "屏蔽超长昵称"}},
 }
 
 func validateSpam(value model.AntiSpam) (model.AntiSpam, error) {
@@ -42,9 +51,11 @@ func validateSpam(value model.AntiSpam) (model.AntiSpam, error) {
 		}
 	}
 	filters := map[string]bool{}
-	for _, item := range spamOptions {
-		if value.Filters[item.key] {
-			filters[item.key] = true
+	for _, options := range spamRows {
+		for _, option := range options {
+			if value.Filters[option.key] {
+				filters[option.key] = true
+			}
 		}
 	}
 	for key, on := range value.Filters {

@@ -47,16 +47,18 @@ func (s *Service) promptToolInput(ctx context.Context, userID, privateID, chatID
 		keyboard = two(btn("🔒 永久", prefix+"forever"+suffix), btn("❌ 取消", prefix+"cancel"+suffix))
 	} else {
 		prompt = "<b>请回复这条消息</b>\n\n" + prompt
-		if kind == "spam-allow" {
+		if kind == "spam-allow" || kind == "spam-delete" {
 			var cfg model.AntiSpam
 			if json.Unmarshal([]byte(expected), &cfg) != nil {
 				return bad("设置已过期")
 			}
-			var ids []string
-			for _, id := range cfg.Allow {
-				ids = append(ids, itoa(id))
-			}
-			if len(ids) > 0 {
+			if kind == "spam-delete" {
+				prompt = "<b>♻️ 删除提醒</b>\n\n当前设置：" + reminderText(cfg.DeleteSec) + "\n\n" + prompt
+			} else if len(cfg.Allow) > 0 {
+				var ids []string
+				for _, id := range cfg.Allow {
+					ids = append(ids, itoa(id))
+				}
 				prompt += "\n\n<b>当前白名单</b>\n<code>" + strings.Join(ids, " ") + "</code>"
 			}
 		}

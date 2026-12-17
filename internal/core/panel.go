@@ -183,7 +183,7 @@ var panelScreens = map[string]string{
 	"keyword": "🔇 违禁词", "ad": "🚫 广告识别", "nick": "🪪 昵称检查", "bio": "📝 简介检查",
 	"speech": "🔦 发言检查", "joinreq": "📨 入群申请审核", "reviews": "📋 最近审核记录",
 	"statistics": "📊 群组统计", "members": "📈 人数统计", "control": "⚙️ 控制权限",
-	"night": "🌙 夜间模式", "spam": "📨 反垃圾", "spam-penalty": "⚖️ 反垃圾处罚", "new-member": "🔒 新成员限制",
+	"night": "🌙 夜间模式", "spam": "📨 反垃圾", "spam-penalty": "🚷 反垃圾惩罚", "new-member": "🔒 新成员限制",
 	"rules-message": "📋 发言规则", "rules-nickname": "📋 昵称规则", "rules-bio": "📋 简介规则",
 }
 
