@@ -3,6 +3,9 @@ import { computed, onMounted, reactive, ref } from "vue";
 import WorkspaceIcon from "./WorkspaceIcon.vue";
 import { copyRules, rulePatch } from "./rule-baseline.js";
 import CheckRules from "./CheckRules.vue";
+import CheckModes from "./CheckModes.vue";
+import JevStatus from "./JevStatus.vue";
+import { profileUsesJEV, speechContent } from "./check-modes.js";
 import ModulePenalties from "./ModulePenalties.vue";
 import JoinRequestScreening from "./JoinRequestScreening.vue";
 import { copyPenalties, penaltyDraft, penaltyPatch, penaltyErrors, joinDraft, joinPatch, joinError, saveFailure } from "./penalty-baseline.js";
@@ -18,6 +21,10 @@ const penalties = reactive(penaltyDraft({}));
 const joinScreening = reactive(joinDraft());
 const penaltyFieldErrors = computed(() => penaltyErrors(penalties, penaltyBaseline.value));
 const joinFieldError = computed(() => joinError(joinScreening, joinBaseline.value));
+const speechAI = computed(() => defaults.message_check_enabled && ((defaults.speech_checks?.message_mode || "jev") === "jev" || profileUsesJEV(defaults.speech_checks || {})));
+const requestAI = computed(() => joinScreening.enabled && profileUsesJEV(joinScreening));
+const joinAI = computed(() => profileUsesJEV(defaults, true));
+const contentAI = computed(() => defaults.ad_enabled || defaults.keyword_enabled && defaults.keywords?.length > 0);
 const loading = ref(false);
 const saving = ref(false);
 const conflictNeedsReload = ref(false);
@@ -25,6 +32,7 @@ const staleNeedsReload = ref(false);
 const conflictRulesReady = ref(false);
 const readingConflictRules = ref(false);
 const feedback = ref(null);
+const jevStatus = ref(null);
 const keyword = ref("");
 const answer = ref("");
 const ruleSection = ref(null);
@@ -69,11 +77,10 @@ function applyDefaults(data) {
     ad_enabled: data.ad_enabled,
     nickname_enabled: data.nickname_enabled,
     bio_enabled: data.bio_enabled,
+    nickname_direct_only: !!data.nickname_direct_only,
+    bio_direct_only: !!data.bio_direct_only,
     message_check_enabled: data.message_check_enabled,
-    speech_checks: {
-      check_nickname: !!data.speech_checks?.check_nickname,
-      check_bio: !!data.speech_checks?.check_bio,
-    },
+    speech_checks: speechContent(data.speech_checks),
     require_avatar: !!data.require_avatar,
     require_username: !!data.require_username,
     moderation_rules: copyRules(data.moderation_rules),
@@ -93,7 +100,25 @@ async function loadDefaults() {
   loading.value = true;
   feedback.value = null;
   try {
-    applyDefaults(await props.api("/api/owner/global-defaults"));
+    const [defaultsResult, statusResult] = await Promise.allSettled([
+      props.api("/api/owner/global-defaults"),
+      props.api("/api/owner/system-status"),
+    ]);
+    if (defaultsResult.status === "rejected") throw defaultsResult.reason;
+    applyDefaults(defaultsResult.value);
+    if (statusResult.status === "fulfilled") {
+      const system = statusResult.value;
+      const defaultModel = system.jev_default_model || "jev-guard";
+      let last = "已配置，暂无判断";
+      if (system.jev_state === "unconfigured") last = "未配置";
+      else if (system.jev_state === "unknown") last = "模型状态未知";
+      jevStatus.value = {
+        default_model: defaultModel,
+        model: system.jev_model || defaultModel,
+        timeout_ms: system.jev_timeout_ms || 1500,
+        last,
+      };
+    } else jevStatus.value = null;
   } catch (error) {
     feedback.value = { kind: "error", text: error.message };
   } finally {
@@ -228,8 +253,8 @@ onMounted(loadDefaults);
 
         <section class="ow-panel ow-form-panel" aria-labelledby="ow-verify-title">
           <div class="ow-section-heading"><span class="ow-icon-tile"><WorkspaceIcon name="defaults" /></span><div><h2 id="ow-verify-title">进群验证</h2><p>先查已选资料，再按设置答题。</p></div></div>
-          <label class="ow-toggle">检查昵称<input type="checkbox" v-model="defaults.nickname_enabled" /></label>
-          <label class="ow-toggle">检查个人简介<input type="checkbox" v-model="defaults.bio_enabled" /></label>
+          <JevStatus v-if="jevStatus" :status="jevStatus" :enabled="joinAI" state-label="系统状态">模型不可用时跳过资料处罚。答题与超时由本地处理。</JevStatus>
+          <CheckModes scene="verify" :draft="defaults" :disabled="saving" />
           <a href="#default-rules" @click.prevent="ruleSection?.scrollIntoView({ block: 'start' })">违禁词规则</a>
           <label class="ow-toggle"><span><strong>答题验证</strong><small>关闭后，新成员无需作答。</small></span><input type="checkbox" v-model="defaults.verify_enabled" /></label>
           <div class="ow-field-grid ow-verify-grid">
@@ -249,6 +274,7 @@ onMounted(loadDefaults);
 
         <section class="ow-panel ow-form-panel" aria-labelledby="ow-content-title">
           <div class="ow-section-heading"><span class="ow-icon-tile"><WorkspaceIcon name="filter" /></span><div><h2 id="ow-content-title">关键词与反垃圾</h2><p>为新群开启的内容检查项。</p></div></div>
+          <JevStatus v-if="jevStatus" :status="jevStatus" :enabled="contentAI" state-label="系统状态">消息词表、广告与反垃圾仍按各自开关执行。模型不可用时跳过 AI 处罚。</JevStatus>
           <label v-for="[key, label, hint] in switches" :key="key" class="ow-toggle"><span><strong>{{ label }}</strong><small>{{ hint }}</small></span><input type="checkbox" v-model="defaults[key]" /></label>
           <div class="ow-field">
             <label for="ow-keyword">关键词词表</label>
@@ -259,24 +285,26 @@ onMounted(loadDefaults);
         </section>
 
         <section class="ow-panel ow-form-panel">
+          <JevStatus v-if="jevStatus" :status="jevStatus" :enabled="speechAI" state-label="系统状态">直接规则优先。选择「直接＋JEV」时，无直接命中再复核。</JevStatus>
           <label class="ow-toggle"><strong>发言检查</strong><input type="checkbox" v-model="defaults.message_check_enabled" /></label>
           <label class="ow-toggle">必须设置头像<input type="checkbox" v-model="defaults.require_avatar" /></label>
           <label class="ow-toggle">必须设置 Telegram 用户名<input type="checkbox" v-model="defaults.require_username" /></label>
-          <label class="ow-toggle">检查昵称<input type="checkbox" v-model="defaults.speech_checks.check_nickname" /></label>
-          <label class="ow-toggle">检查个人简介<input type="checkbox" v-model="defaults.speech_checks.check_bio" /></label>
-          <small>开启发言检查后，检查消息和选中的资料。头像或用户名缺失时，按发言处置执行，未设处置时仅提示。</small>
+          <CheckModes scene="speech" :draft="defaults.speech_checks" :disabled="saving" />
+          <small>按所选范围执行。直接规则优先，选「直接＋JEV」时才复核未命中项。头像或用户名缺失时，按发言处置执行，未设处置时仅提示。</small>
           <a href="#default-rules" @click.prevent="ruleSection?.scrollIntoView({ block: 'start' })">违禁词规则</a>
           <ModulePenalties :modules="['message']" :draft="penalties" :baseline="penaltyBaseline" :form="defaults" :errors="penaltyFieldErrors" :disabled="saving" :bot-can-restrict="null" />
         </section>
 
         <section class="ow-panel ow-form-panel" aria-labelledby="ow-join-title">
           <div class="ow-section-heading"><span class="ow-icon-tile"><WorkspaceIcon name="groups" /></span><div><h2 id="ow-join-title">入群申请审核</h2><p>只处理需要管理员批准的入群申请。</p></div></div>
+          <JevStatus v-if="jevStatus" :status="jevStatus" :enabled="requestAI" state-label="系统状态">模型不可用且无其他明确违规依据时，留给管理员审核。</JevStatus>
           <a href="#default-rules" @click.prevent="ruleSection?.scrollIntoView({ block: 'start' })">违禁词规则</a>
           <JoinRequestScreening :draft="joinScreening" :error="joinFieldError" :disabled="saving" chat-type="" :bot-can-invite="null" />
         </section>
 
         <section class="ow-panel ow-form-panel" id="default-rules" ref="ruleSection">
           <h2>违禁词规则</h2>
+          <JevStatus v-if="jevStatus" :status="jevStatus" :enabled="speechAI || requestAI || joinAI" state-label="系统状态" />
           <CheckRules :rules="defaults.moderation_rules" :settings="defaults" :screening="joinScreening" :disabled="saving" />
           <small>发言和进群共用资料处罚。申请审核只决定是否拒绝申请。</small>
           <ModulePenalties :modules="['nickname', 'bio']" :draft="penalties" :baseline="penaltyBaseline" :form="defaults" :errors="penaltyFieldErrors" :disabled="saving" :bot-can-restrict="null" />

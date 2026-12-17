@@ -1,5 +1,6 @@
 <script setup>
 import { computed } from "vue";
+import CheckModes from "./CheckModes.vue";
 
 defineEmits(["refresh"]);
 const props = defineProps({
@@ -23,14 +24,10 @@ const blocked = computed(() => typeUnsupported.value || missingInvite.value);
   <div class="jr-box">
     <p class="jr-note">申请审核独立于入群验证：只处理需要管理员批准的入群申请，不影响已经入群的成员。</p>
     <label class="jr-toggle">
-      <span><strong>启用申请审核</strong><small>沿用本群昵称和简介规则，未命中时由 JEV 复核。</small></span>
+      <span><strong>启用申请审核</strong><small>先匹配直接规则，选「直接＋JEV」时再复核未命中的资料。</small></span>
       <input v-model="draft.enabled" type="checkbox" :disabled="disabled" />
     </label>
-    <fieldset class="jr-checks" :disabled="disabled">
-      <legend>检查内容</legend>
-      <label class="jr-check"><input v-model="draft.check_nickname" type="checkbox" /><span>昵称</span></label>
-      <label class="jr-check"><input v-model="draft.check_bio" type="checkbox" /><span>个人简介（读取不到时跳过）</span></label>
-    </fieldset>
+    <CheckModes scene="joinreq" :draft="draft" :disabled="disabled" />
     <ul class="jr-rules">
       <li>判定违规：拒绝本次申请，申请人之后仍可再次申请。</li>
       <li>其他情况（含 JEV 超时、失败、无法判断）：不处理，留待管理员人工审批。</li>
@@ -63,10 +60,7 @@ const blocked = computed(() => typeUnsupported.value || missingInvite.value);
 .jr-toggle { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 50px; border-bottom: 1px solid #d6e2e9; cursor: pointer; }
 .jr-toggle strong, .jr-toggle small { display: block; }
 .jr-toggle small { color: #4b6076; font-size: 12px; }
-.jr-toggle input, .jr-check input { width: 21px; height: 21px; margin: 0; accent-color: #075d71; }
-.jr-checks { display: grid; gap: 4px; margin: 0; padding: 0; border: 0; }
-.jr-checks legend { padding: 0; margin-bottom: 4px; font-size: 14px; font-weight: 680; }
-.jr-check { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+.jr-toggle input { width: 21px; height: 21px; margin: 0; accent-color: #075d71; }
 .jr-rules { margin: 0; padding-left: 18px; font-size: 13px; color: #4b6076; }
 .jr-error { margin: 0; color: #9d332d; font-size: 13px; }
 .jr-warn { margin: 0; padding: 8px 10px; border: 1px solid #e6c98a; border-radius: 7px; background: #fff7e3; color: #6b4a00; font-size: 13px; }
