@@ -60,6 +60,9 @@ func (s *Service) IsPolling() bool {
 }
 
 func (s *Service) poll(ctx context.Context) {
+	menus := s.newMenuQueue(ctx)
+	defer s.pages.Clear()
+	defer menus.wg.Wait()
 	for ctx.Err() == nil {
 		updates, err := s.tg.GetUpdates(ctx, s.pollOffset, 25)
 		if ctx.Err() != nil {
@@ -77,7 +80,9 @@ func (s *Service) poll(ctx context.Context) {
 			if u.UpdateID >= s.pollOffset {
 				s.pollOffset = u.UpdateID + 1
 			}
-			s.HandleUpdate(ctx, u)
+			if !menus.offer(ctx, s, u) {
+				s.HandleUpdate(ctx, u)
+			}
 		}
 	}
 }

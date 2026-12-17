@@ -135,12 +135,19 @@ func (s *Service) PatchSettings(ctx context.Context, actor, chatID int64, p Sett
 		s.groupPermissionMu.Lock()
 		defer s.groupPermissionMu.Unlock()
 	}
-	return s.store.UpdateSettings(chatID, func(st *model.Settings) error {
+	result, err := s.store.UpdateSettings(chatID, func(st *model.Settings) error {
+		if err := checkMenuWrite(ctx, chatID, st); err != nil {
+			return err
+		}
 		if !controlAllowed(acc.Member, st.ControlAccess) {
 			return denied("当前控制权限不允许你配置机器人")
 		}
 		return applyPatch(st, p)
 	})
+	if a := actionOf(ctx); a != nil && err == nil {
+		a.saved = true
+	}
+	return result, err
 }
 
 // applyPatch validates p and applies it to st. It runs inside the store lock, so

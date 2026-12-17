@@ -40,6 +40,13 @@ func (s *Service) Access(ctx context.Context, userID, chatID int64, need string)
 	if !ok {
 		return Access{}, missing("聊天不存在")
 	}
+	a := actionOf(ctx)
+	if a != nil && a.user == userID && (need == "settings" || need == "view") {
+		if cached, ok := a.access[chatID]; ok && cached.Chat.Type == chat.Type {
+			cached.Chat = chat
+			return s.authorize(cached, need)
+		}
+	}
 	identity := s.botIdentity()
 	botMember, botErr := s.tg.GetChatMember(ctx, chatID, identity.ID)
 	if botErr != nil {
@@ -84,7 +91,14 @@ func (s *Service) Access(ctx context.Context, userID, chatID int64, need string)
 	}
 
 	acc := Access{Chat: chat, Bot: botMember, Member: member}
-	if need == "settings" && !controlAllowed(member, s.store.Settings(chatID).ControlAccess) {
+	if a != nil && a.user == userID && (need == "settings" || need == "view") {
+		a.access[chatID] = acc
+	}
+	return s.authorize(acc, need)
+}
+func (s *Service) authorize(acc Access, need string) (Access, error) {
+	chat, member, botMember := acc.Chat, acc.Member, acc.Bot
+	if need == "settings" && !controlAllowed(member, s.store.Settings(chat.ID).ControlAccess) {
 		return acc, denied("当前控制权限不允许你配置机器人")
 	}
 	if !botMember.IsManager() && need != "view" {

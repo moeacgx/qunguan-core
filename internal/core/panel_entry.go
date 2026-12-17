@@ -95,12 +95,18 @@ func (s *Service) refreshListFor(ctx context.Context, userID int64) {
 	if userID <= 0 || userID == s.botIdentity().ID {
 		return
 	}
+	lock := &s.menuLocks[uint64(userID)%uint64(len(s.menuLocks))]
+	lock.Lock()
+	defer lock.Unlock()
 	p, ok := s.store.Panel(userID)
 	if !ok || p.MessageID <= 0 || p.PrivateChatID != userID || p.SelectedChat != 0 || p.RuleStep != "" {
 		return
 	}
 	text, kb := s.renderList(userID, s.cachedVisible(userID))
-	_, _ = s.tg.EditMessageText(ctx, p.PrivateChatID, p.MessageID, text, kb)
+	page := s.prepareMenu(context.WithValue(ctx, menuKey{}, &menuAction{}), userID, 0, kb)
+	if _, err := s.tg.EditMessageText(ctx, p.PrivateChatID, p.MessageID, text, kb); err == nil {
+		s.publishMenu(userID, p.MessageID, page)
+	}
 }
 
 // refreshListsForChat refreshes the open lists of the people a change to this chat can

@@ -52,6 +52,8 @@ func rulesConflict() error {
 }
 
 type Service struct {
+	pages         sync.Map
+	menuLocks     [64]sync.Mutex
 	store         *store.Store
 	tg            tg.API
 	jev           jev.Judge

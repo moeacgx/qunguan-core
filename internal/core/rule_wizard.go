@@ -491,11 +491,13 @@ func (s *Service) presentRule(ctx context.Context, uid, privateID int64, mid int
 	// The step that waits for text gets a brand-new prompt message for every
 	// wizard. Telegram replies only carry a message ID, so a reply can only be
 	// matched to this wizard if no other wizard ever used the same message.
+	page := s.prepareMenu(ctx, uid, chatID, kb)
 	msg, err := s.tg.SendMessage(ctx, privateID, text, kb)
 	if err != nil {
 		s.endRuleIf(uid, sess)
 		return bad("无法发送提示消息，请重试")
 	}
+	s.publishMenu(uid, msg.MessageID, page)
 	return s.store.UpdatePanel(uid, func(p *model.Panel) error {
 		if p.RuleSession != sess || p.SelectedChat != chatID || p.MessageID != mid || p.RuleStep != "pattern" || !time.Now().Before(p.RuleExpiresAt) {
 			return bad("按钮已失效，请重新开始")
@@ -676,6 +678,9 @@ func (s *Service) commitWizard(ctx context.Context, uid, privateID int64, mid in
 			return nil
 		},
 		func(st *model.Settings) error {
+			if err := checkMenuWrite(ctx, chatID, st); err != nil {
+				return err
+			}
 			if !controlAllowed(acc.Member, st.ControlAccess) {
 				return denied("当前控制权限不允许你配置机器人")
 			}
@@ -690,6 +695,9 @@ func (s *Service) commitWizard(ctx context.Context, uid, privateID int64, mid in
 			st.ModerationRules = rules
 			return nil
 		})
+	if a := actionOf(ctx); a != nil && err == nil {
+		a.saved = true
+	}
 	if errors.Is(err, errRuleExpired) {
 		s.endRuleIf(uid, sess)
 		return err

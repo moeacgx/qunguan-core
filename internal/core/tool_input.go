@@ -63,10 +63,12 @@ func (s *Service) promptToolInput(ctx context.Context, userID, privateID, chatID
 			}
 		}
 	}
+	page := s.prepareMenu(ctx, userID, chatID, keyboard)
 	msg, err := s.tg.SendMessage(ctx, privateID, prompt+"\n发送 /start 取消。", keyboard)
 	if err != nil {
 		return bad("输入提示发送失败")
 	}
+	s.publishMenu(userID, msg.MessageID, page)
 	return s.store.UpdatePanel(userID, func(p *model.Panel) error {
 		if kind == "new-member-minutes" {
 			if p.SelectedChat != chatID || msg.MessageID <= 0 {

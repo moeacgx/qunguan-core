@@ -175,6 +175,7 @@ func (s *Service) showScreen(ctx context.Context, userID, privateChat int64, mes
 	if acc.Chat.IsChannel() && groupOnly(screen) {
 		return denied("频道没有这项群功能")
 	}
+	version := s.store.Settings(chatID).UpdatedAt
 	var text string
 	var kb *tg.InlineKeyboard
 	if screen == "rules" || screen == "penalties" {
@@ -187,6 +188,9 @@ func (s *Service) showScreen(ctx context.Context, userID, privateChat int64, mes
 		}
 	} else {
 		text, kb = s.renderScreen(acc, screen)
+	}
+	if a := actionOf(ctx); a != nil {
+		a.renderVersion = &version
 	}
 	if acc.ReadOnly {
 		if screen != "home" {
@@ -364,24 +368,28 @@ func panelHome(acc Access) (string, *tg.InlineKeyboard) {
 }
 
 func (s *Service) present(ctx context.Context, userID, privateChat int64, messageID int, text string, kb *tg.InlineKeyboard, selected int64) {
+	page := s.prepareMenu(ctx, userID, selected, kb)
 	if messageID > 0 {
 		_, err := s.tg.EditMessageText(ctx, privateChat, messageID, text, kb)
 		if err == nil || strings.Contains(strings.ToLower(err.Error()), "message is not modified") {
-			s.savePanelDisplay(userID, messageID, selected)
+			s.savePanelDisplay(ctx, userID, messageID, selected, page)
 			return
 		}
 	}
 	msg, err := s.tg.SendMessage(ctx, privateChat, text, kb)
 	if err != nil {
+		if a := actionOf(ctx); a != nil {
+			a.failed = true
+		}
 		return
 	}
-	s.savePanelDisplay(userID, msg.MessageID, selected)
+	s.savePanelDisplay(ctx, userID, msg.MessageID, selected, page)
 }
 
 // savePanelDisplay updates only the display fields (MessageID, SelectedChat) of the stored
 // panel, preserving all rule-editing state (RuleStep, RuleDraft, RuleActor, etc.).
-func (s *Service) savePanelDisplay(userID int64, messageID int, selected int64) {
-	_ = s.store.UpdatePanel(userID, func(p *model.Panel) error {
+func (s *Service) savePanelDisplay(ctx context.Context, userID int64, messageID int, selected int64, page *menuPage) {
+	err := s.store.UpdatePanel(userID, func(p *model.Panel) error {
 		if p.SelectedChat != selected {
 			p.RuleList = model.RuleListView{}
 			p.PenaltyOrigin = ""
@@ -390,6 +398,11 @@ func (s *Service) savePanelDisplay(userID int64, messageID int, selected int64) 
 		p.SelectedChat = selected
 		return nil
 	})
+	if err == nil {
+		s.publishMenu(userID, messageID, page)
+	} else if a := actionOf(ctx); a != nil {
+		a.failed = true
+	}
 }
 
 func parseChatID(s string) (int64, error) {

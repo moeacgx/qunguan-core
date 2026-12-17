@@ -458,6 +458,7 @@ func (a activityMenu) prompt(ctx context.Context, d activityDraft) error {
 	if !ok || prior.SelectedChat != a.id || (a.mid != 0 && a.mid != prior.MessageID) {
 		return errActivityChanged
 	}
+	page := a.service.prepareMenu(ctx, a.user, a.id, kb)
 	if a.mid == 0 {
 		msg, sendErr := a.service.tg.SendMessage(ctx, a.user, text, kb)
 		if sendErr != nil || msg.MessageID <= 0 {
@@ -469,6 +470,7 @@ func (a activityMenu) prompt(ctx context.Context, d activityDraft) error {
 			return bad("面板已过期，请重新打开")
 		}
 	}
+	a.service.publishMenu(a.user, a.mid, page)
 	return a.service.store.UpdatePanel(a.user, func(p *model.Panel) error {
 		if p.SelectedChat != a.id || p.MessageID != prior.MessageID || p.PrivateChatID != a.user || p.ToolExpected != prior.ToolExpected {
 			return errActivityChanged
