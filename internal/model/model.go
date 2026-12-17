@@ -189,27 +189,28 @@ type JoinRequestScreening struct {
 }
 
 type Settings struct {
-	StatisticsEnabled   bool             `json:"statistics_enabled"`
-	ControlAccess       string           `json:"control_access"`
-	JEVModel            string           `json:"jev_model,omitempty"`
-	ChatID              int64            `json:"chat_id"`
-	WelcomeEnabled      bool             `json:"welcome_enabled"`
-	WelcomeText         string           `json:"welcome_text"`
-	VerifyEnabled       bool             `json:"verify_enabled"`
-	VerifyType          string           `json:"verify_type"`
-	VerifyTimeoutSec    int              `json:"verify_timeout_sec"`
-	VerifyFailAction    string           `json:"verify_fail_action"`
-	QAQuestion          string           `json:"qa_question"`
-	QAAnswers           []string         `json:"qa_answers"`
-	KeywordEnabled      bool             `json:"keyword_enabled"`
-	Keywords            []string         `json:"keywords"`
-	AdEnabled           bool             `json:"ad_enabled"`
-	NicknameEnabled     bool             `json:"nickname_enabled"`
-	BioEnabled          bool             `json:"bio_enabled"`
-	RequireAvatar       bool             `json:"require_avatar"`
-	RequireUsername     bool             `json:"require_username"`
-	MessageCheckEnabled bool             `json:"message_check_enabled"`
-	ModerationRules     []ModerationRule `json:"moderation_rules"`
+	MemberStatisticsEnabled bool             `json:"member_statistics_enabled"`
+	StatisticsEnabled       bool             `json:"statistics_enabled"`
+	ControlAccess           string           `json:"control_access"`
+	JEVModel                string           `json:"jev_model,omitempty"`
+	ChatID                  int64            `json:"chat_id"`
+	WelcomeEnabled          bool             `json:"welcome_enabled"`
+	WelcomeText             string           `json:"welcome_text"`
+	VerifyEnabled           bool             `json:"verify_enabled"`
+	VerifyType              string           `json:"verify_type"`
+	VerifyTimeoutSec        int              `json:"verify_timeout_sec"`
+	VerifyFailAction        string           `json:"verify_fail_action"`
+	QAQuestion              string           `json:"qa_question"`
+	QAAnswers               []string         `json:"qa_answers"`
+	KeywordEnabled          bool             `json:"keyword_enabled"`
+	Keywords                []string         `json:"keywords"`
+	AdEnabled               bool             `json:"ad_enabled"`
+	NicknameEnabled         bool             `json:"nickname_enabled"`
+	BioEnabled              bool             `json:"bio_enabled"`
+	RequireAvatar           bool             `json:"require_avatar"`
+	RequireUsername         bool             `json:"require_username"`
+	MessageCheckEnabled     bool             `json:"message_check_enabled"`
+	ModerationRules         []ModerationRule `json:"moderation_rules"`
 	// Penalties holds only the explicitly set kinds. Old state files have none.
 	Penalties            map[string]Penalty   `json:"penalties"`
 	JoinRequestScreening JoinRequestScreening `json:"join_request_screening"`

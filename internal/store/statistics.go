@@ -98,3 +98,40 @@ func (s *Store) Statistics(chatID int64) model.ChatStatistics {
 	}
 	return model.ChatStatistics{}
 }
+
+func (s *Store) HasMemberSample(chatID int64, day string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	data := s.st.Statistics[chatID]
+	return data != nil && data.Days[day] != nil && data.Days[day].MemberCount != nil
+}
+
+func (s *Store) RecordMemberSample(chatID int64, count int, at time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	settings := s.st.Settings[chatID]
+	if settings == nil || !settings.MemberStatisticsEnabled || count < 0 {
+		return nil
+	}
+	zone := time.FixedZone("Asia/Shanghai", 8*60*60)
+	day := at.In(zone).Format("2006-01-02")
+	prev := s.st.Statistics[chatID]
+	cur := copyStatisticsDay(prev, day)
+	d := cur.Days[day]
+	if d.MemberCount != nil {
+		return nil
+	}
+	d.MemberCount, d.MemberSampleAt = &count, at.UTC()
+	cutoff := at.In(zone).AddDate(0, 0, -92).Format("2006-01-02")
+	for date := range cur.Days {
+		if date < cutoff {
+			delete(cur.Days, date)
+		}
+	}
+	s.st.Statistics[chatID] = cur
+	if err := s.persist(); err != nil {
+		s.st.Statistics[chatID] = prev
+		return err
+	}
+	return nil
+}

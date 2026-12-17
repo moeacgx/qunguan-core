@@ -11,28 +11,30 @@ import (
 )
 
 type SettingsPatch struct {
-	StatisticsEnabled         *bool
-	ExpectedStatisticsEnabled *bool
-	ControlAccess             *string
-	ExpectedControlAccess     *string
-	JEVModel                  *string
-	WelcomeEnabled            *bool
-	WelcomeText               *string
-	VerifyEnabled             *bool
-	VerifyType                *string
-	VerifyTimeoutSec          *int
-	VerifyFailAction          *string
-	QAQuestion                *string
-	QAAnswers                 *[]string
-	KeywordEnabled            *bool
-	Keywords                  *[]string
-	AdEnabled                 *bool
-	NicknameEnabled           *bool
-	BioEnabled                *bool
-	RequireAvatar             *bool
-	RequireUsername           *bool
-	MessageCheckEnabled       *bool
-	ModerationRules           *[]model.ModerationRule
+	MemberStatisticsEnabled         *bool
+	ExpectedMemberStatisticsEnabled *bool
+	StatisticsEnabled               *bool
+	ExpectedStatisticsEnabled       *bool
+	ControlAccess                   *string
+	ExpectedControlAccess           *string
+	JEVModel                        *string
+	WelcomeEnabled                  *bool
+	WelcomeText                     *string
+	VerifyEnabled                   *bool
+	VerifyType                      *string
+	VerifyTimeoutSec                *int
+	VerifyFailAction                *string
+	QAQuestion                      *string
+	QAAnswers                       *[]string
+	KeywordEnabled                  *bool
+	Keywords                        *[]string
+	AdEnabled                       *bool
+	NicknameEnabled                 *bool
+	BioEnabled                      *bool
+	RequireAvatar                   *bool
+	RequireUsername                 *bool
+	MessageCheckEnabled             *bool
+	ModerationRules                 *[]model.ModerationRule
 	// ExpectedModerationRules is the snapshot of the rules the caller read and
 	// based ModerationRules on. It is required whenever ModerationRules is set.
 	ExpectedModerationRules *[]model.ModerationRule
@@ -56,7 +58,7 @@ func sameRules(a, b []model.ModerationRule) bool {
 }
 
 func (p SettingsPatch) groupOnly() bool {
-	return p.StatisticsEnabled != nil || p.ControlAccess != nil || p.ModerationRules != nil || p.JEVModel != nil || p.WelcomeEnabled != nil || p.WelcomeText != nil || p.VerifyEnabled != nil ||
+	return p.MemberStatisticsEnabled != nil || p.StatisticsEnabled != nil || p.ControlAccess != nil || p.ModerationRules != nil || p.JEVModel != nil || p.WelcomeEnabled != nil || p.WelcomeText != nil || p.VerifyEnabled != nil ||
 		p.VerifyType != nil || p.VerifyTimeoutSec != nil || p.VerifyFailAction != nil ||
 		p.QAQuestion != nil || p.QAAnswers != nil || p.NicknameEnabled != nil ||
 		p.BioEnabled != nil || p.MessageCheckEnabled != nil || p.RequireAvatar != nil ||
@@ -95,6 +97,12 @@ func (s *Service) PatchSettings(ctx context.Context, actor, chatID int64, p Sett
 // applyPatch validates p and applies it to st. It runs inside the store lock, so
 // fields the patch does not mention keep whatever a concurrent writer saved.
 func applyPatch(st *model.Settings, p SettingsPatch) error {
+	if p.MemberStatisticsEnabled != nil {
+		if p.ExpectedMemberStatisticsEnabled == nil || *p.ExpectedMemberStatisticsEnabled != st.MemberStatisticsEnabled {
+			return settingsConflict()
+		}
+		st.MemberStatisticsEnabled = *p.MemberStatisticsEnabled
+	}
 	if p.StatisticsEnabled != nil {
 		if p.ExpectedStatisticsEnabled == nil || *p.ExpectedStatisticsEnabled != st.StatisticsEnabled {
 			return settingsConflict()

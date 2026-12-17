@@ -99,7 +99,8 @@ func (s *Service) StartExpire(ctx context.Context) {
 	s.expireCancel = cancel
 
 	// Start expire goroutine
-	go s.expireLoop(expireCtx)
+	go runMaintenance(expireCtx, time.Second, s.Expire)
+	go runMaintenance(expireCtx, time.Minute, s.maintainGroups)
 	slog.Info("expire consumer started")
 }
 
@@ -122,15 +123,19 @@ func (s *Service) IsExpireRunning() bool {
 	return s.expireCancel != nil
 }
 
-func (s *Service) expireLoop(ctx context.Context) {
-	ticker := time.NewTicker(time.Second)
+// 各类任务单独计时，群权限、人数查询与提醒删除不会阻塞验证超时处理。
+func runMaintenance(ctx context.Context, interval time.Duration, work func(context.Context)) {
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
+	if ctx.Err() == nil {
+		work(ctx)
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			s.Expire(ctx)
+			work(ctx)
 		}
 	}
 }

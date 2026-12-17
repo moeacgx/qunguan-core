@@ -66,9 +66,10 @@ type Service struct {
 	simSignSecret string
 	fixtures      []config.Fixture
 
-	muteMu sync.Mutex
-	mu     sync.Mutex
-	joins  map[string]time.Time
+	muteMu        sync.Mutex
+	maintenanceMu sync.Mutex
+	mu            sync.Mutex
+	joins         map[string]time.Time
 	// jrSeen remembers join requests already handled (guarded by mu), so a repeated
 	// update of the same request does nothing twice. Created on first use.
 	jrSeen       map[string]time.Time

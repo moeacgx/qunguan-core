@@ -4,10 +4,12 @@ import "time"
 
 // 统计仅保存计数，不保存成员的发言正文。
 type DailyStatistics struct {
-	Messages map[int64]int `json:"messages"`
-	Invites  map[int64]int `json:"invites"`
-	Joined   int           `json:"joined"`
-	Left     int           `json:"left"`
+	MemberCount    *int          `json:"member_count,omitempty"`
+	MemberSampleAt time.Time     `json:"member_sample_at,omitempty"`
+	Messages       map[int64]int `json:"messages"`
+	Invites        map[int64]int `json:"invites"`
+	Joined         int           `json:"joined"`
+	Left           int           `json:"left"`
 }
 
 type ChatStatistics struct {

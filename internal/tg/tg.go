@@ -322,6 +322,21 @@ type ProfilePhotoAPI interface {
 	HasProfilePhoto(ctx context.Context, userID int64) (bool, error)
 }
 
+type MemberCountAPI interface {
+	GetChatMemberCount(ctx context.Context, chatID int64) (int, error)
+}
+
+func (c *Client) GetChatMemberCount(ctx context.Context, chatID int64) (int, error) {
+	var count *int
+	if err := c.call(ctx, "getChatMemberCount", map[string]any{"chat_id": chatID}, &count); err != nil {
+		return 0, err
+	}
+	if count == nil || *count < 0 {
+		return 0, &clientError{Method: "getChatMemberCount", Category: "response_payload"}
+	}
+	return *count, nil
+}
+
 func (c *Client) HasProfilePhoto(ctx context.Context, userID int64) (bool, error) {
 	var result struct {
 		Count *int `json:"total_count"`
