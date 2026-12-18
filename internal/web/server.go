@@ -28,6 +28,7 @@ type Server struct {
 func New(svc *core.Service, local bool, owner int64) http.Handler {
 	s := &Server{svc: svc, local: local, owner: owner}
 	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/revive", s.revive)
 	mux.HandleFunc("GET /api/auth/config", s.config)
 	mux.HandleFunc("GET /api/auth/owner-status", s.ownerStatus)
 	mux.HandleFunc("POST /api/auth/initial-setup", s.initialSetup)
@@ -712,4 +713,19 @@ func getClientIP(r *http.Request) string {
 		return r.RemoteAddr
 	}
 	return host
+}
+
+func (s *Server) revive(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	var input core.RevivalInput
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 24576)).Decode(&input); err != nil {
+		writeErr(w, coreBad("无效的挑战请求"))
+		return
+	}
+	result, err := s.svc.Revival(r.Context(), input)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
 }

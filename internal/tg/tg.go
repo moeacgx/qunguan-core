@@ -86,7 +86,13 @@ func (m ChatMember) IsManager() bool {
 }
 
 type Message struct {
-	ForwardOrigin *struct {
+	LeftChatMember  *User      `json:"left_chat_member,omitempty"`
+	BoostAdded      *struct{}  `json:"boost_added,omitempty"`
+	PinnedMessage   *struct{}  `json:"pinned_message,omitempty"`
+	NewChatPhoto    []struct{} `json:"new_chat_photo,omitempty"`
+	DeleteChatPhoto bool       `json:"delete_chat_photo,omitempty"`
+	NewChatTitle    string     `json:"new_chat_title,omitempty"`
+	ForwardOrigin   *struct {
 		Type string `json:"type"`
 	} `json:"forward_origin"`
 	ExternalReply    *struct{}       `json:"external_reply"`
@@ -131,10 +137,15 @@ type MessageEntity struct {
 	Length int    `json:"length"`
 }
 
+type WebAppInfo struct {
+	URL string `json:"url"`
+}
+
 type InlineButton struct {
-	Text         string `json:"text"`
-	CallbackData string `json:"callback_data,omitempty"`
-	URL          string `json:"url,omitempty"`
+	WebApp       *WebAppInfo `json:"web_app,omitempty"`
+	Text         string      `json:"text"`
+	CallbackData string      `json:"callback_data,omitempty"`
+	URL          string      `json:"url,omitempty"`
 }
 
 type InlineKeyboard struct {
@@ -545,3 +556,7 @@ func (c *Client) GetUpdates(ctx context.Context, offset int64, timeoutSec int) (
 
 var _ API = (*Client)(nil)
 var _ JoinRequestAPI = (*Client)(nil)
+
+func (c *Client) ApproveChatJoinRequest(ctx context.Context, chatID, userID int64) error {
+	return c.call(ctx, "approveChatJoinRequest", map[string]any{"chat_id": chatID, "user_id": userID}, nil)
+}

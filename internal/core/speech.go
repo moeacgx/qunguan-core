@@ -81,10 +81,7 @@ func (s *Service) sendModerationNotice(ctx context.Context, chatID int64, text s
 		return false
 	}
 	if deleteSec > 0 {
-		task := model.MessageDeletion{ChatID: chatID, MessageID: msg.MessageID, DueAt: time.Now().Add(time.Duration(deleteSec) * time.Second)}
-		if err := s.store.PutMessageDeletion(task); err != nil {
-			s.modlog(chatID, 0, "notice", "schedule_failed", "提醒已发送，自动删除任务保存失败")
-		}
+		s.scheduleCleanup(chatID, msg.MessageID, deleteSec)
 	}
 	return true
 }
@@ -155,7 +152,7 @@ func renderSpeech(head, id string, st model.Settings, back tg.InlineButton) (str
 		toggleRow(id, "必须有用户名", "username", st.RequireUsername),
 		row(btn(mark(checks.RequireChannel != 0, "📢 订阅频道"), prefix+"channel:input"+suffix), rulesButton(id, "speech")),
 		row(btn("⏱ 发言限速", "nav:"+id+":rate-limit"), penaltiesButton(id, "speech")),
-		row(btn("♻️ 提醒时长", prefix+"delete:input"+suffix)),
+		row(btn("♻️ 删除提醒", prefix+"delete:input"+suffix)),
 		row(back),
 	)
 }

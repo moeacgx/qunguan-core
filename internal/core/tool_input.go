@@ -37,6 +37,11 @@ func (s *Service) promptToolInput(ctx context.Context, userID, privateID, chatID
 		"rate-limit-reminder": "输入提醒保留时长（0–86400 秒），0 表示一直保留。",
 		"new-member-minutes":  "输入新成员禁言时长（0–40000 分钟）。\n输入 0 表示永久禁言。",
 	}[kind]
+	if strings.HasPrefix(kind, "cleanup-") {
+		label := cleanupNames[strings.TrimPrefix(kind, "cleanup-")]
+		seconds, _ := strconv.Atoi(expected)
+		prompt = "♻️ " + label + " · " + reminderText(seconds) + "。输入 0 至 86400 秒，0 表示一直保留。"
+	}
 	if prompt == "" {
 		return bad("未知输入类型")
 	}
@@ -91,7 +96,7 @@ func (s *Service) handleToolInput(ctx context.Context, m *tg.Message) bool {
 	if m.Chat.ID != m.From.ID || trim(m.Text) == "" || strings.HasPrefix(trim(m.Text), "/") || !ok || p.ToolKind == "" {
 		return false
 	}
-	if m.ReplyToMessage == nil && p.ToolKind != "new-member-minutes" {
+	if m.ReplyToMessage == nil && p.ToolKind != "new-member-minutes" && (!strings.HasPrefix(p.ToolKind, "cleanup-") || m.MessageID <= p.ToolPromptID) {
 		return false
 	}
 	if m.ReplyToMessage != nil && m.ReplyToMessage.MessageID != p.ToolPromptID {
@@ -120,6 +125,15 @@ func (s *Service) handleToolInput(ctx context.Context, m *tg.Message) bool {
 }
 
 func toolPatch(p model.Panel, input string) (string, SettingsPatch, error) {
+	if strings.HasPrefix(p.ToolKind, "cleanup-") {
+		n, err := strconv.Atoi(input)
+		prev, prevErr := strconv.Atoi(p.ToolExpected)
+		if err != nil || prevErr != nil || n < 0 || n > 86400 {
+			return "", SettingsPatch{}, bad("请输入 0 至 86400 的整数秒")
+		}
+		change := cleanupChange{key: strings.TrimPrefix(p.ToolKind, "cleanup-"), from: prev, to: n}
+		return "cleanup", SettingsPatch{CleanupChange: &change}, nil
+	}
 	if strings.HasPrefix(p.ToolKind, "spam-") {
 		return spamInput(p, input)
 	}

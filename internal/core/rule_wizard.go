@@ -71,12 +71,25 @@ func ruleKindLabel(k string) string {
 		return "关键词"
 	case "domain":
 		return "域名"
+	case "prompt":
+		return "AI 提示词"
 	}
 	return k
 }
 
 func ruleScopeLabel(sc string) string {
+	if strings.Contains(sc, ",") {
+		parts := strings.Split(sc, ",")
+		for i, part := range parts {
+			parts[i] = ruleScopeLabel(part)
+		}
+		return strings.Join(parts, "＋")
+	}
 	switch sc {
+	case "all":
+		return "全部"
+	case "":
+		return "请选择"
 	case "message":
 		return "消息"
 	case "nickname":
@@ -88,7 +101,7 @@ func ruleScopeLabel(sc string) string {
 }
 
 func ruleActionLabel(r model.ModerationRule) string {
-	if r.Mode == "review" {
+	if r.Mode == "review" && r.Kind != "prompt" {
 		return "JEV 复核"
 	}
 	switch r.Action {
@@ -103,6 +116,8 @@ func ruleActionLabel(r model.ModerationRule) string {
 		return "禁言"
 	case "kick":
 		return "踢出"
+	case "ban":
+		return "封禁"
 	}
 	return r.Action
 }
@@ -178,16 +193,12 @@ func (s *Service) ruleMenu(uid, chatID int64, screen, args string, st model.Sett
 	return text, kb, nil
 }
 
-var ruleScopes = []string{"message", "nickname", "bio"}
+var ruleScopes = model.RuleScopes()
 
 func renderRulesScreen(id string, st model.Settings, view model.RuleListView) (string, *tg.InlineKeyboard) {
-	var rules []model.ModerationRule
+	rules := st.ModerationRules
 	enabled := 0
-	for _, r := range st.ModerationRules {
-		if view.Scope != "all" && view.Scope != r.Scope {
-			continue
-		}
-		rules = append(rules, r)
+	for _, r := range rules {
 		if !r.Disabled {
 			enabled++
 		}
@@ -197,23 +208,18 @@ func renderRulesScreen(id string, st model.Settings, view model.RuleListView) (s
 	link := func(scope string, page int) string {
 		return fmt.Sprintf("nav:%s:rules:%s:%s:%d", id, view.Origin, scope, page)
 	}
-	filters := row(btn(mark(view.Scope == "all", "全部"), link("all", 0)))
-	for _, scope := range ruleScopes {
-		filters = append(filters, btn(mark(view.Scope == scope, ruleScopeLabel(scope)), link(scope, 0)))
-	}
-	scope := view.Scope
-	if scope == "all" {
-		scope = "message"
-	}
-	kb := keyboard(filters, row(btn("➕ 新增规则", "mr:add:"+id+":"+scope)))
-	body := fmt.Sprintf("<b>%s</b>\n\n为关键词或域名选择检查范围和处理方式。点击已有规则可修改。\n首条直接命中优先。仅「直接＋JEV」在未直接命中时复核。\n\n共 %d 条 · 已启用 %d 条 · 第 %d/%d 页", panelScreens["rules"], len(rules), enabled, page+1, last+1)
+	kb := keyboard(row(btn("➕ 关键词", "mr:add:"+id+":keyword"), btn("➕ 域名", "mr:add:"+id+":domain")), row(btn("🤖 新增 AI 提示词", "mr:add:"+id+":prompt")))
+	body := fmt.Sprintf("<b>%s</b>\n\n每条规则单独选择应用范围。直接命中优先，AI 提示词在启用 JEV 的项目中判断。\n\n共 %d 条 · 已启用 %d 条 · 第 %d/%d 页", panelScreens["rules"], len(rules), enabled, page+1, last+1)
 	for _, r := range rules[page*ruleListLimit : min(len(rules), (page+1)*ruleListLimit)] {
 		status, action := "✅", ruleActionLabel(r)
 		if r.Disabled {
 			status, action = "⏸️", "已停用"
 		}
 		pattern := strings.Join(strings.Fields(r.Pattern), " ")
-		label := fmt.Sprintf("%s %s · %s · %s", status, clip(pattern, 14), ruleScopeLabel(r.Scope), action)
+		if r.Kind == "prompt" {
+			pattern = "🤖 " + pattern
+		}
+		label := fmt.Sprintf("%s %s · %s · %s", status, ruleScopeLabel(r.Scope), clip(pattern, 12), action)
 		kb.InlineKeyboard = append(kb.InlineKeyboard, row(btn(label, "mr:v:"+id+":"+r.ID)))
 	}
 	var pages []tg.InlineButton
@@ -243,11 +249,26 @@ func (s *Service) chatTitle(chatID int64) string {
 }
 
 func ruleEffect(st model.Settings, r model.ModerationRule) string {
+	if r.Scope == "" {
+		return "请至少选择一个应用范围。"
+	}
 	if r.Disabled {
 		return "已停用，所有流程都会跳过这条规则。"
 	}
 	if r.Scope != "message" && r.Action == "delete" {
 		return "旧动作不适用于资料，请编辑后重新选择。"
+	}
+	if r.Scope == "all" || strings.Contains(r.Scope, ",") {
+		var lines []string
+		for _, scope := range ruleScopes {
+			if !r.AppliesTo(scope) {
+				continue
+			}
+			one := r
+			one.Scope = scope
+			lines = append(lines, ruleScopeLabel(scope)+" · "+ruleEffect(st, one))
+		}
+		return strings.Join(lines, "\n")
 	}
 	review := r.Mode == "review"
 	var locations []string
@@ -289,7 +310,7 @@ func ruleEffect(st model.Settings, r model.ModerationRule) string {
 	if appliesToRequest {
 		text += "\n申请审核仅拒绝本次明确违规的申请。"
 	}
-	if p := penaltyOf(st, r.Scope); p != nil && (len(locations) > 1 || !appliesToRequest) {
+	if p := penaltyOf(st, r.Scope); !r.OwnAction && p != nil && (len(locations) > 1 || !appliesToRequest) {
 		text += "\n群内违规按已设处罚处理 · " + penaltyText(p)
 	}
 	return text
@@ -298,7 +319,7 @@ func ruleEffect(st model.Settings, r model.ModerationRule) string {
 func ruleSummary(st model.Settings, r model.ModerationRule) string {
 	action := ruleActionLabel(r)
 	if action == "" {
-		action = "请选择处理方式，删除消息仅适用于消息"
+		action = "请选择处理方式"
 	}
 	return "<b>内容：</b>" + esc(r.Pattern) + " · " + ruleKindLabel(r.Kind) + "\n<b>应用于：</b>" + ruleScopeLabel(r.Scope) + "\n<b>处理：</b>" + action + "\n\n" + ruleEffect(st, r)
 }
@@ -318,10 +339,14 @@ func (s *Service) ruleWizardView(p model.Panel) (string, *tg.InlineKeyboard) {
 	}
 	switch p.RuleStep {
 	case "pattern":
-		if d.Pattern != "" {
-			return head + "当前内容 · " + esc(d.Pattern) + "\n请回复这条消息，输入新的关键词或域名。", oneEach(btn("保持当前内容", key("keep")), cancel)
+		message := "请发送" + ruleKindLabel(d.Kind) + "（1 至 " + strconv.Itoa(patternLimit(d.Kind)) + " 字）。"
+		if d.Kind == "prompt" {
+			message += "\n例如，拦截诱导私聊的投资广告，放过反诈提醒。"
 		}
-		return head + "请回复这条消息，输入关键词或域名（1 至 128 字）。", oneEach(cancel)
+		if d.Pattern != "" {
+			return head + "当前内容 · " + esc(d.Pattern) + "\n" + message, oneEach(btn("保持当前内容", key("keep")), cancel)
+		}
+		return head + message, oneEach(cancel)
 	case "confirm":
 		return head + "<b>确认规则</b>\n" + ruleSummary(st, *d), oneEach(btn("✅ 确认保存", key("confirm")), btn("继续修改", key("back")), cancel)
 	case "editor":
@@ -329,23 +354,25 @@ func (s *Service) ruleWizardView(p model.Panel) (string, *tg.InlineKeyboard) {
 		if p.RuleOp == "edit" {
 			title = "编辑规则"
 		}
-		scopes := row(rowLabel(id, "应用于"))
+		scopes := row(btn(mark(d.Scope == "all", "全部"), key("ms")+":all"))
 		for _, scope := range ruleScopes {
-			scopes = append(scopes, btn(mark(d.Scope == scope, ruleScopeLabel(scope)), key("ms")+":"+scope))
+			scopes = append(scopes, btn(mark(d.AppliesTo(scope), ruleScopeLabel(scope)), key("ms")+":"+scope))
 		}
 		action := func(value, label string) tg.InlineButton {
 			selected := d.Action == value || value == "review" && d.Mode == "review"
 			return btn(mark(selected, label), key("ma")+":"+value)
 		}
-		penalties := row(action("mute", "禁言"), action("kick", "踢出"))
+		penalties := row(action("mute", "禁言"), action("kick", "踢出"), action("ban", "封禁"))
 		if d.Scope == "message" {
 			penalties = append(penalties, action("delete", "删除消息"))
 		}
-		return head + "<b>" + title + "</b>\n" + ruleSummary(st, *d), keyboard(
-			row(btn("✏️ 修改内容", key("pattern"))),
-			row(rowLabel(id, "类型"), btn(mark(d.Kind == "keyword", "关键词"), key("mk")+":keyword"), btn(mark(d.Kind == "domain", "域名"), key("mk")+":domain")),
-			scopes, row(action("allow", "明确放行"), action("review", "JEV 复核")), penalties,
-			row(btn("下一步 · 核对规则", key("next"))), row(cancel))
+		kb := keyboard(row(btn("✏️ 修改内容", key("pattern"))),
+			row(btn(mark(d.Kind == "keyword", "关键词"), key("mk")+":keyword"), btn(mark(d.Kind == "domain", "域名"), key("mk")+":domain"), btn(mark(d.Kind == "prompt", "AI 提示词"), key("mk")+":prompt")), scopes)
+		if d.Kind != "prompt" {
+			kb.InlineKeyboard = append(kb.InlineKeyboard, row(action("allow", "明确放行"), action("review", "JEV 复核")))
+		}
+		kb.InlineKeyboard = append(kb.InlineKeyboard, penalties, row(btn("下一步 · 核对规则", key("next"))), row(cancel))
+		return head + "<b>" + title + "</b>\n" + ruleSummary(st, *d), kb
 	}
 	return head + "编辑已过期，请重新打开。", oneEach(btn("🔙 返回", "nav:"+id+":rules"))
 }
@@ -452,10 +479,13 @@ func (s *Service) startRule(ctx context.Context, uid, privateID int64, mid int, 
 		if len(rules) >= maxModerationRules {
 			return bad("规则数量已达上限")
 		}
-		if !validRuleChoice(ruleID, ruleScopes...) {
-			return bad("请从对应功能打开规则列表")
+		if !validRuleChoice(ruleID, "keyword", "domain", "prompt") {
+			return bad("请重新打开规则列表")
 		}
-		draft = &model.ModerationRule{Scope: ruleID, Kind: "keyword", Mode: "review"}
+		draft = &model.ModerationRule{Scope: "message", Kind: ruleID, Mode: "direct", OwnAction: true}
+		if ruleID == "prompt" {
+			draft.Mode = "review"
+		}
 		ruleID = ""
 	default:
 		i, ok := findRule(rules, ruleID)
@@ -599,28 +629,40 @@ func (s *Service) ruleStep(ctx context.Context, uid, privateID int64, mid int, c
 				p.RulePromptID = 0
 				p.RuleSession = newRuleSession()
 			case "mk":
-				if !validRuleChoice(val, "keyword", "domain") {
+				if !validRuleChoice(val, "keyword", "domain", "prompt") {
 					return bad("不支持的规则类型")
 				}
-				d.Kind = val
+				if d.Kind != val {
+					d.Kind = val
+					d.Mode, d.Action, d.OwnAction = "direct", "", true
+					if val == "prompt" {
+						d.Mode = "review"
+					}
+				}
 			case "ms":
-				if !validRuleChoice(val, ruleScopes...) {
+				if val != "all" && !validRuleChoice(val, ruleScopes...) {
 					return bad("不支持的应用范围")
 				}
-				d.Scope = val
-				if val != "message" && d.Action == "delete" {
+				d.Scope = d.WithScopeToggled(val)
+				if d.Scope != "message" && d.Action == "delete" {
 					d.Action = ""
 				}
 			case "ma":
-				if !validRuleChoice(val, "delete", "mute", "kick", "allow", "review") || val == "delete" && d.Scope != "message" {
+				if d.Kind == "prompt" && (val == "allow" || val == "review") || !validRuleChoice(val, "delete", "mute", "kick", "ban", "allow", "review") || val == "delete" && d.Scope != "message" {
 					return bad("不支持的处理动作")
 				}
-				d.Mode, d.Action = "direct", val
+				d.Mode, d.Action, d.OwnAction = "direct", val, true
+				if d.Kind == "prompt" {
+					d.Mode = "review"
+				}
 				if val == "review" {
-					d.Mode, d.Action = "review", ""
+					d.Mode, d.Action, d.OwnAction = "review", "", false
 				}
 			case "next":
-				if d.Action == "" && d.Mode != "review" || d.Action == "delete" && d.Scope != "message" {
+				if d.Scope == "" {
+					return bad("请至少选一个应用范围")
+				}
+				if d.Action == "" && (d.Mode != "review" || d.Kind == "prompt") || d.Action == "delete" && d.Scope != "message" {
 					return bad("请先为当前范围选择处理方式")
 				}
 				p.RuleStep = "confirm"
@@ -765,12 +807,10 @@ func applyRuleChange(rules []model.ModerationRule, op, ruleID string, final mode
 	return nil, bad("未知规则操作")
 }
 
-// handlePrivateRule takes the reply that carries a rule's text. It only reacts
-// to a reply to the wizard's own panel message, in the "pattern" step, inside
-// the draft's lifetime. Anything else falls through to the normal private flow.
+// 接受当前草稿提示之后的私聊文字。显式回复必须指向本次提示，旧消息不能串到新草稿。
 func (s *Service) handlePrivateRule(ctx context.Context, m *tg.Message) bool {
 	reply := m.ReplyToMessage
-	if reply == nil || reply.MessageID <= 0 || reply.From == nil || reply.From.ID != s.botIdentity().ID {
+	if reply != nil && (reply.MessageID <= 0 || reply.From == nil || reply.From.ID != s.botIdentity().ID) {
 		return false
 	}
 	if _, _, isCmd := parseCommand(m.Text); isCmd {
@@ -778,20 +818,17 @@ func (s *Service) handlePrivateRule(ctx context.Context, m *tg.Message) bool {
 	}
 	uid := m.From.ID
 	panel, found := s.store.Panel(uid)
-	// The reply must answer the prompt of the wizard that is open now: a
-	// message of ours, in this user's own private chat, that is the prompt this
-	// wizard sent. Replies to anything older never match.
 	if !found || panel.RuleSession == "" || panel.RuleStep != "pattern" || panel.RulePromptID == 0 ||
-		reply.MessageID != panel.RulePromptID || panel.MessageID != panel.RulePromptID || panel.SelectedChat != panel.RuleChat || m.Chat.ID != uid || panel.PrivateChatID != uid ||
-		(reply.Chat.ID != 0 && reply.Chat.ID != m.Chat.ID) {
+		panel.MessageID != panel.RulePromptID || panel.SelectedChat != panel.RuleChat || m.Chat.ID != uid || panel.PrivateChatID != uid ||
+		(reply != nil && (reply.MessageID != panel.RulePromptID || reply.Chat.ID != 0 && reply.Chat.ID != m.Chat.ID)) || (reply == nil && m.MessageID <= panel.RulePromptID) {
 		return false
 	}
 	text := strings.TrimSpace(m.Text)
 	if text == "" {
-		_, _ = s.tg.SendMessage(ctx, m.Chat.ID, "请回复文字，输入规则的词或域名。", nil)
+		_, _ = s.tg.SendMessage(ctx, m.Chat.ID, "请回复文字，输入规则内容。", nil)
 		return true
 	}
-	if utf8.RuneCountInString(text) > maxRulePatternRunes {
+	if panel.RuleDraft == nil || utf8.RuneCountInString(text) > patternLimit(panel.RuleDraft.Kind) {
 		_, _ = s.tg.SendMessage(ctx, m.Chat.ID, "规则内容太长，请缩短后再回复。", nil)
 		return true
 	}
@@ -809,7 +846,7 @@ func (s *Service) handlePrivateRule(ctx context.Context, m *tg.Message) bool {
 	)
 	err := s.store.UpdatePanel(uid, func(p *model.Panel) error {
 		if p.RuleSession != panel.RuleSession || p.RuleStep != "pattern" || p.RuleDraft == nil ||
-			p.RuleChat != chatID || p.SelectedChat != chatID || p.MessageID != panel.MessageID || p.RulePromptID != reply.MessageID ||
+			p.RuleChat != chatID || p.SelectedChat != chatID || p.MessageID != panel.MessageID || p.RulePromptID != panel.RulePromptID ||
 			p.PrivateChatID != uid {
 			return bad("规则编辑已结束，请重新开始")
 		}

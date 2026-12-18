@@ -52,6 +52,9 @@ func rulesConflict() error {
 }
 
 type Service struct {
+	approvals     map[string]approval
+	revivalMu     sync.Mutex
+	games         map[string]*revivalGame
 	pages         sync.Map
 	menuLocks     [64]sync.Mutex
 	store         *store.Store

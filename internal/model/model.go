@@ -115,13 +115,14 @@ func (a Admin) IsManager() bool {
 }
 
 type ModerationRule struct {
-	Disabled bool   `json:"disabled,omitempty"` // 旧数据省略时规则生效
-	ID       string `json:"id"`
-	Kind     string `json:"kind"`    // "keyword" or "domain"
-	Pattern  string `json:"pattern"` // text pattern or domain name
-	Scope    string `json:"scope"`   // "message", "nickname", or "bio"
-	Mode     string `json:"mode"`    // "direct" or "review"
-	Action   string `json:"action"`  // 直接判定支持放行、删除、禁言及踢出，模型复核时留空
+	OwnAction bool   `json:"own_action,omitempty"` // 旧规则沿用模块处罚，新规则独立指定动作。
+	Disabled  bool   `json:"disabled,omitempty"`   // 旧数据省略时规则生效
+	ID        string `json:"id"`
+	Kind      string `json:"kind"`    // 关键词、域名或 AI 提示词
+	Pattern   string `json:"pattern"` // text pattern or domain name
+	Scope     string `json:"scope"`   // 单项、以逗号组合的范围，或 all
+	Mode      string `json:"mode"`    // "direct" or "review"
+	Action    string `json:"action"`  // 提示词命中按本条动作执行，旧模型复核规则留空
 }
 
 // Penalty kinds: the detector whose verdict a Penalty answers. verify_failure
@@ -190,6 +191,9 @@ type JoinRequestScreening struct {
 }
 
 type Settings struct {
+	Cleanup        Cleanup `json:"cleanup,omitzero"`
+	AdminApproval  bool    `json:"admin_approval,omitempty"`
+	RevivalEnabled bool    `json:"revival_enabled,omitempty"`
 	ProfileReview
 	NewMemberRestriction    *NewMemberRestriction `json:"new_member_restriction"`
 	AntiSpam                AntiSpam              `json:"anti_spam"`
@@ -256,19 +260,27 @@ type MuteLock struct {
 }
 
 type Verification struct {
-	NewMemberMuted bool      `json:"new_member_muted,omitempty"`
-	ID             string    `json:"id"`
-	ChatID         int64     `json:"chat_id"`
-	UserID         int64     `json:"user_id"`
-	Type           string    `json:"type"`
-	Answer         string    `json:"answer"`
-	Prompt         string    `json:"prompt"`
-	Attempts       int       `json:"attempts"`
-	MaxAttempts    int       `json:"max_attempts"`
-	ExpiresAt      time.Time `json:"expires_at"`
-	Status         string    `json:"status"`
-	MessageID      int       `json:"message_id"`
-	FailAction     string    `json:"fail_action"`
+	RecoveryConfirmed bool      `json:"recovery_confirmed,omitempty"`
+	RecoveryBlocked   bool      `json:"recovery_blocked,omitempty"`
+	RecoveryKind      string    `json:"recovery_kind,omitempty"`
+	RecoveryUntil     int64     `json:"recovery_until,omitempty"`
+	RecoveryExpires   int64     `json:"recovery_expires,omitempty"`
+	RecoveryTries     int       `json:"recovery_tries,omitempty"`
+	RecoveryLast      int64     `json:"recovery_last,omitempty"`
+	RecoveryBot       int64     `json:"recovery_bot,omitempty"`
+	NewMemberMuted    bool      `json:"new_member_muted,omitempty"`
+	ID                string    `json:"id"`
+	ChatID            int64     `json:"chat_id"`
+	UserID            int64     `json:"user_id"`
+	Type              string    `json:"type"`
+	Answer            string    `json:"answer"`
+	Prompt            string    `json:"prompt"`
+	Attempts          int       `json:"attempts"`
+	MaxAttempts       int       `json:"max_attempts"`
+	ExpiresAt         time.Time `json:"expires_at"`
+	Status            string    `json:"status"`
+	MessageID         int       `json:"message_id"`
+	FailAction        string    `json:"fail_action"`
 	// FailPenalty is the explicit verify_failure penalty captured when this
 	// verification started. Nil (every verification saved by an older build) means
 	// FailAction alone decides, so a session in flight keeps the rule it began with.
