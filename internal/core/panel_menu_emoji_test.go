@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"qunguan/internal/jev"
 	"qunguan/internal/model"
 	"qunguan/internal/tg"
 )
@@ -71,17 +72,17 @@ func TestPrivatePanelOutgoingMenusUseConsistentEmoji(t *testing.T) {
 	world.click(i5A, i5A, list.MessageID, "sel:-1005003")
 	channel := world.panel(i5A)
 	assertMenuRows(t, channel.Markup, [][]string{
-		{"🔇 违禁词", "📨 反垃圾"},
 		{"🔃 切换频道", "📱 群管小程序 · 待接入"},
 	})
 	assertMenuCallbacks(t, channel.Markup, [][]string{
-		{"nav:-1005003:keyword", "nav:-1005003:spam"},
 		{"list", "mini:-1005003"},
 	})
 }
 
 func TestPrivatePanelSubmenuActionsShowSelectedValues(t *testing.T) {
 	world := newIssue5(t)
+	// 此用例核对已配置模型时的复核入口，使用现有本地夹具。
+	world.svc.jev = jev.New(world.srv.URL, "", "demo", 0)
 	world.say(i5A, "/start")
 	list := world.panel(i5A)
 	world.click(i5A, i5A, list.MessageID, "sel:-1005001")

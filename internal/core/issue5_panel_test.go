@@ -568,7 +568,7 @@ func TestIssue5StaleButtonAndIncompleteInput(t *testing.T) {
 	if ch.Text != "⏳ 正在设置 <b>港务广播</b>，请选择要更改的项目\n\nID：-1005003" {
 		t.Fatalf("channel home: %s", ch.Text)
 	}
-	want := []string{"🔇 违禁词", "🚫 广告识别", "🔃 切换频道"}
+	want := []string{"🔃 切换频道", "📱 群管小程序 · 待接入"}
 	if got := i5Texts(ch.Markup); strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("channel grid: %v", got)
 	}
@@ -583,13 +583,10 @@ func TestIssue5StaleButtonAndIncompleteInput(t *testing.T) {
 
 	before := w.snaps()
 	w.reset()
-	w.click(i5A, i5A, id, "tg:-1005001:keyword")
-	if !w.snap(i5G1).Keyword || w.snap(i5Ch).Keyword || w.snap(i5G2).Keyword {
-		t.Fatalf("stale button wrote the wrong chat: %+v", w.snaps())
-	}
-	w.sameExcept(before, i5G1)
-	if p, _ := w.st.Panel(i5A); p.SelectedChat != i5G1 {
-		t.Fatalf("panel followed selection instead of the button target: %d", p.SelectedChat)
+	w.click(i5A, i5A, id, "tg:-1005001:keyword:1")
+	w.sameExcept(before, 0)
+	if p, _ := w.st.Panel(i5A); p.SelectedChat != i5Ch {
+		t.Fatalf("旧按钮改变了当前频道选择 %d", p.SelectedChat)
 	}
 
 	w.reset()

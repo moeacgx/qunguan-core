@@ -233,7 +233,7 @@ func (s *Service) GetGlobalDefaults() *model.GlobalDefaults {
 			VerifyType:       "math",
 			VerifyTimeoutSec: 60,
 			VerifyFailAction: "kick",
-			WelcomeText:      "欢迎加入。请先看群规；若开启了入群验证，通过之前不能发言。",
+			WelcomeText:      model.DefaultWelcomeText,
 			QAAnswers:        []string{},
 			Keywords:         []string{},
 			ModerationRules:  []model.ModerationRule{},
@@ -536,7 +536,6 @@ func (s *Service) putJEVConfigInternal(ctx context.Context, baseURL, key, modelS
 	}
 
 	s.jevRevision++
-	s.lastJudgments = nil
 	s.jev = jev.New(t.baseURL, key, t.model, time.Duration(t.timeoutMS)*time.Millisecond)
 
 	slog.Info("JEV client reinitialized", "host", t.host, "model", t.model, "timeout_ms", t.timeoutMS)

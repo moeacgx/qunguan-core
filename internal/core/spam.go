@@ -154,7 +154,7 @@ func (s *Service) checkSpamWithMember(ctx context.Context, m *tg.Message, edited
 		return false
 	}
 	reason := spamMatch(m, edited, cfg, text)
-	if reason == "" && (skipAI || !cfg.Filters["ai"]) {
+	if reason == "" && (skipAI || !cfg.Filters["ai"] || !s.aiAvailable()) {
 		return false
 	}
 	var member tg.ChatMember

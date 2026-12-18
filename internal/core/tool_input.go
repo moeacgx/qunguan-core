@@ -11,6 +11,43 @@ import (
 	"qunguan/internal/tg"
 )
 
+// 私聊编辑器共用草稿存储，旧消息和切群前的输入不能覆盖当前面板。
+func (s *Service) presentToolDraft(ctx context.Context, user, chatID int64, mid int, kind, text string, kb *tg.InlineKeyboard, draft any) error {
+	raw, err := json.Marshal(draft)
+	if err != nil {
+		return err
+	}
+	prior, ok := s.store.Panel(user)
+	if !ok || prior.SelectedChat != chatID || (mid != 0 && mid != prior.MessageID) {
+		return bad("面板已更新，请重新打开")
+	}
+	page := s.prepareMenu(ctx, user, chatID, kb)
+	if mid == 0 {
+		msg, sendErr := s.tg.SendMessage(ctx, user, text, kb)
+		if sendErr != nil || msg.MessageID <= 0 {
+			return bad("发送输入提示失败，请重试")
+		}
+		mid = msg.MessageID
+	} else {
+		if _, editErr := s.tg.EditMessageText(ctx, user, mid, text, kb); editErr != nil && !tg.IsMessageNotModified(editErr) {
+			return bad("面板已过期，请重新打开")
+		}
+	}
+	err = s.store.UpdatePanel(user, func(p *model.Panel) error {
+		if p.SelectedChat != chatID || p.MessageID != prior.MessageID || p.PrivateChatID != user || p.ToolExpected != prior.ToolExpected {
+			return bad("面板已更新，请重新打开")
+		}
+		p.MessageID = mid
+		p.ToolKind, p.ToolExpected, p.ToolChat, p.ToolPromptID = kind, string(raw), chatID, mid
+		p.ToolExpiresAt = time.Now().Add(10 * time.Minute)
+		return nil
+	})
+	if err == nil {
+		s.publishMenu(user, mid, page)
+	}
+	return err
+}
+
 func (s *Service) clearToolInput(userID int64) {
 	_ = s.store.UpdatePanel(userID, func(p *model.Panel) error {
 		p.ToolKind, p.ToolExpected, p.ToolPromptID, p.ToolChat = "", "", 0, 0
@@ -98,6 +135,12 @@ func (s *Service) handleToolInput(ctx context.Context, m *tg.Message) bool {
 	p, ok := s.store.Panel(m.From.ID)
 	if m.Chat.ID != m.From.ID || trim(m.Text) == "" || strings.HasPrefix(trim(m.Text), "/") || !ok || p.ToolKind == "" {
 		return false
+	}
+	if p.ToolKind == welcomeTool {
+		if err := s.welcomeInput(ctx, m, p); err != nil {
+			s.menuNotice(ctx, m.Chat.ID, err.Error())
+		}
+		return true
 	}
 	if m.ReplyToMessage == nil && p.ToolKind != "new-member-minutes" && (!strings.HasPrefix(p.ToolKind, "cleanup-") || m.MessageID <= p.ToolPromptID) {
 		return false

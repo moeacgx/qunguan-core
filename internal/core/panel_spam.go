@@ -11,7 +11,7 @@ import (
 	"qunguan/internal/tg"
 )
 
-func renderSpam(head, id string, st model.Settings, penalty bool) (string, *tg.InlineKeyboard) {
+func renderSpam(head, id string, st model.Settings, penalty, available bool) (string, *tg.InlineKeyboard) {
 	cfg := st.AntiSpam
 	prefix := "sp:" + id + ":"
 	hash := ":" + settingsFingerprint(cfg)
@@ -20,15 +20,17 @@ func renderSpam(head, id string, st model.Settings, penalty bool) (string, *tg.I
 	if penalty {
 		return spamPenaltyMenu(body, id, cfg, button)
 	}
-	ad := st.AdEnabled
-	ai := cfg.Filters["ai"]
+	ad := available && st.AdEnabled
+	ai := available && cfg.Filters["ai"]
 	adHash := spamAdFingerprint(st)
 	adMode := func(label, value string, selected bool) tg.InlineButton {
 		return btn(mark(selected, label), prefix+"ads-"+value+":"+adHash)
 	}
-	kb := keyboard(
-		row(rowLabel(id, "AI 广告"), adMode("关闭", "off", !ad && !ai), adMode("跟随反垃圾", "spam", ai), adMode("单独处罚", "custom", ad && !ai)),
-	)
+	kb := keyboard()
+	if available {
+		kb.InlineKeyboard = append(kb.InlineKeyboard,
+			row(rowLabel(id, "AI 广告"), adMode("关闭", "off", !ad && !ai), adMode("跟随反垃圾", "spam", ai), adMode("单独处罚", "custom", ad && !ai)))
+	}
 	if ad {
 		body += "\n<b>广告处罚：</b>" + shortPenalty(penaltyOf(st, model.PenaltyAd))
 		if ai {
@@ -110,7 +112,7 @@ func (s *Service) cbSpam(ctx context.Context, q *tg.CallbackQuery, privateID int
 	prev := st.AntiSpam
 	field, value, _ := strings.Cut(key, "-")
 	if field == "ads" {
-		if hash != spamAdFingerprint(st) || !validRuleChoice(value, "off", "spam", "custom") {
+		if !s.aiAvailable() || hash != spamAdFingerprint(st) || !validRuleChoice(value, "off", "spam", "custom") {
 			return settingsConflict()
 		}
 		// 合并显示旧版两个开关。管理员明确选模式时才一次性更新，两套处罚配置独立保留。

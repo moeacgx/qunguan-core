@@ -187,17 +187,20 @@ func (s *Service) ruleMenu(uid, chatID int64, screen, args string, st model.Sett
 	var text string
 	var kb *tg.InlineKeyboard
 	if screen == "penalties" {
-		text, kb = renderGroupPenalties("<b>"+panelScreens[screen]+"</b>", itoa(chatID), st)
+		text, kb = renderGroupPenalties("<b>"+panelScreens[screen]+"</b>", itoa(chatID), st, s.aiAvailable())
 	} else {
-		text, kb = renderRulesScreen(itoa(chatID), st, view)
+		text, kb = renderRulesScreen(itoa(chatID), st, view, s.aiAvailable())
 	}
 	return text, kb, nil
 }
 
 var ruleScopes = model.RuleScopes()
 
-func renderRulesScreen(id string, st model.Settings, view model.RuleListView) (string, *tg.InlineKeyboard) {
+func renderRulesScreen(id string, st model.Settings, view model.RuleListView, available bool) (string, *tg.InlineKeyboard) {
 	rules := st.ModerationRules
+	if !available {
+		rules = rulesByReview(rules, false)
+	}
 	enabled := 0
 	for _, r := range rules {
 		if !r.Disabled {
@@ -209,11 +212,11 @@ func renderRulesScreen(id string, st model.Settings, view model.RuleListView) (s
 	link := func(scope string, page int) string {
 		return fmt.Sprintf("nav:%s:rules:%s:%s:%d", id, view.Origin, scope, page)
 	}
-	kb := keyboard(row(
-		btn("➕ 关键词", "mr:add:"+id+":keyword"),
-		btn("🔗 网址", "mr:add:"+id+":domain"),
-		btn("🤖 AI 提示词", "mr:add:"+id+":prompt"),
-	))
+	actions := row(btn("➕ 关键词", "mr:add:"+id+":keyword"), btn("🔗 网址", "mr:add:"+id+":domain"))
+	if available {
+		actions = append(actions, btn("🤖 AI 提示词", "mr:add:"+id+":prompt"))
+	}
+	kb := keyboard(actions)
 	body := "<b>" + panelScreens["rules"] + "</b>\n\n选择类型新增规则，每条可单独设置检查范围和处罚。"
 	if len(rules) > 0 {
 		body += fmt.Sprintf("\n\n已启用 %d / %d 条", enabled, len(rules))
@@ -338,12 +341,20 @@ func ruleSummary(st model.Settings, r model.ModerationRule) string {
 	return "<b>内容：</b>" + esc(r.Pattern) + " · " + ruleKindLabel(r.Kind) + "\n<b>应用于：</b>" + ruleScopeLabel(r.Scope) + "\n<b>处理：</b>" + action + "\n\n" + ruleEffect(st, r)
 }
 
+func hasReviewDraft(p model.Panel) bool {
+	return p.RuleDraft != nil && reviewRule(*p.RuleDraft) || p.RuleOrig != nil && reviewRule(*p.RuleOrig)
+}
+
 func (s *Service) ruleWizardView(p model.Panel) (string, *tg.InlineKeyboard) {
 	id := itoa(p.RuleChat)
 	key := func(op string) string { return "mr:" + op + ":" + id + ":" + p.RuleSession }
 	cancel := btn("❌ 取消", key("cancel"))
 	head := "<b>🔇 违禁词规则</b> · " + esc(clip(s.chatTitle(p.RuleChat), 16)) + "\n\n"
 	st := s.store.Settings(p.RuleChat)
+	available := s.aiAvailable()
+	if !available && hasReviewDraft(p) {
+		return head + "此项当前不可用。", oneEach(btn("🔙 返回规则列表", "nav:"+id+":rules"))
+	}
 	if p.RuleStep == "delete" && p.RuleOrig != nil {
 		return head + "确认删除这条规则？删除后不能恢复。\n" + ruleSummary(st, *p.RuleOrig), two(btn("🗑️ 确认删除", key("dy")), cancel)
 	}
@@ -383,10 +394,17 @@ func (s *Service) ruleWizardView(p model.Panel) (string, *tg.InlineKeyboard) {
 		if d.Scope == "message" {
 			penalties = append(penalties, action("delete", "删除消息"))
 		}
-		kb := keyboard(row(btn("✏️ 修改内容", key("pattern"))),
-			row(btn(mark(d.Kind == "keyword", "关键词"), key("mk")+":keyword"), btn(mark(d.Kind == "domain", "网址"), key("mk")+":domain"), btn(mark(d.Kind == "prompt", "AI 提示词"), key("mk")+":prompt")), scopes)
+		kinds := row(btn(mark(d.Kind == "keyword", "关键词"), key("mk")+":keyword"), btn(mark(d.Kind == "domain", "网址"), key("mk")+":domain"))
+		if available {
+			kinds = append(kinds, btn(mark(d.Kind == "prompt", "AI 提示词"), key("mk")+":prompt"))
+		}
+		kb := keyboard(row(btn("✏️ 修改内容", key("pattern"))), kinds, scopes)
 		if d.Kind != "prompt" {
-			kb.InlineKeyboard = append(kb.InlineKeyboard, row(action("allow", "明确放行"), action("review", "AI 复核")))
+			choices := row(action("allow", "明确放行"))
+			if available {
+				choices = append(choices, action("review", "AI 复核"))
+			}
+			kb.InlineKeyboard = append(kb.InlineKeyboard, choices)
 		}
 		kb.InlineKeyboard = append(kb.InlineKeyboard, penalties, row(btn("下一步 · 核对规则", key("next")), cancel))
 		return head + "<b>" + title + "</b>\n" + ruleSummary(st, *d), kb
@@ -438,7 +456,7 @@ func (s *Service) showRuleDetail(ctx context.Context, uid, privateID int64, mid 
 		return err
 	}
 	st := s.store.Settings(chatID)
-	rules := st.ModerationRules
+	rules := groupSettings(st, s.aiAvailable()).ModerationRules
 	i, ok := findRule(rules, ruleID)
 	if !ok {
 		return bad("规则不存在或已被删除")
@@ -457,15 +475,12 @@ func (s *Service) showRuleDetail(ctx context.Context, uid, privateID int64, mid 
 		a.renderVersion = &st.UpdatedAt
 	}
 	text := "<b>📋 规则详情</b> · " + esc(clip(s.chatTitle(chatID), 16)) + "\n\n" + ruleSummary(st, r)
-	if r.Mode == "review" {
-		text += s.modelSummary(st, "rules")
-	}
 	s.present(ctx, uid, privateID, mid, text, kb, chatID)
 	return nil
 }
 
 func (s *Service) setRuleEnabled(ctx context.Context, q *tg.CallbackQuery, privateID int64, mid int, chatID int64, ruleID string, enabled bool) error {
-	current := s.store.Settings(chatID).ModerationRules
+	current := groupSettings(s.store.Settings(chatID), s.aiAvailable()).ModerationRules
 	i, ok := findRule(current, ruleID)
 	if !ok {
 		return bad("规则已删除，请重新打开")
@@ -488,14 +503,15 @@ func (s *Service) startRule(ctx context.Context, uid, privateID int64, mid int, 
 	if acc.Chat.IsChannel() {
 		return denied("频道没有这项群功能")
 	}
-	rules := s.store.Settings(chatID).ModerationRules
+	available := s.aiAvailable()
+	rules := groupSettings(s.store.Settings(chatID), available).ModerationRules
 	var draft, orig *model.ModerationRule
 	switch op {
 	case "add":
 		if len(rules) >= maxModerationRules {
 			return bad("规则数量已达上限")
 		}
-		if !validRuleChoice(ruleID, "keyword", "domain", "prompt") {
+		if !validRuleChoice(ruleID, "keyword", "domain", "prompt") || ruleID == "prompt" && !available {
 			return bad("请重新打开规则列表")
 		}
 		draft = &model.ModerationRule{Scope: "message", Kind: ruleID, Mode: "direct", OwnAction: true}
@@ -594,6 +610,12 @@ func (s *Service) ruleStep(ctx context.Context, uid, privateID int64, mid int, c
 	}
 	if _, err := s.manageView(ctx, uid, chatID); err != nil {
 		return err
+	}
+	if !s.aiAvailable() && action != "cancel" {
+		panel, _ := s.store.Panel(uid)
+		if hasReviewDraft(panel) || action == "mk" && val == "prompt" || action == "ma" && val == "review" {
+			return bad("此项当前不可用，请重新打开规则列表。")
+		}
 	}
 	if action == "confirm" || action == "dy" {
 		return s.commitWizard(ctx, uid, privateID, mid, chatID, action, sess)
@@ -730,6 +752,7 @@ func (s *Service) commitWizard(ctx context.Context, uid, privateID int64, mid in
 		op, rid string
 		orig    *model.ModerationRule
 	)
+	available := s.aiAvailable()
 	saved, err := s.store.UpdatePanelAndSettings(uid, chatID,
 		func(p *model.Panel) error {
 			if p.RuleSession == "" || p.RuleSession != sess || p.RuleChat != chatID || p.SelectedChat != chatID || p.MessageID != mid || p.PrivateChatID != privateID {
@@ -739,6 +762,9 @@ func (s *Service) commitWizard(ctx context.Context, uid, privateID int64, mid in
 				return errRuleExpired
 			}
 			d := p.RuleDraft
+			if !available && hasReviewDraft(*p) {
+				return bad("此项当前不可用，请重新打开规则列表。")
+			}
 			switch action {
 			case "confirm":
 				if p.RuleStep != "confirm" || d == nil || strings.TrimSpace(d.Pattern) == "" || d.Kind == "" || d.Scope == "" || (d.Action == "" && d.Mode != "review") {

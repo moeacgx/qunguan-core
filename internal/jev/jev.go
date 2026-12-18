@@ -111,7 +111,11 @@ func New(base, key, model string, timeout time.Duration) *Client {
 	}
 }
 
-// Defaults 只返回判断时可公开的参数，供群管理页显示。
+func (c *Client) Configured() bool {
+	return c != nil && strings.TrimSpace(c.base) != "" && c.model != ""
+}
+
+// Defaults 供平台管理后台读取运行参数。
 func (c *Client) Defaults() (string, int) {
 	return c.model, int(c.timeout.Milliseconds())
 }

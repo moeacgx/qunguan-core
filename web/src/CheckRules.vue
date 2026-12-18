@@ -6,6 +6,7 @@ const props = defineProps({
   settings: { type: Object, required: true },
   screening: { type: Object, required: true },
   disabled: Boolean,
+  aiAvailable: { type: Boolean, default: true },
 });
 
 const fields = { message: "消息", nickname: "昵称", bio: "个人简介" };
@@ -57,10 +58,10 @@ function choose(rule, value) {
       <template v-if="!disabled">
         <button type="button" :disabled="rules.length >= 200" @click="addRule('keyword')">＋ 关键词</button>
         <button type="button" :disabled="rules.length >= 200" @click="addRule('domain')">＋ 域名</button>
-        <button type="button" :disabled="rules.length >= 200" @click="addRule('prompt')">＋ AI 提示词</button>
+        <button v-if="aiAvailable" type="button" :disabled="rules.length >= 200" @click="addRule('prompt')">＋ AI 提示词</button>
       </template>
     </div>
-    <small>每条规则可多选范围。直接命中优先，启用 JEV 后按提示词判断。</small>
+    <small>每条规则可选择多个范围，优先处理明确命中的规则。</small>
     <div v-for="(rule, index) in rules" :key="rule.id || `draft-${index}`" class="rule-item">
       <div class="rules-heading">
         <label><input type="checkbox" :checked="!rule.disabled" :disabled="disabled" @change="rule.disabled = !$event.target.checked" /> 启用规则 {{ index + 1 }}</label>
@@ -70,7 +71,7 @@ function choose(rule, value) {
         <select v-model="rule.kind" @change="choose(rule, '')" :disabled="disabled">
           <option value="keyword">关键词</option>
           <option value="domain">域名</option>
-          <option value="prompt">AI 提示词</option>
+          <option v-if="aiAvailable" value="prompt">AI 提示词</option>
         </select>
       </label>
       <label v-if="rule.kind === 'prompt'">AI 提示词<textarea v-model="rule.pattern" maxlength="600" rows="3" placeholder="拦截诱导私聊的投资广告，放过反诈提醒。" required :disabled="disabled" /></label>
@@ -83,7 +84,7 @@ function choose(rule, value) {
         <select :value="rule.mode === 'review' && rule.kind !== 'prompt' ? 'review' : rule.action" :disabled="disabled" required @change="choose(rule, $event.target.value)">
           <option disabled value="">请重新选择处理方式</option>
           <option v-if="rule.scope !== 'message' && rule.action === 'delete'" disabled value="delete">旧动作，修改时请重新选择</option>
-          <option v-if="rule.kind !== 'prompt'" value="review">JEV 复核</option>
+          <option v-if="aiAvailable && rule.kind !== 'prompt'" value="review">JEV 复核</option>
           <option v-if="rule.kind !== 'prompt'" value="allow">明确放行</option>
           <option v-if="rule.scope === 'message'" value="delete">违规 · 删除消息</option>
           <option value="mute">违规 · 禁言</option>

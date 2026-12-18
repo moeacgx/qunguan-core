@@ -12,6 +12,8 @@ import (
 )
 
 type SettingsPatch struct {
+	ExpectedAIAvailable             *bool
+	ReminderSeconds                 map[string]int
 	CleanupChange                   *cleanupChange
 	AdminApproval                   *bool
 	RevivalEnabled                  *bool
@@ -36,7 +38,6 @@ type SettingsPatch struct {
 	ExpectedStatisticsEnabled       *bool
 	ControlAccess                   *string
 	ExpectedControlAccess           *string
-	JEVModel                        *string
 	WelcomeEnabled                  *bool
 	WelcomeText                     *string
 	VerifyEnabled                   *bool
@@ -79,13 +80,13 @@ func sameRules(a, b []model.ModerationRule) bool {
 }
 
 func (p SettingsPatch) groupOnly() bool {
-	if p.CleanupChange != nil || p.AdminApproval != nil || p.RevivalEnabled != nil || p.RevivalMode != nil || p.RevivalGames != nil {
+	if len(p.ReminderSeconds) > 0 || p.CleanupChange != nil || p.AdminApproval != nil || p.RevivalEnabled != nil || p.RevivalMode != nil || p.RevivalGames != nil {
 		return true
 	}
 	return p.NicknameDirectOnly != nil || p.BioDirectOnly != nil || p.RateLimit != nil ||
 		p.NewMemberRestriction != nil || p.AntiSpam != nil || p.SpeechChecks != nil || p.NightMode != nil ||
 		p.MemberStatisticsEnabled != nil || p.StatisticsEnabled != nil || p.ControlAccess != nil ||
-		p.ModerationRules != nil || p.JEVModel != nil || p.WelcomeEnabled != nil || p.WelcomeText != nil || p.VerifyEnabled != nil ||
+		p.ModerationRules != nil || p.WelcomeEnabled != nil || p.WelcomeText != nil || p.VerifyEnabled != nil ||
 		p.VerifyType != nil || p.TurnstileSiteKey != nil || p.TurnstileSecret != nil || p.VerifyTimeoutSec != nil || p.VerifyFailAction != nil ||
 		p.QAQuestion != nil || p.QAAnswers != nil || p.NicknameEnabled != nil ||
 		p.BioEnabled != nil || p.MessageCheckEnabled != nil || p.RequireAvatar != nil ||
@@ -110,7 +111,16 @@ func (s *Service) PatchSettings(ctx context.Context, actor, chatID int64, p Sett
 		s.revivalMu.Lock()
 		defer s.revivalMu.Unlock()
 	}
+	available := s.aiAvailable()
+	if p.ExpectedAIAvailable != nil && *p.ExpectedAIAvailable != available {
+		return model.Settings{}, settingsConflict()
+	}
 	result, err := s.store.UpdateSettings(chatID, func(st *model.Settings) error {
+		if !available {
+			if err := p.keepInactiveAI(*st); err != nil {
+				return err
+			}
+		}
 		if err := checkMenuWrite(ctx, chatID, st); err != nil {
 			return err
 		}
@@ -146,7 +156,7 @@ func (s *Service) PatchSettings(ctx context.Context, actor, chatID int64, p Sett
 	if a := actionOf(ctx); a != nil && err == nil {
 		a.saved = true
 	}
-	return s.publicSettings(result), err
+	return groupSettings(s.publicSettings(result), available), err
 }
 
 // 两端克隆与单群保存沿用相同的权限校验。
@@ -261,6 +271,19 @@ func applyPatch(st *model.Settings, p SettingsPatch) error {
 	if p.ExpectedUpdatedAt != nil && !st.UpdatedAt.Equal(*p.ExpectedUpdatedAt) {
 		return settingsConflict()
 	}
+	// 小程序一次保存本页改动，沿用私聊的字段与时长限制。
+	if len(p.ReminderSeconds) > 0 && p.ExpectedUpdatedAt == nil {
+		return settingsConflict()
+	}
+	for key, seconds := range p.ReminderSeconds {
+		if !validRuleChoice(key, "wrong", "result", "approval", "revival", "welcome") {
+			return bad("不支持的消息类型")
+		}
+		change := cleanupChange{key: key, from: *reminderField(st, key), to: seconds}
+		if err := change.apply(st); err != nil {
+			return err
+		}
+	}
 	if p.RevivalMode != nil || p.RevivalGames != nil {
 		if p.RevivalMode == nil || p.RevivalGames == nil || p.ExpectedUpdatedAt == nil {
 			return bad("请重新读取本群的游戏设置。")
@@ -354,13 +377,6 @@ func applyPatch(st *model.Settings, p SettingsPatch) error {
 		if !sameRules(st.ModerationRules, *p.ExpectedModerationRules) {
 			return rulesConflict()
 		}
-	}
-	if p.JEVModel != nil {
-		name := strings.TrimSpace(*p.JEVModel)
-		if utf8.RuneCountInString(name) > 128 || strings.ContainsAny(name, "\r\n") {
-			return bad("模型名称需为单行，最长 128 个字符")
-		}
-		st.JEVModel = name
 	}
 	if p.WelcomeEnabled != nil {
 		st.WelcomeEnabled = *p.WelcomeEnabled
@@ -661,7 +677,31 @@ func (s *Service) Logs(ctx context.Context, actor, chatID int64) ([]model.ModLog
 	if _, err := s.ChatDetail(ctx, actor, chatID); err != nil {
 		return nil, err
 	}
-	return s.store.Logs(chatID, 40), nil
+	return s.groupLogs(chatID), nil
+}
+
+// 群主查看历史记录时保留每项处理结果，隐藏已停用的模型诊断。原始日志保留在存储中。
+func (s *Service) groupLogs(chatID int64) []model.ModLog {
+	logs := s.store.Logs(chatID, 40)
+	if s.aiAvailable() {
+		return logs
+	}
+	for i := range logs {
+		lines := strings.Split(logs[i].Detail, "\n")
+		for n, line := range lines {
+			if strings.Contains(line, "source=direct") {
+				continue
+			}
+			for _, marker := range []string{"JEV ", "provider=", "模型判定垃圾广告"} {
+				if prefix, _, found := strings.Cut(line, marker); found {
+					lines[n] = prefix + "历史审核记录"
+					break
+				}
+			}
+		}
+		logs[i].Detail = strings.Join(lines, "\n")
+	}
+	return logs
 }
 
 func (s *Service) Audits(ctx context.Context, actor, chatID int64) ([]model.Audit, error) {

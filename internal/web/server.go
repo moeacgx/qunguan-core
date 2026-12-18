@@ -460,6 +460,8 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
+		ExpectedAIAvailable  *bool               `json:"expected_ai_available"`
+		ReminderSeconds      map[string]int      `json:"reminder_seconds"`
 		AdminApproval        *bool               `json:"admin_approval"`
 		RevivalEnabled       *bool               `json:"revival_enabled"`
 		RevivalMode          *string             `json:"revival_mode"`
@@ -501,7 +503,6 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		AdEnabled                       *bool                       `json:"ad_enabled"`
 		NicknameEnabled                 *bool                       `json:"nickname_enabled"`
 		BioEnabled                      *bool                       `json:"bio_enabled"`
-		JEVModel                        *string                     `json:"jev_model"`
 		RequireAvatar                   *bool                       `json:"require_avatar"`
 		RequireUsername                 *bool                       `json:"require_username"`
 		MessageCheckEnabled             *bool                       `json:"message_check_enabled"`
@@ -533,7 +534,9 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		restriction = &model.NewMemberRestriction{Enabled: *value.Enabled, Minutes: *value.Minutes}
 	}
 	st, err := s.svc.PatchSettings(r.Context(), u.ID, id, core.SettingsPatch{
-		AdminApproval: body.AdminApproval, RevivalEnabled: body.RevivalEnabled,
+		ExpectedAIAvailable: body.ExpectedAIAvailable,
+		ReminderSeconds:     body.ReminderSeconds,
+		AdminApproval:       body.AdminApproval, RevivalEnabled: body.RevivalEnabled,
 		RevivalMode: body.RevivalMode, RevivalGames: body.RevivalGames,
 		ExpectedUpdatedAt:  body.ExpectedUpdatedAt,
 		NicknameDirectOnly: body.NicknameDirectOnly, BioDirectOnly: body.BioDirectOnly,
@@ -553,7 +556,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		KeywordEnabled: body.KeywordEnabled, Keywords: body.Keywords,
 		AdEnabled: body.AdEnabled, NicknameEnabled: body.NicknameEnabled,
 		RequireAvatar: body.RequireAvatar, RequireUsername: body.RequireUsername,
-		JEVModel: body.JEVModel, BioEnabled: body.BioEnabled, MessageCheckEnabled: body.MessageCheckEnabled,
+		BioEnabled: body.BioEnabled, MessageCheckEnabled: body.MessageCheckEnabled,
 		ModerationRules: body.ModerationRules, ExpectedModerationRules: body.ExpectedModerationRules,
 		Policy: core.PolicyPatch{
 			Penalties: body.Penalties, ExpectedPenalties: body.ExpectedPenalties,

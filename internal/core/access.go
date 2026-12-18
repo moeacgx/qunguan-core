@@ -17,6 +17,7 @@ type Access struct {
 }
 
 type ChatView struct {
+	DefaultWelcomeText         string         `json:"default_welcome_text,omitempty"`
 	CanCleanDeleted            bool           `json:"can_clean_deleted"`
 	JEV                        JEVStatus      `json:"jev"`
 	CanSetNewMemberRestriction bool           `json:"can_set_new_member_restriction"`
@@ -169,15 +170,17 @@ func (s *Service) viewOf(acc Access) ChatView {
 	if acc.ReadOnly {
 		role = "owner_view"
 	}
+	available := s.aiAvailable()
 	return ChatView{
+		DefaultWelcomeText:         model.DefaultWelcomeText,
 		CanCleanDeleted:            acc.Chat.IsGroup() && !acc.ReadOnly && acc.Member.Flags().CanRestrictMembers && controlAllowed(acc.Member, st.ControlAccess) && acc.Bot.IsManager() && acc.Bot.Flags().CanRestrictMembers,
-		JEV:                        s.judgmentStatus(st),
+		JEV:                        JEVStatus{Configured: available},
 		CanSetNewMemberRestriction: acc.Chat.Type == "supergroup" && !acc.ReadOnly && acc.Member.Flags().CanRestrictMembers && controlAllowed(acc.Member, st.ControlAccess) && acc.Bot.IsManager(),
 		CanScheduleNight:           !acc.ReadOnly && acc.Member.Flags().CanRestrictMembers,
 		CanSetTurnstile:            acc.Chat.Type == "supergroup" && !acc.ReadOnly && acc.Member.Flags().CanRestrictMembers && controlAllowed(acc.Member, st.ControlAccess) && acc.Bot.IsManager(),
 		RevivalProblem:             revivalProblem,
 		Chat:                       acc.Chat,
-		Settings:                   s.publicSettings(st),
+		Settings:                   groupSettings(s.publicSettings(st), available),
 		ReadOnly:                   acc.ReadOnly,
 		CanManage:                  !acc.ReadOnly && controlAllowed(acc.Member, st.ControlAccess) && acc.Bot.IsManager(),
 		CanControlAccess:           !acc.ReadOnly && acc.Member.Status == "creator" && acc.Bot.IsManager(),

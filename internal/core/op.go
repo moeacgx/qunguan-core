@@ -70,7 +70,6 @@ type Service struct {
 	tg             tg.API
 	jev            jev.Judge
 	jevMu          sync.RWMutex
-	lastJudgments  map[int64]judgmentStatus
 	jevRevision    uint64
 	owner          int64
 	bot            tg.User

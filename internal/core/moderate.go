@@ -141,6 +141,9 @@ func (s *Service) evaluateProfile(ctx context.Context, st model.Settings, chatID
 	if directOnly {
 		return profileResult{action: "allow", detail: "仅直接规则 · 未命中"}
 	}
+	if !s.aiAvailable() {
+		return profileResult{detail: "直接规则未命中"}
+	}
 	policy := reviewPolicy(st.Keywords, match.ReviewRules)
 	res, err := s.judgeContent(ctx, jev.Request{
 		Kind: kind, Text: text, ChatID: chatID, UserID: userID, Model: st.JEVModel,
@@ -297,6 +300,9 @@ func (s *Service) messageVerdict(ctx context.Context, st model.Settings, chat mo
 		return v, detail
 	}
 
+	if !s.aiAvailable() {
+		return verdict{}, ""
+	}
 	// 同一条消息的复核规则与发言检查共用一次模型请求。
 	type job struct {
 		kind   string
