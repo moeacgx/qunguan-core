@@ -7,6 +7,35 @@ import (
 	"qunguan/internal/model"
 )
 
+// 每次设置 Secret 都使用新的随机数加密。只允许当前群、当前密文版本的响应暂停验证。
+func (s *Store) RejectTurnstileSecret(expected model.Settings) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.st.Settings[expected.ChatID]
+	if st == nil || st.ChatID != expected.ChatID || st.TurnstileRejected || st.TurnstileSealed == "" ||
+		st.TurnstileSealed != expected.TurnstileSealed || st.TurnstileSiteKey != expected.TurnstileSiteKey {
+		return false, nil
+	}
+	now := time.Now().UTC()
+	st.TurnstileRejected = true
+	st.UpdatedAt = now
+	s.suspendTurnstileLocked(expected.ChatID, now)
+	// 即使持久化暂时失败，也不能在本进程继续按过期处理。
+	return true, s.persist()
+}
+
+// 密钥变更后废弃旧倒计时。保存新配置失败时调用者用返回值恢复原复查时间。
+func (s *Store) suspendTurnstileLocked(chatID int64, now time.Time) map[*model.Verification]time.Time {
+	previous := make(map[*model.Verification]time.Time)
+	for _, v := range s.st.Verify {
+		if v.ChatID == chatID && v.Type == "turnstile" && v.Status == "pending" && !v.RecoveryBlocked {
+			previous[v] = v.RecheckAt
+			v.RecheckAt = now
+		}
+	}
+	return previous
+}
+
 func (s *Store) SuspendUnavailableTurnstile(unavailable func(model.Settings) bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -29,6 +58,34 @@ func (s *Store) SuspendUnavailableTurnstile(unavailable func(model.Settings) boo
 		return nil
 	}
 	return s.persist()
+}
+
+// 后台任务读取快照后会释放锁查询 Telegram。按原消息、期限和限制来源核对是否仍是同一轮。
+func SameVerification(v, expected model.Verification) bool {
+	if v.FailPenalty != expected.FailPenalty && (v.FailPenalty == nil || expected.FailPenalty == nil || *v.FailPenalty != *expected.FailPenalty) {
+		return false
+	}
+	return v.ID == expected.ID && v.Status == expected.Status && v.Type == expected.Type &&
+		v.ChatID == expected.ChatID && v.UserID == expected.UserID && v.VerifyBot == expected.VerifyBot &&
+		v.PrivateOnly == expected.PrivateOnly && v.Answer == expected.Answer && v.MaxAttempts == expected.MaxAttempts &&
+		v.MessageID == expected.MessageID && v.PrivateMessageID == expected.PrivateMessageID &&
+		v.PriorKnown == expected.PriorKnown && v.PriorRestricted == expected.PriorRestricted &&
+		v.PriorUntil == expected.PriorUntil && v.PriorPerms == expected.PriorPerms &&
+		v.NewMemberMuted == expected.NewMemberMuted && v.FailAction == expected.FailAction &&
+		v.Attempts == expected.Attempts && v.AppliedUntil == expected.AppliedUntil &&
+		v.RecoveryBlocked == expected.RecoveryBlocked && v.RecheckAt.Equal(expected.RecheckAt) &&
+		v.ExpiresAt.Equal(expected.ExpiresAt)
+}
+
+var ErrVerificationChanged = errors.New("验证记录已变化")
+
+func (s *Store) ChangeCurrentVerification(expected model.Verification, change func(*model.Verification) error) error {
+	return s.ChangeVerification(expected.ID, func(current *model.Verification) error {
+		if !SameVerification(*current, expected) {
+			return ErrVerificationChanged
+		}
+		return change(current)
+	})
 }
 
 // 原子修改单条验证记录。写盘失败时回滚，避免产生仅在内存中有效的授权。

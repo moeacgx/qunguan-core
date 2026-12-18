@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"qunguan/internal/model"
+	"qunguan/internal/store"
 	"qunguan/internal/tg"
 )
 
@@ -39,15 +40,18 @@ func (s *Service) reportVerifyPause(ctx context.Context, v model.Verification, r
 	s.notice(ctx, v.ChatID, "result", "成员 "+itoa(v.UserID)+" 的入群验证已暂停。请管理员核对机器人权限和小程序设置，恢复后将自动复查。")
 }
 
-// 调用时持有 mu、revivalMu。故障期间只延后检查，不消耗答题机会或触发失败处罚。
+// 远端查询期间验证可能已结束，只暂停仍匹配查询快照的记录。
 func (s *Service) pauseVerification(ctx context.Context, v model.Verification, reason string) {
 	if !v.RecheckAt.IsZero() {
 		return
 	}
-	err := s.store.ChangeVerification(v.ID, func(current *model.Verification) error {
+	err := s.store.ChangeCurrentVerification(v, func(current *model.Verification) error {
 		current.RecheckAt = time.Now().Add(15 * time.Second)
 		return nil
 	})
+	if err == store.ErrVerificationChanged {
+		return
+	}
 	if err != nil {
 		s.modlog(v.ChatID, v.UserID, "verify", "save_failed", "验证暂停状态保存失败，请管理员核对。")
 	}
@@ -55,11 +59,14 @@ func (s *Service) pauseVerification(ctx context.Context, v model.Verification, r
 }
 
 func (s *Service) manualVerification(ctx context.Context, v model.Verification, reason string) {
-	err := s.store.ChangeVerification(v.ID, func(current *model.Verification) error {
+	err := s.store.ChangeCurrentVerification(v, func(current *model.Verification) error {
 		current.Status = "manual_review"
 		current.RecoveryBlocked = true
 		return nil
 	})
+	if err == store.ErrVerificationChanged {
+		return
+	}
 	if err != nil {
 		s.modlog(v.ChatID, v.UserID, "verify", "save_failed", "转人工状态保存失败")
 		return
@@ -69,12 +76,17 @@ func (s *Service) manualVerification(ctx context.Context, v model.Verification, 
 	s.notice(ctx, v.ChatID, "result", "成员 "+itoa(v.UserID)+" 的验证已转人工。"+esc(reason)+"请管理员核对当前限制。")
 }
 
-// 重新核对机器人、群、成员和验证锁。只在原锁仍然有效时恢复倒计时或执行延迟恢复。
-func (s *Service) processDueVerification(ctx context.Context, id string) {
-	s.revivalMu.Lock()
-	defer s.revivalMu.Unlock()
-	v, ok := s.store.Verify(id)
-	if !ok || v.Status != "pending" && v.Status != verifyRestoreWaiting {
+// 每条记录独立复查。查询 Telegram 和重新发题期间，其他成员可以继续私聊、答题。
+func (s *Service) processDueVerification(ctx context.Context, v model.Verification) {
+	if v.Status == verifyRestoreWaiting {
+		// 首次恢复可能刚认领成功，等该操作结束再读取状态，避免误判已解除的验证锁。
+		if !s.revivalMu.TryLock() {
+			return
+		}
+		s.revivalMu.Unlock()
+	}
+	current, ok := s.store.Verify(v.ID)
+	if !ok || !store.SameVerification(current, v) {
 		return
 	}
 	if v.RecoveryBlocked {
@@ -86,14 +98,23 @@ func (s *Service) processDueVerification(ctx context.Context, id string) {
 		s.pauseVerification(ctx, v, problem)
 		return
 	}
-	user, valid := s.checkVerifyLock(ctx, v)
-	if !valid {
+	if v.Status == "pending" && v.RecheckAt.IsZero() && s.turnstile.awaitingResult(v) {
 		return
 	}
-	if v.RecheckAt.IsZero() && v.Status == "pending" {
-		if claimed, ok := s.store.ClaimVerify(id, "timeout"); ok {
-			s.applyVerifyFailLocked(ctx, claimed, "timeout")
-		}
+	user, valid := s.checkVerifyLock(ctx, v)
+	if !valid || ctx.Err() != nil {
+		return
+	}
+	if v.Status == "pending" && !v.RecheckAt.IsZero() {
+		s.resumeChallenge(ctx, v, st, user)
+		return
+	}
+	// 处罚处理中可能更换了成员限制。锁忙时下一轮重新查询，避免排队后沿用旧的远端状态。
+	if !s.revivalMu.TryLock() {
+		return
+	}
+	defer s.revivalMu.Unlock()
+	if ctx.Err() != nil || !s.verificationStillCurrent(v, st) {
 		return
 	}
 	if v.Status == verifyRestoreWaiting {
@@ -103,7 +124,29 @@ func (s *Service) processDueVerification(ctx context.Context, id string) {
 		_ = s.completeVerifyPass(ctx, v)
 		return
 	}
-	s.resumeChallenge(ctx, v, st, user)
+	if time.Now().Before(v.ExpiresAt) || s.turnstile.awaitingResult(v) {
+		return
+	}
+	if claimed, ok := s.store.ClaimVerify(v, "timeout"); ok {
+		s.applyVerifyFailLocked(ctx, claimed, "timeout")
+	}
+}
+
+func (s *Service) verificationStillCurrent(v model.Verification, st model.Settings) bool {
+	current, ok := s.store.Verify(v.ID)
+	if !ok || !store.SameVerification(current, v) || current.RecoveryBlocked || v.VerifyBot != 0 && v.VerifyBot != s.botIdentity().ID {
+		return false
+	}
+	chat, ok := s.store.Chat(v.ChatID)
+	if !ok || chat.Removed || !chat.IsGroup() {
+		return false
+	}
+	if v.Type != "turnstile" || v.Status == verifyRestoreWaiting {
+		return true
+	}
+	latest := s.store.Settings(v.ChatID)
+	return chat.Type == "supergroup" && latest.ChatID == v.ChatID && !latest.TurnstileRejected &&
+		latest.TurnstileSiteKey == st.TurnstileSiteKey && latest.TurnstileSealed == st.TurnstileSealed
 }
 
 func (s *Service) checkVerifyLock(ctx context.Context, v model.Verification) (tg.User, bool) {
@@ -149,7 +192,13 @@ func (s *Service) resumeChallenge(ctx context.Context, v model.Verification, st 
 			return
 		}
 	}
-	err := s.store.ChangeVerification(v.ID, func(current *model.Verification) error {
+	s.revivalMu.Lock()
+	if !s.verificationStillCurrent(v, st) || ctx.Err() != nil {
+		s.revivalMu.Unlock()
+		s.scheduleCleanup(v.ChatID, msg.MessageID, 0)
+		return
+	}
+	err := s.store.ChangeCurrentVerification(v, func(current *model.Verification) error {
 		current.RecheckAt = time.Time{}
 		current.ExpiresAt = time.Now().Add(time.Duration(v.TimeoutSec) * time.Second)
 		if v.PrivateOnly {
@@ -158,6 +207,7 @@ func (s *Service) resumeChallenge(ctx context.Context, v model.Verification, st 
 		}
 		return nil
 	})
+	s.revivalMu.Unlock()
 	if err != nil {
 		s.scheduleCleanup(v.ChatID, msg.MessageID, 0)
 		return

@@ -137,22 +137,18 @@ func (s *Service) sendPrivateVerifyPrompt(ctx context.Context, v model.Verificat
 	if err != nil || msg.MessageID <= 0 {
 		return bad("发送验证题失败，请重试")
 	}
-	// 持久化私聊题目时同时保留外部处罚写入的失效标记。
-	s.revivalMu.Lock()
-	defer s.revivalMu.Unlock()
-	latest, ok := s.store.Verify(v.ID)
-	if !ok || latest.Status != "pending" || latest.RecoveryBlocked || !latest.RecheckAt.IsZero() || !time.Now().Before(latest.ExpiresAt) {
-		s.scheduleCleanup(v.UserID, msg.MessageID, 0)
-		return bad("验证已结束，请联系管理员。")
-	}
-	v = latest
+	// 只更新仍然有效的原记录，避免等待其他成员的处罚请求。
 	previous := v.PrivateMessageID
-	v.PrivateMessageID = msg.MessageID
-	if err := s.store.PutVerify(v); err != nil {
-		v.PrivateMessageID = previous
-		_ = s.store.PutVerify(v)
-		_ = s.tg.DeleteMessage(ctx, v.UserID, msg.MessageID)
-		return bad("保存验证题失败，请重试")
+	err = s.store.ChangeCurrentVerification(v, func(current *model.Verification) error {
+		if current.Status != "pending" || current.RecoveryBlocked || !current.RecheckAt.IsZero() || !time.Now().Before(current.ExpiresAt) {
+			return store.ErrVerificationChanged
+		}
+		current.PrivateMessageID = msg.MessageID
+		return nil
+	})
+	if err != nil {
+		s.scheduleCleanup(v.UserID, msg.MessageID, 0)
+		return bad("验证已变化或暂时无法保存，请使用最新入口。")
 	}
 	if previous > 0 {
 		s.scheduleCleanup(v.UserID, previous, 0)

@@ -221,6 +221,7 @@ type Settings struct {
 	VerifyType              string                `json:"verify_type"`
 	TurnstileSiteKey        string                `json:"turnstile_site_key,omitempty"`
 	TurnstileSealed         string                `json:"-"`
+	TurnstileRejected       bool                  `json:"turnstile_rejected,omitempty"`
 	TurnstileStatus         *TurnstileStatus      `json:"turnstile_status,omitempty"`
 	VerifyTimeoutSec        int                   `json:"verify_timeout_sec"`
 	VerifyFailAction        string                `json:"verify_fail_action"`

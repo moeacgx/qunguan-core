@@ -112,7 +112,7 @@ func (s *Service) startVerify(ctx context.Context, chat model.Chat, user tg.User
 		pc := p
 		v.FailPenalty = &pc
 	}
-	problem := s.verificationProblem(v, st)
+	problem := s.verificationProblem(v, s.store.Settings(chat.ID))
 	if problem != "" {
 		v.RecheckAt = time.Now().Add(15 * time.Second)
 	} else {
@@ -380,15 +380,17 @@ func (s *Service) passVerify(ctx context.Context, v model.Verification) error {
 }
 
 func (s *Service) passVerifyLocked(ctx context.Context, v model.Verification) error {
-	if !time.Now().Before(v.ExpiresAt) {
-		return bad("验证已超时")
-	}
-	if current, ok := s.store.Verify(v.ID); !ok || current.RecoveryBlocked || !current.RecheckAt.IsZero() || current.VerifyBot != 0 && current.VerifyBot != s.botIdentity().ID {
+	if current, ok := s.store.Verify(v.ID); !ok || !store.SameVerification(current, v) || current.RecoveryBlocked || !current.RecheckAt.IsZero() || current.VerifyBot != 0 && current.VerifyBot != s.botIdentity().ID {
 		return denied("成员已被另外限制，请管理员核对。")
 	}
 	// 先记为等待恢复。若在调用 Telegram 前中断，维护任务仍能复查原锁。
-	claimed, ok := s.store.ClaimVerify(v.ID, verifyRestoreWaiting)
+	claimed, ok := s.store.ClaimVerify(v, verifyRestoreWaiting)
 	if !ok {
+		// 入口已检查提交时限，成功核验后若等待外部响应或处罚锁跨过期限，重新发题。
+		if !time.Now().Before(v.ExpiresAt) {
+			s.pauseVerification(ctx, v, "成员按时提交，核验返回时已过期，等待重新计时。")
+			return bad("核验耗时超过剩余时长，请等待群内新入口。")
+		}
 		return bad("验证状态保存失败，请重试")
 	}
 	s.clearVerificationPrompt(claimed)
@@ -405,7 +407,7 @@ func (s *Service) completeVerifyPass(ctx context.Context, claimed model.Verifica
 		s.pauseVerification(ctx, claimed, "验证已通过，恢复权限失败，等待复查。")
 		return bad("验证已通过，恢复权限待复查，请留意群内提示。")
 	}
-	if err := s.store.ChangeVerification(claimed.ID, func(current *model.Verification) error {
+	if err := s.store.ChangeCurrentVerification(claimed, func(current *model.Verification) error {
 		current.Status = "passed"
 		current.RecheckAt = time.Time{}
 		return nil
@@ -435,14 +437,14 @@ func (s *Service) wrongVerify(ctx context.Context, v model.Verification) error {
 	defer s.revivalMu.Unlock()
 	if v.MaxAttempts > 0 && v.Attempts+1 >= v.MaxAttempts {
 		current, ok := s.store.Verify(v.ID)
-		if !ok || current.RecoveryBlocked || !current.RecheckAt.IsZero() {
+		if !ok || !store.SameVerification(current, v) || current.RecoveryBlocked || !current.RecheckAt.IsZero() || !time.Now().Before(current.ExpiresAt) {
 			return bad("验证状态已变化，请查看群内提示。")
 		}
 		if _, valid := s.checkVerifyLock(ctx, current); !valid {
 			return bad("暂时无法确认原验证限制，请查看群内提示。")
 		}
 	}
-	next, failed, ok := s.store.WrongVerify(v.ID)
+	next, failed, ok := s.store.WrongVerify(v)
 	if !ok {
 		return bad("验证已结束或暂时无法保存答案")
 	}
@@ -460,6 +462,8 @@ func (s *Service) wrongVerify(ctx context.Context, v model.Verification) error {
 func (s *Service) cancelVerifyOnDeparture(chatID, userID int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.revivalMu.Lock()
+	defer s.revivalMu.Unlock()
 	delete(s.joins, fmt.Sprintf("%d:%d", chatID, userID))
 	if pending, ok := s.store.PendingVerify(chatID, userID); ok {
 		s.clearVerificationPrompt(pending)
@@ -476,7 +480,7 @@ func (s *Service) cancelVerifyOnDeparture(chatID, userID int64) {
 	}
 }
 
-// 调用方持有验证锁及处罚锁，并已在认领失败记录之前核对机器人权限和原验证锁。
+// 调用方持有处罚锁，并已在认领失败记录之前核对机器人权限和原验证锁。
 func (s *Service) applyVerifyFailLocked(ctx context.Context, v model.Verification, status string) {
 	s.clearVerificationPrompt(v)
 	if current, ok := s.store.Verify(v.ID); !ok || current.RecoveryBlocked || current.VerifyBot != 0 && current.VerifyBot != s.botIdentity().ID {
@@ -547,13 +551,16 @@ func (s *Service) muteAfterVerify(ctx context.Context, v model.Verification, min
 }
 
 func (s *Service) Expire(ctx context.Context) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	// 只互斥相互重叠的维护轮次，私聊和小程序入口无需等待整批复查。
+	if !s.verifySweepMu.TryLock() {
+		return
+	}
+	defer s.verifySweepMu.Unlock()
 	for _, v := range s.store.DueVerifications(time.Now()) {
 		if ctx.Err() != nil {
 			return
 		}
-		s.processDueVerification(ctx, v.ID)
+		s.processDueVerification(ctx, v)
 	}
 }
 

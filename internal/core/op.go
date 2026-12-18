@@ -105,9 +105,10 @@ type Service struct {
 	pollMu     sync.Mutex
 
 	// Expire management
-	expireCtx    context.Context
-	expireCancel context.CancelFunc
-	expireMu     sync.Mutex
+	verifySweepMu sync.Mutex
+	expireCtx     context.Context
+	expireCancel  context.CancelFunc
+	expireMu      sync.Mutex
 }
 
 type Options struct {
