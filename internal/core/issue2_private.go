@@ -3,7 +3,10 @@ package core
 import (
 	"context"
 	"fmt"
+	"net/url"
+	"strconv"
 	"strings"
+	"time"
 
 	"qunguan/internal/captcha"
 	"qunguan/internal/model"
@@ -59,8 +62,10 @@ func (s *Service) handlePrivateVerify(ctx context.Context, m *tg.Message, comman
 	}
 	v, err := s.activeVerify(m.From.ID, id)
 	if err == nil {
-		if !isVerifyText(v.Type) || v.PrivateMessageID == 0 {
+		if v.PrivateMessageID == 0 {
 			err = bad("请先打开群里的私聊验证链接")
+		} else if !isVerifyText(v.Type) {
+			err = bad("请点选私聊验证消息里的按钮。")
 		} else if strings.TrimSpace(answer) == "" {
 			err = bad("请发送文字答案")
 		} else {
@@ -76,24 +81,55 @@ func (s *Service) handlePrivateVerify(ctx context.Context, m *tg.Message, comman
 }
 
 func (s *Service) sendPrivateVerifyPrompt(ctx context.Context, v model.Verification) error {
-	if v.Type != "image" && v.Type != "qa" {
-		return bad("请使用群里的验证按钮")
-	}
 	chat, ok := s.store.Chat(v.ChatID)
 	if !ok || chat.Removed || !chat.IsGroup() {
 		return bad("原验证群不可用")
 	}
-	prompt := fmt.Sprintf("群：%s\n%s\n请回复这条消息，或发送 /verify %s 答案。", esc(chat.Title), esc(v.Prompt), v.ID)
+	remaining := max(1, int(time.Until(v.ExpiresAt).Seconds()))
+	prompt := fmt.Sprintf("群：%s · 剩余 %d 秒\n%s", esc(chat.Title), remaining, esc(v.Prompt))
 	var msg tg.Message
 	var err error
-	if v.Type == "image" {
-		var png []byte
-		png, err = captcha.PNG(v.Answer)
-		if err == nil {
-			msg, err = s.tg.SendPhoto(ctx, v.UserID, png, prompt, nil)
+	switch v.Type {
+	case "image":
+		png, renderErr := captcha.PNG(v.Answer)
+		if renderErr != nil {
+			return bad("图片生成失败，请重试")
 		}
-	} else {
-		msg, err = s.tg.SendMessage(ctx, v.UserID, prompt, nil)
+		msg, err = s.tg.SendPhoto(ctx, v.UserID, png, prompt, nil)
+	case "qa":
+		msg, err = s.tg.SendMessage(ctx, v.UserID, prompt+"\n请回复这条消息作答。", nil)
+	case "math", "grid":
+		if len(v.VerifyOptions) == 0 {
+			return bad("请使用原验证消息中的按钮。")
+		}
+		width := 2
+		if v.Type == "grid" {
+			width = 3
+		}
+		kb := &tg.InlineKeyboard{}
+		for i, option := range v.VerifyOptions {
+			answer := option
+			if v.Type == "grid" {
+				answer = strconv.Itoa(i)
+			}
+			if i%width == 0 {
+				kb.InlineKeyboard = append(kb.InlineKeyboard, nil)
+			}
+			index := i / width
+			kb.InlineKeyboard[index] = append(kb.InlineKeyboard[index], btn(option, "vf:"+v.ID+":"+answer))
+		}
+		msg, err = s.tg.SendMessage(ctx, v.UserID, prompt, kb)
+	case "turnstile":
+		address := s.miniURL("/verify")
+		status, _ := s.turnstileConfig(s.store.Settings(v.ChatID))
+		if status.Problem != "" {
+			return bad("本群人机验证暂不可用，请联系管理员。")
+		}
+		msg, err = s.tg.SendMessage(ctx, v.UserID, prompt, keyboard(row(tg.InlineButton{
+			Text: "打开人机验证", WebApp: &tg.WebAppInfo{URL: address + "?id=" + url.QueryEscape(v.ID)},
+		})))
+	default:
+		return bad("验证方式已变更，请联系管理员。")
 	}
 	if err != nil || msg.MessageID <= 0 {
 		return bad("发送验证题失败，请重试")
@@ -102,7 +138,7 @@ func (s *Service) sendPrivateVerifyPrompt(ctx context.Context, v model.Verificat
 	s.revivalMu.Lock()
 	defer s.revivalMu.Unlock()
 	latest, ok := s.store.Verify(v.ID)
-	if !ok || latest.Status != "pending" || latest.RecoveryBlocked {
+	if !ok || latest.Status != "pending" || latest.RecoveryBlocked || !time.Now().Before(latest.ExpiresAt) {
 		s.scheduleCleanup(v.UserID, msg.MessageID, 0)
 		return bad("验证已结束，请联系管理员。")
 	}

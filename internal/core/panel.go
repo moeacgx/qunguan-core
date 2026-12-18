@@ -188,6 +188,9 @@ func (s *Service) showScreen(ctx context.Context, userID, privateChat int64, mes
 		return denied("频道没有这项群功能")
 	}
 	settings := s.store.Settings(chatID)
+	if screen == "verify" {
+		settings = s.publicSettings(settings)
+	}
 	version := settings.UpdatedAt
 	var text string
 	var kb *tg.InlineKeyboard
@@ -307,23 +310,26 @@ func (s *Service) renderScreen(acc Access, screen string, st model.Settings) (st
 }
 
 func renderVerify(head, id string, st model.Settings, supergroup bool, back tg.InlineButton) (string, *tg.InlineKeyboard) {
-	body := head + "\n\n进群后先查资料，再按设置答题。"
+	body := head + "\n\n进群后先查资料，再私聊验证。"
 	rows := [][]tg.InlineButton{}
 	if supergroup {
-		body = head + "\n\n进群前审核申请，进群后检查资料和答题。"
+		body = head + "\n\n进群前审核申请，进群后检查资料并私聊验证。"
 		rows = append(rows, row(
 			btn("📨 入群申请审核 · "+onOff(st.JoinRequestScreening.Enabled), "nav:"+id+":joinreq"),
 			btn("📋 审核记录", "nav:"+id+":reviews"),
 		))
 	}
-	body += "\n\n<b>答题验证：</b>" + onOff(st.VerifyEnabled)
+	body += "\n\n<b>私聊验证：</b>" + onOff(st.VerifyEnabled)
 	body += "\n<b>验证时长：</b>" + durationText(st.VerifyTimeoutSec)
 	body += "\n<b>超时处理：</b>" + verifyPenaltyText(st)
 	if st.VerifyType == "qa" && (trim(st.QAQuestion) == "" || len(st.QAAnswers) == 0) {
 		body += "\n\n⚠️ 请先在小程序填写问题和答案。"
 	}
+	if st.VerifyType == "turnstile" && st.TurnstileStatus != nil && st.TurnstileStatus.Problem != "" {
+		body += "\n\n" + esc(st.TurnstileStatus.Problem) + "，请在群管小程序配置。"
+	}
 	modes := row(rowLabel(id, "模式"))
-	for _, mode := range []struct{ key, label string }{{"math", "算术"}, {"image", "图片"}, {"grid", "网格"}, {"qa", "问答"}} {
+	for _, mode := range []struct{ key, label string }{{"math", "算术"}, {"image", "图片"}, {"grid", "网格"}, {"qa", "问答"}, {"turnstile", "人机"}} {
 		modes = append(modes, btn(mark(st.VerifyType == mode.key, mode.label), "vt:"+id+":"+mode.key))
 	}
 	times := row(rowLabel(id, "验证时长"))
@@ -335,7 +341,7 @@ func renderVerify(head, id string, st model.Settings, supergroup bool, back tg.I
 		modeRow(id, "昵称", profileMode(st.NicknameEnabled, st.NicknameDirectOnly), "tg:"+id+":nick:", ""),
 		modeRow(id, "个人简介", profileMode(st.BioEnabled, st.BioDirectOnly), "tg:"+id+":bio:", ""),
 		row(rulesButton(id, "verify"), penaltiesButton(id, "verify")),
-		toggleRow(id, "答题验证", "verify", st.VerifyEnabled),
+		toggleRow(id, "私聊验证", "verify", st.VerifyEnabled),
 		modes,
 		times,
 		optionRow(id, "管理员放行", "approval-toggle", st.AdminApproval),

@@ -38,7 +38,7 @@ func (s *Server) protect(next http.Handler) http.Handler {
 			}
 		}
 		page := strings.TrimSuffix(r.URL.Path, "/")
-		if !strings.HasSuffix(page, "/manage") && !strings.HasSuffix(page, "/revive") {
+		if !strings.HasSuffix(page, "/manage") && !strings.HasSuffix(page, "/revive") && !strings.HasSuffix(page, "/verify") {
 			w.Header().Set("X-Frame-Options", "DENY")
 		}
 		next.ServeHTTP(w, r)

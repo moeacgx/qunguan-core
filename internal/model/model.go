@@ -190,11 +190,20 @@ type JoinRequestScreening struct {
 	CheckBio      bool `json:"check_bio"`
 }
 
+type TurnstileStatus struct {
+	Hostname    string `json:"hostname"`
+	MasterReady bool   `json:"master_ready"`
+	SecretSet   bool   `json:"secret_set"`
+	Problem     string `json:"problem,omitempty"`
+}
+
 type Settings struct {
-	TemplateRevision uint64  `json:"template_revision,omitempty"`
-	Cleanup          Cleanup `json:"cleanup,omitzero"`
-	AdminApproval    bool    `json:"admin_approval,omitempty"`
-	RevivalEnabled   bool    `json:"revival_enabled,omitempty"`
+	TemplateRevision uint64   `json:"template_revision,omitempty"`
+	Cleanup          Cleanup  `json:"cleanup,omitzero"`
+	AdminApproval    bool     `json:"admin_approval,omitempty"`
+	RevivalEnabled   bool     `json:"revival_enabled,omitempty"`
+	RevivalMode      string   `json:"revival_mode,omitempty"`
+	RevivalGames     []string `json:"revival_games,omitempty"`
 	ProfileReview
 	NewMemberRestriction    *NewMemberRestriction `json:"new_member_restriction"`
 	AntiSpam                AntiSpam              `json:"anti_spam"`
@@ -210,6 +219,9 @@ type Settings struct {
 	WelcomeText             string                `json:"welcome_text"`
 	VerifyEnabled           bool                  `json:"verify_enabled"`
 	VerifyType              string                `json:"verify_type"`
+	TurnstileSiteKey        string                `json:"turnstile_site_key,omitempty"`
+	TurnstileSealed         string                `json:"-"`
+	TurnstileStatus         *TurnstileStatus      `json:"turnstile_status,omitempty"`
 	VerifyTimeoutSec        int                   `json:"verify_timeout_sec"`
 	VerifyFailAction        string                `json:"verify_fail_action"`
 	QAQuestion              string                `json:"qa_question"`
@@ -252,6 +264,7 @@ func DefaultSettings(chatID int64) Settings {
 }
 
 type MuteLock struct {
+	VerificationID  string      `json:"verification_id,omitempty"`
 	NewMember       bool        `json:"new_member,omitempty"`
 	AppliedUntil    int64       `json:"applied_until"`
 	Permanent       bool        `json:"permanent,omitempty"`
@@ -260,7 +273,14 @@ type MuteLock struct {
 	PriorUntil      int64       `json:"prior_until"`
 }
 
+const MaxRevivalTries = 3
+
 type Verification struct {
+	PrivateOnly   bool                    `json:"private_only,omitempty"`
+	VerifyOptions []string                `json:"verify_options,omitempty"`
+	VerifyBot     int64                   `json:"verify_bot,omitempty"`
+	RecoveryGames [MaxRevivalTries]string `json:"recovery_games,omitzero"`
+
 	RecoveryConfirmed bool      `json:"recovery_confirmed,omitempty"`
 	RecoveryBlocked   bool      `json:"recovery_blocked,omitempty"`
 	RecoveryKind      string    `json:"recovery_kind,omitempty"`

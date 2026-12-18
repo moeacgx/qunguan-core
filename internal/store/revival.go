@@ -28,31 +28,34 @@ func (s *Store) ChangeRecovery(id string, change func(*model.Verification) error
 	return nil
 }
 
-// 新的处罚覆盖待验证和已发出的复活资格。封禁来源不明时按不可恢复处理。
+// 新的处罚覆盖待验证和已发出的复活资格。机器人失去管理权时，整群的来源都需要重新确认。
 func (s *Store) BlockRecovery(chat, user int64) error {
+	return s.blockRecoveries(chat, user, false)
+}
+
+func (s *Store) BlockChatRecoveries(chat int64) error {
+	return s.blockRecoveries(chat, 0, true)
+}
+
+func (s *Store) blockRecoveries(chat, user int64, allMembers bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var changed []*model.Verification
+	changed := false
 	for _, v := range s.st.Verify {
-		if v.ChatID != chat || v.UserID != user || v.RecoveryBlocked {
+		if v.ChatID != chat || !allMembers && v.UserID != user || v.RecoveryBlocked {
 			continue
 		}
 		if v.RecoveryKind == "" && v.Status != "pending" && v.Status != "passed_waiting_restore" && v.Status != "failed" && v.Status != "timeout" {
 			continue
 		}
 		v.RecoveryBlocked = true
-		changed = append(changed, v)
+		changed = true
 	}
-	if len(changed) == 0 {
+	if !changed {
 		return nil
 	}
-	if err := s.persist(); err != nil {
-		for _, v := range changed {
-			v.RecoveryBlocked = false
-		}
-		return err
-	}
-	return nil
+	// 外部管理员的操作已经生效。即使写盘失败，也必须在本进程内拒绝解限。
+	return s.persist()
 }
 
 func (s *Store) Recoveries(bot, user int64) []model.Verification {

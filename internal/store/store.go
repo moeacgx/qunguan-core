@@ -27,6 +27,7 @@ type State struct {
 	Chats            map[int64]*model.Chat            `json:"chats"`
 	Admins           map[string]*model.Admin          `json:"admins"`
 	Settings         map[int64]*model.Settings        `json:"settings"`
+	TurnstileSecrets map[int64]string                 `json:"turnstile_secrets,omitempty"`
 	Sessions         map[string]*model.WebSession     `json:"sessions"`
 	Verify           map[string]*model.Verification   `json:"verify"`
 	Mutes            map[string]model.MuteLock        `json:"mutes,omitempty"`
@@ -79,6 +80,9 @@ func (st *State) normalize() {
 	if st.Settings == nil {
 		st.Settings = map[int64]*model.Settings{}
 	}
+	if st.TurnstileSecrets == nil {
+		st.TurnstileSecrets = map[int64]string{}
+	}
 	if st.Sessions == nil {
 		st.Sessions = map[string]*model.WebSession{}
 	}
@@ -130,6 +134,11 @@ func Open(path string) (*Store, error) {
 		return nil, fmt.Errorf("read state: %w", err)
 	}
 	s.st.normalize()
+	for id, sealed := range s.st.TurnstileSecrets {
+		if settings := s.st.Settings[id]; settings != nil {
+			settings.TurnstileSealed = sealed
+		}
+	}
 	return s, nil
 }
 
@@ -335,6 +344,7 @@ func (s *Store) Settings(chatID int64) model.Settings {
 }
 
 func cloneSettings(in model.Settings) model.Settings {
+	in.RevivalGames = append([]string(nil), in.RevivalGames...)
 	if in.RateLimit.WindowSeconds == 0 {
 		in.RateLimit = model.DefaultRateLimit()
 	}
@@ -385,7 +395,19 @@ func (s *Store) UpdateSettings(chatID int64, fn func(*model.Settings) error) (mo
 	cur.UpdatedAt = time.Now().UTC()
 	next := cloneSettings(cur)
 	s.st.Settings[chatID] = &next
+	// 公开设置的 JSON 永远不包含密文。密文和站点配置在同一次持久化中提交。
+	previousSecret, hadSecret := s.st.TurnstileSecrets[chatID]
+	if next.TurnstileSealed != "" {
+		s.st.TurnstileSecrets[chatID] = next.TurnstileSealed
+	} else {
+		delete(s.st.TurnstileSecrets, chatID)
+	}
 	if err := s.persist(); err != nil {
+		if hadSecret {
+			s.st.TurnstileSecrets[chatID] = previousSecret
+		} else {
+			delete(s.st.TurnstileSecrets, chatID)
+		}
 		if had {
 			s.st.Settings[chatID] = prev
 		} else {

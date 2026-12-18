@@ -1,26 +1,28 @@
 <script setup>
-import { onMounted, onUnmounted, ref } from "vue";
+import { onMounted, ref } from "vue";
+import ArcadeGame from "./ArcadeGame.vue";
+import { games } from "./arcade.js";
 
 const groups = ref([]);
 const current = ref(null);
 const game = ref(null);
-const picked = ref([]);
-const remaining = ref(0);
 const busy = ref(false);
 const message = ref("");
 const passed = ref(false);
 const params = new URLSearchParams(location.hash.slice(1));
 const initData = window.Telegram?.WebApp?.initData || params.get("tgWebAppData");
-let timer;
 
-async function request(action, id, answer) {
+async function request(action, id, fields = {}) {
   const response = await fetch("/api/revive", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ action, id, answer, init_data: initData }),
+    headers: { "Content-Type": "application/json", "X-QG-Client": "mini" },
+    body: JSON.stringify({ action, id, init_data: initData, ...fields }),
+    signal: AbortSignal.timeout(15000),
+  }).catch(() => {
+    throw new Error("连接中断，请返回列表核对复活状态。");
   });
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error || "请求失败，请重试。");
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data) throw new Error(data?.error || "请求失败，请重试。");
   return data;
 }
 
@@ -41,24 +43,15 @@ async function load() {
   }
 }
 
-async function start(group) {
-  if (busy.value || game.value) return;
+async function start(group, choice) {
+  if (busy.value || game.value || !group.remaining) return;
   busy.value = true;
   current.value = group;
   message.value = "";
-  picked.value = [];
   try {
-    game.value = await request("start", group.id);
-    remaining.value = game.value.seconds;
-    const ends = Date.now() + remaining.value * 1000;
-    timer = setInterval(() => {
-      remaining.value = Math.max(0, Math.ceil((ends - Date.now()) / 1000));
-      if (!remaining.value) {
-        clearInterval(timer);
-        game.value = null;
-        message.value = "本局超时，请重新挑战。";
-      }
-    }, 250);
+    const data = await request("start", group.id, { protocol: 2, choice });
+    if (!Object.hasOwn(games, data.kind) || data.steps?.length !== 4) throw new Error("请重新打开复活小游戏。");
+    game.value = data;
   } catch (error) {
     message.value = error.message;
   } finally {
@@ -66,36 +59,23 @@ async function start(group) {
   }
 }
 
-async function pick(index) {
-  if (busy.value || !game.value || picked.value.includes(index)) return;
-  picked.value.push(index);
-  if (picked.value.length !== 4) return;
-  clearInterval(timer);
-  busy.value = true;
-  try {
-    const data = await request("finish", game.value.id, picked.value);
-    message.value = data.result;
-    passed.value = true;
-  } catch (error) {
-    message.value = error.message;
-  } finally {
-    game.value = null;
-    busy.value = false;
-  }
+function result(ok, text) {
+  game.value = null;
+  passed.value = ok;
+  message.value = text;
 }
 
 onMounted(() => {
   document.title = "验证复活";
   load();
 });
-onUnmounted(() => clearInterval(timer));
 </script>
 
 <template>
   <main>
     <header>
       <h1>验证复活</h1>
-      <span v-if="game" class="timer">{{ remaining }} 秒</span>
+      <span v-if="game" class="timer">还可重试 {{ game.remaining }} 次</span>
     </header>
     <section v-if="!initData">
       <h2>从 Telegram 私聊进入</h2>
@@ -104,15 +84,7 @@ onUnmounted(() => clearInterval(timer));
     </section>
     <template v-else-if="game">
       <p>{{ current.title }}</p>
-      <h2>按图示顺序点亮 4 个水果</h2>
-      <img class="hint" :src="game.hint" alt="从左到右依次选择对应的水果" />
-      <div class="board">
-        <button v-for="(src, i) in game.board" :key="i" :disabled="busy || picked.includes(i)" :aria-label="`位置 ${i + 1}`" @click="pick(i)">
-          <img :src="src" alt="" />
-          <b v-if="picked.includes(i)">{{ picked.indexOf(i) + 1 }}</b>
-        </button>
-      </div>
-      <p role="status">{{ busy ? '正在复查限制…' : `已选择 ${picked.length} / 4` }}</p>
+      <ArcadeGame :key="game.id" :kind="game.kind" :challenge="game" :request="request" @result="result" />
     </template>
     <section v-else-if="message" aria-live="polite">
       <h2>{{ passed ? '挑战通过' : '复活状态' }}</h2>
@@ -121,11 +93,15 @@ onUnmounted(() => clearInterval(timer));
     </section>
     <template v-else>
       <p v-if="busy" role="status">正在核对复活资格…</p>
-      <p v-else>每局 60 秒，每次验证失败最多挑战 3 次。</p>
+      <p v-else>每局限时 60 秒，每次验证失败最多挑战 3 次，开局即计次。</p>
       <section v-for="group in groups" :key="group.id">
         <h2>{{ group.title }}</h2>
         <p>{{ group.kind === 'ban' ? '通关后可以重新申请入群。' : '通关后解除本次验证禁言。' }}</p>
-        <button class="primary" :disabled="busy || !group.remaining" @click="start(group)">{{ group.remaining ? `开始挑战 · 剩 ${group.remaining} 次` : '次数已用完' }}</button>
+        <template v-if="group.choices && group.remaining">
+          <p>自选游戏 · 剩 {{ group.remaining }} 次</p>
+          <button v-for="key in group.choices" :key="key" class="primary" :disabled="busy" @click="start(group, key)">{{ games[key].name }}</button>
+        </template>
+        <button v-else class="primary" :disabled="busy || !group.remaining" @click="start(group)">{{ group.remaining ? `开始挑战 · 剩 ${group.remaining} 次` : '次数已用完' }}</button>
       </section>
     </template>
   </main>
@@ -144,10 +120,4 @@ button { position: relative; border: 0; background: #fff; border-radius: 15px; c
 button:focus-visible { outline: 3px solid #2e94fb; }
 .primary { background: #12735e; color: white; padding: 11px; width: 100%; margin-top: 6px; }
 .primary:disabled { opacity: .55; }
-.hint { width: 90%; display: block; background: #fff; border-radius: 16px; margin: 12px auto 18px; }
-.board { display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; max-width: 360px; margin: auto; }
-.board button { display: grid; place-items: center; aspect-ratio: 1; min-width: 0; padding: 6px; box-shadow: 0 2px 1px #234c3a20; }
-.board img { width: 88%; max-width: 88px; }
-.board b { position: absolute; right: 4px; top: 4px; background: #12735e; color: white; width: 26px; border-radius: 50%; }
-.board button:has(b) { box-shadow: inset 0 0 0 3px #168060; background: #e5f8eb; }
 </style>

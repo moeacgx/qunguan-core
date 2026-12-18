@@ -34,7 +34,7 @@ const role = computed(() => {
   return "管理员";
 });
 const accessLabels = { all: "所有管理员", creator: "仅群主", promote: "可添加管理员的成员", restrict: "可封禁成员的管理员" };
-const methods = { math: "算术题", grid: "网格验证", image: "图片验证", qa: "自定义问答" };
+const methods = { math: "算术题", grid: "网格验证", image: "图片验证", qa: "自定义问答", turnstile: "Cloudflare Turnstile" };
 const catalog = computed(() => {
   const f = props.form;
   const request = props.screening;
@@ -56,7 +56,9 @@ const catalog = computed(() => {
     if (supergroup && request.enabled) admission.push("申请审核");
     if (f.nickname_enabled || f.bio_enabled) admission.push("资料检查");
     if (f.verify_enabled) admission.push((methods[f.verify_type] || "答题") + " · " + duration);
-    add("verify", "进群验证", "新成员", "defaults", "#39a773", verify, supergroup ? "管理入群申请、资料检查与答题验证" : "管理资料检查与答题验证", admission.join("、") || "新成员可直接进群");
+    if (f.verify_type === "turnstile" && !f.verify_enabled && props.view.settings.turnstile_status?.problem) admission.push("Turnstile 待配置");
+    if (supergroup && f.revival_enabled) admission.push(props.view.revival_problem || "小游戏复活");
+    add("verify", "进群验证", "新成员", "defaults", "#39a773", verify, supergroup ? "管理入群申请、资料检查、私聊验证与小游戏复活" : "管理资料检查与私聊验证", admission.join("、") || "新成员可直接进群");
     add("welcome", "进群欢迎", "新成员", "welcome", "#348af3", f.welcome_enabled, "新成员加入时发送欢迎消息", f.welcome_text || "编辑欢迎内容");
     if (supergroup) {
       const limit = f.new_member_restriction;

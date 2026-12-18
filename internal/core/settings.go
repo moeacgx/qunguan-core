@@ -15,6 +15,8 @@ type SettingsPatch struct {
 	CleanupChange                   *cleanupChange
 	AdminApproval                   *bool
 	RevivalEnabled                  *bool
+	RevivalMode                     *string
+	RevivalGames                    *[]string
 	ExpectedUpdatedAt               *time.Time
 	NicknameDirectOnly              *bool
 	BioDirectOnly                   *bool
@@ -39,6 +41,8 @@ type SettingsPatch struct {
 	WelcomeText                     *string
 	VerifyEnabled                   *bool
 	VerifyType                      *string
+	TurnstileSiteKey                *string
+	TurnstileSecret                 *string
 	VerifyTimeoutSec                *int
 	VerifyFailAction                *string
 	QAQuestion                      *string
@@ -75,14 +79,14 @@ func sameRules(a, b []model.ModerationRule) bool {
 }
 
 func (p SettingsPatch) groupOnly() bool {
-	if p.CleanupChange != nil || p.AdminApproval != nil || p.RevivalEnabled != nil {
+	if p.CleanupChange != nil || p.AdminApproval != nil || p.RevivalEnabled != nil || p.RevivalMode != nil || p.RevivalGames != nil {
 		return true
 	}
 	return p.NicknameDirectOnly != nil || p.BioDirectOnly != nil || p.RateLimit != nil ||
 		p.NewMemberRestriction != nil || p.AntiSpam != nil || p.SpeechChecks != nil || p.NightMode != nil ||
 		p.MemberStatisticsEnabled != nil || p.StatisticsEnabled != nil || p.ControlAccess != nil ||
 		p.ModerationRules != nil || p.JEVModel != nil || p.WelcomeEnabled != nil || p.WelcomeText != nil || p.VerifyEnabled != nil ||
-		p.VerifyType != nil || p.VerifyTimeoutSec != nil || p.VerifyFailAction != nil ||
+		p.VerifyType != nil || p.TurnstileSiteKey != nil || p.TurnstileSecret != nil || p.VerifyTimeoutSec != nil || p.VerifyFailAction != nil ||
 		p.QAQuestion != nil || p.QAAnswers != nil || p.NicknameEnabled != nil ||
 		p.BioEnabled != nil || p.MessageCheckEnabled != nil || p.RequireAvatar != nil ||
 		p.RequireUsername != nil || p.Policy.touchesPolicy()
@@ -96,11 +100,14 @@ func (s *Service) PatchSettings(ctx context.Context, actor, chatID int64, p Sett
 	if acc.Chat.IsChannel() && p.groupOnly() {
 		return s.store.Settings(chatID), denied("频道没有这项群功能")
 	}
-	if p.RevivalEnabled != nil {
+	if (p.TurnstileSiteKey != nil || p.TurnstileSecret != nil) && !acc.Member.Flags().CanRestrictMembers {
+		return model.Settings{}, denied("管理 Turnstile 需要限制成员权限。")
+	}
+	if p.RevivalEnabled != nil || p.RevivalMode != nil || p.RevivalGames != nil {
 		if acc.Chat.Type != "supergroup" || !acc.Member.Flags().CanRestrictMembers {
 			return model.Settings{}, denied("管理复活需要超级群的限制成员权限")
 		}
-		if *p.RevivalEnabled && !acc.Bot.Flags().CanRestrictMembers {
+		if p.RevivalEnabled != nil && *p.RevivalEnabled && !acc.Bot.Flags().CanRestrictMembers {
 			return model.Settings{}, denied("机器人需要限制成员权限")
 		}
 	}
@@ -168,6 +175,11 @@ func (s *Service) PatchSettings(ctx context.Context, actor, chatID int64, p Sett
 		s.groupPermissionMu.Lock()
 		defer s.groupPermissionMu.Unlock()
 	}
+	verifyChange := p.VerifyEnabled != nil || p.VerifyType != nil || p.TurnstileSiteKey != nil || p.TurnstileSecret != nil
+	if verifyChange || p.RevivalEnabled != nil || p.RevivalMode != nil || p.RevivalGames != nil {
+		s.revivalMu.Lock()
+		defer s.revivalMu.Unlock()
+	}
 	result, err := s.store.UpdateSettings(chatID, func(st *model.Settings) error {
 		if err := checkMenuWrite(ctx, chatID, st); err != nil {
 			return err
@@ -186,12 +198,24 @@ func (s *Service) PatchSettings(ctx context.Context, actor, chatID int64, p Sett
 		if err := validateRateLimitBotPermissions(acc.Bot, messageCheckEnabled, rateLimit); err != nil {
 			return err
 		}
-		return applyPatch(st, p)
+		if verifyChange && st.VerifyType == "turnstile" {
+			st.VerifyEnabled = s.publicSettings(*st).VerifyEnabled
+		}
+		if err := applyPatch(st, p); err != nil {
+			return err
+		}
+		if verifyChange {
+			if st.VerifyType == "turnstile" && st.VerifyEnabled && !acc.Bot.Flags().CanRestrictMembers {
+				return denied("机器人需要限制成员权限才能启用 Turnstile。")
+			}
+			return s.configureTurnstile(st, p)
+		}
+		return nil
 	})
 	if a := actionOf(ctx); a != nil && err == nil {
 		a.saved = true
 	}
-	return result, err
+	return s.publicSettings(result), err
 }
 
 func validateRateLimitBotPermissions(bot tg.ChatMember, messageCheckEnabled bool, rateLimit model.RateLimit) error {
@@ -223,6 +247,14 @@ func applyPatch(st *model.Settings, p SettingsPatch) error {
 	}
 	if p.ExpectedUpdatedAt != nil && !st.UpdatedAt.Equal(*p.ExpectedUpdatedAt) {
 		return settingsConflict()
+	}
+	if p.RevivalMode != nil || p.RevivalGames != nil {
+		if p.RevivalMode == nil || p.RevivalGames == nil || p.ExpectedUpdatedAt == nil {
+			return bad("请重新读取本群的游戏设置。")
+		}
+		if err := setRevivalGames(st, *p.RevivalMode, *p.RevivalGames); err != nil {
+			return err
+		}
 	}
 	if p.NewMemberRestriction != nil {
 		if p.ExpectedNewMemberRestriction == nil || st.NewMemberRestriction == nil || *p.ExpectedNewMemberRestriction != *st.NewMemberRestriction {
@@ -331,7 +363,7 @@ func applyPatch(st *model.Settings, p SettingsPatch) error {
 	}
 	if p.VerifyType != nil {
 		switch *p.VerifyType {
-		case "image", "grid", "math", "qa":
+		case "image", "grid", "math", "qa", "turnstile":
 			st.VerifyType = *p.VerifyType
 		default:
 			return bad("不支持的验证类型")
@@ -458,7 +490,7 @@ func (s *Service) Unmute(ctx context.Context, actor, chatID, target int64) error
 	if st.GroupClosed {
 		return bad("群已关闭，不能解除单人限制，以免放宽全员关闭")
 	}
-	if err := s.releaseMute(ctx, chatID, target, st.MemberPerms); err != nil {
+	if err := s.releaseMute(ctx, chatID, target, st.MemberPerms, ""); err != nil {
 		return err
 	}
 	if err := s.invalidateRecovery(chatID, target); err != nil {

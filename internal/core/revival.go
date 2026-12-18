@@ -12,28 +12,24 @@ import (
 	"qunguan/internal/tglogin"
 )
 
-const revivalTries = 3
 const revivalLife = time.Minute
 
-type revivalGame struct {
-	owner        int64
-	verification string
-	deadline     time.Time
-	answer       []int
-}
-
 type RevivalInput struct {
-	InitData string `json:"init_data"`
-	Action   string `json:"action"`
-	ID       string `json:"id"`
-	Answer   []int  `json:"answer"`
+	InitData string   `json:"init_data"`
+	Action   string   `json:"action"`
+	ID       string   `json:"id"`
+	Protocol int      `json:"protocol"`
+	Choice   string   `json:"choice"`
+	Frame    int      `json:"frame"`
+	Moves    [][2]int `json:"moves"`
 }
 
 type revivalChoice struct {
-	ID        string `json:"id"`
-	Title     string `json:"title"`
-	Kind      string `json:"kind"`
-	Remaining int    `json:"remaining"`
+	ID        string   `json:"id"`
+	Title     string   `json:"title"`
+	Kind      string   `json:"kind"`
+	Remaining int      `json:"remaining"`
+	Choices   []string `json:"choices,omitempty"`
 }
 
 func (s *Service) revivalURL() string {
@@ -51,10 +47,20 @@ func (s *Service) recoveryChoices(user int64) []revivalChoice {
 	list := []revivalChoice{}
 	for _, v := range s.store.Recoveries(s.botIdentity().ID, user) {
 		chat, ok := s.store.Chat(v.ChatID)
-		if !ok || chat.Removed || v.RecoveryKind == "ban" && !v.RecoveryConfirmed || !s.store.Settings(v.ChatID).RevivalEnabled {
+		st := s.store.Settings(v.ChatID)
+		if !ok || chat.Removed || chat.Type != "supergroup" || st.GroupClosed || !st.RevivalEnabled || !recoverySource(v) {
 			continue
 		}
-		list = append(list, revivalChoice{v.ID, chat.Title, v.RecoveryKind, max(0, revivalTries-v.RecoveryTries)})
+		if v.RecoveryKind == "mute" {
+			if _, ok := s.recoveryMute(v); !ok {
+				continue
+			}
+		}
+		item := revivalChoice{ID: v.ID, Title: chat.Title, Kind: v.RecoveryKind, Remaining: max(0, model.MaxRevivalTries-v.RecoveryTries)}
+		if st.RevivalMode == "choice" {
+			item.Choices = revivalPool(st)
+		}
+		list = append(list, item)
 	}
 	return list
 }
@@ -68,7 +74,7 @@ func (s *Service) showRevival(ctx context.Context, user int64) {
 	if address == "" {
 		text = "小游戏暂未配置，请联系管理员。"
 	} else if s.hasRevival(user) {
-		text = "🎮 验证复活\n\n按顺序点亮 4 个水果。每次验证失败最多挑战 3 次。"
+		text = "🎮 验证复活\n\n每次验证失败最多挑战 3 次，开局即计次。仅可解除本次入群验证限制。"
 		kb = keyboard(row(revivalButton(address)))
 	} else {
 		text += "当前没有可复活的记录。"
@@ -83,7 +89,7 @@ func (s *Service) offerRecovery(ctx context.Context, v model.Verification, kind 
 		return
 	}
 	bot := s.botIdentity()
-	if bot.ID <= 0 || s.revivalURL() == "" {
+	if bot.ID <= 0 || v.VerifyBot != 0 && bot.ID != v.VerifyBot || s.revivalURL() == "" {
 		return
 	}
 	expires := time.Now().Add(24 * time.Hour).Unix()
@@ -106,6 +112,9 @@ func (s *Service) offerRecovery(ctx context.Context, v model.Verification, kind 
 	if bot.Username != "" {
 		notice += "\n<a href=\"https://t.me/" + esc(bot.Username) + "?start=revive\">🎮 私聊机器人申请复活</a>"
 	}
+	if v.PrivateMessageID > 0 {
+		_, _ = s.tg.SendMessage(ctx, v.UserID, "入群验证未通过。可在限制有效期内挑战复活小游戏，最多 3 次。", keyboard(row(revivalButton(s.revivalURL()))))
+	}
 }
 
 // 调用方持有 revivalMu，先撤销资格，再执行新的限制。
@@ -123,7 +132,7 @@ func (s *Service) observeRestriction(ev *tg.ChatMemberUpdated) {
 			s.revivalMu.Lock()
 			defer s.revivalMu.Unlock()
 			for _, v := range s.store.Recoveries(ev.From.ID, ev.NewChatMember.User.ID) {
-				if v.ChatID == ev.Chat.ID && v.RecoveryKind == "ban" && stillOurLock(v, ev.OldChatMember) && ev.NewChatMember.UntilDate == v.RecoveryUntil {
+				if v.ChatID == ev.Chat.ID && v.UserID == ev.OldChatMember.User.ID && v.RecoveryKind == "ban" && stillOurLock(v, ev.OldChatMember) && ev.NewChatMember.UntilDate == v.RecoveryUntil {
 					_ = s.store.ChangeRecovery(v.ID, func(current *model.Verification) error { current.RecoveryConfirmed = true; return nil })
 				}
 			}
@@ -140,10 +149,34 @@ func (s *Service) observeRestriction(ev *tg.ChatMemberUpdated) {
 	}
 }
 
+// 资格必须与当次失败处理一致。永久封禁另需本机器人从该验证锁转为封禁的事件。
+func recoverySource(v model.Verification) bool {
+	if v.RecoveryBot <= 0 || v.VerifyBot != 0 && v.RecoveryBot != v.VerifyBot || v.RecoveryTries < 0 || v.RecoveryTries > model.MaxRevivalTries {
+		return false
+	}
+	if v.RecoveryBlocked || !v.PriorKnown || v.PriorRestricted || v.NewMemberMuted || v.AppliedUntil <= 0 || v.RecoveryExpires <= time.Now().Unix() || (v.Status != "failed" && v.Status != "timeout") {
+		return false
+	}
+	switch v.RecoveryKind {
+	case "ban":
+		return v.RecoveryConfirmed && v.RecoveryUntil == 0 && v.FailPenalty != nil && v.FailPenalty.Action == model.PenaltyBan
+	case "mute":
+		return v.RecoveryUntil >= v.RecoveryExpires && v.FailPenalty != nil && v.FailPenalty.Action == model.PenaltyMute
+	case "restrict":
+		return v.RecoveryUntil == v.AppliedUntil && v.FailPenalty == nil && v.FailAction == "restrict"
+	}
+	return false
+}
+
+func (s *Service) recoveryMute(v model.Verification) (model.MuteLock, bool) {
+	lock, ok := s.store.MuteLock(v.ChatID, v.UserID)
+	return lock, ok && lock.VerificationID == v.ID && !lock.PriorRestricted && !lock.NewMember && lock.AppliedUntil == v.RecoveryUntil
+}
+
 func (s *Service) checkRecovery(ctx context.Context, id string, user int64) (model.Verification, error) {
 	v, ok := s.store.Verify(id)
 	unavailable := denied("当前限制不符合复活条件，请联系管理员。")
-	if !ok || v.UserID != user || v.RecoveryBot != s.botIdentity().ID || v.RecoveryBot <= 0 || v.RecoveryBlocked || !v.PriorKnown || v.PriorRestricted || v.NewMemberMuted || v.RecoveryExpires <= time.Now().Unix() || (v.Status != "failed" && v.Status != "timeout") {
+	if !ok || v.UserID != user || v.RecoveryBot != s.botIdentity().ID || v.RecoveryBot <= 0 || !recoverySource(v) {
 		return v, unavailable
 	}
 	chat, found := s.store.Chat(v.ChatID)
@@ -167,16 +200,16 @@ func (s *Service) checkRecovery(ctx context.Context, id string, user int64) (mod
 	}
 	switch v.RecoveryKind {
 	case "ban":
-		if !v.RecoveryConfirmed || v.FailPenalty == nil || v.FailPenalty.Action != model.PenaltyBan || member.Status != "kicked" || member.UntilDate != v.RecoveryUntil {
+		if member.Status != "kicked" || member.UntilDate != v.RecoveryUntil {
 			return v, unavailable
 		}
 	case "mute":
-		lock, exists := s.store.MuteLock(v.ChatID, user)
-		if v.FailPenalty == nil || v.FailPenalty.Action != model.PenaltyMute || !exists || lock.PriorRestricted || lock.NewMember || lock.AppliedUntil != v.RecoveryUntil || !ownsMute(lock, member) {
+		lock, exists := s.recoveryMute(v)
+		if !exists || !ownsMute(lock, member) {
 			return v, unavailable
 		}
 	case "restrict":
-		if v.FailPenalty != nil || v.FailAction != "restrict" || !stillOurLock(v, member) {
+		if !stillOurLock(v, member) {
 			return v, unavailable
 		}
 	default:
@@ -212,11 +245,14 @@ func (s *Service) Revival(ctx context.Context, in RevivalInput) (any, error) {
 	}
 	switch in.Action {
 	case "start":
+		if in.Protocol != 2 {
+			return nil, bad("请重新打开复活小程序。")
+		}
 		record, found := s.store.Verify(in.ID)
 		if !found || record.UserID != uid {
 			return nil, denied("无效的复活记录。")
 		}
-		if record.RecoveryTries >= revivalTries {
+		if record.RecoveryTries < 0 || record.RecoveryTries >= model.MaxRevivalTries {
 			return nil, denied("挑战次数已用完，请联系管理员。")
 		}
 		if now.Unix()-record.RecoveryLast < 5 {
@@ -231,9 +267,17 @@ func (s *Service) Revival(ctx context.Context, in RevivalInput) (any, error) {
 				return nil, bad("当前挑战进行中，请在本局结束后重试。")
 			}
 		}
+		kind := drawRevivalGame(s.store.Settings(v.ChatID), v, in.Choice)
+		if !slices.Contains(arcadeKinds, kind) {
+			return nil, bad("请重新读取本群的游戏列表。")
+		}
 		if err = s.store.ChangeRecovery(v.ID, func(r *model.Verification) error {
+			if !recoverySource(*r) || r.RecoveryTries != v.RecoveryTries {
+				return denied("复活资格已失效。")
+			}
+			r.RecoveryGames[r.RecoveryTries] = kind
 			r.RecoveryTries++
-			r.RecoveryLast = now.Unix()
+			r.RecoveryLast = time.Now().Unix()
 			return nil
 		}); err != nil {
 			return nil, bad("无法记录本次挑战")
@@ -242,24 +286,29 @@ func (s *Service) Revival(ctx context.Context, in RevivalInput) (any, error) {
 			s.games = make(map[string]*revivalGame)
 		}
 		id := rand.Text()
-		board := shuffle(9)
-		answer := shuffle(9)[:4]
-		end := time.Now().Add(revivalLife)
-		hint, tiles, err := fruitPuzzle(board, answer)
-		if err != nil {
-			return nil, bad("生成挑战失败")
-		}
-		s.games[id] = &revivalGame{owner: uid, verification: v.ID, deadline: end, answer: answer}
-		return map[string]any{"id": id, "board": tiles, "hint": hint, "seconds": int(revivalLife.Seconds())}, nil
-	case "finish":
+		started := time.Now()
+		game := &revivalGame{owner: uid, verification: v.ID, started: started, deadline: started.Add(revivalLife),
+			kind: kind, steps: newArcadeSteps(kind), state: arcadeState{height: 211}}
+		s.games[id] = game
+		return map[string]any{"id": id, "kind": kind, "steps": game.steps[:4], "seconds": int(revivalLife.Seconds()), "remaining": model.MaxRevivalTries - v.RecoveryTries - 1}, nil
+	case "checkpoint", "finish", "abandon":
 		game := s.games[in.ID]
 		if game == nil || game.owner != uid {
 			return nil, bad("本局已结束，请重新挑战。")
 		}
-		delete(s.games, in.ID)
-		if !slices.Equal(game.answer, in.Answer) {
-			return nil, bad("顺序有误，请重新挑战。")
+		if in.Action == "abandon" {
+			delete(s.games, in.ID)
+			return map[string]bool{"ended": true}, nil
 		}
+		checkpoint := in.Action == "checkpoint"
+		if !game.advance(now, in.Frame, in.Moves, checkpoint) {
+			delete(s.games, in.ID)
+			return nil, bad("本局操作或时间校验未通过，请重新挑战。")
+		}
+		if checkpoint {
+			return map[string]any{"steps": game.steps[4:]}, nil
+		}
+		delete(s.games, in.ID)
 		v, err := s.checkRecovery(ctx, game.verification, uid)
 		if err != nil {
 			return nil, err
@@ -270,7 +319,7 @@ func (s *Service) Revival(ctx context.Context, in RevivalInput) (any, error) {
 		}
 		// 先持久化消费标记。接口超时或进程重启后不能重放旧答案。
 		if err = s.store.ChangeRecovery(v.ID, func(current *model.Verification) error {
-			if current.RecoveryBlocked || current.RecoveryKind != v.RecoveryKind {
+			if !recoverySource(*current) || current.RecoveryKind != v.RecoveryKind || current.RecoveryTries != v.RecoveryTries {
 				return denied("限制已经变化")
 			}
 			current.RecoveryBlocked = true
@@ -281,12 +330,20 @@ func (s *Service) Revival(ctx context.Context, in RevivalInput) (any, error) {
 		text := "已解除本次验证禁言。"
 		switch v.RecoveryKind {
 		case "ban":
+			member, lookupErr := s.tg.GetChatMember(ctx, v.ChatID, uid)
+			if lookupErr != nil || member.User.ID != uid || member.Status != "kicked" || member.UntilDate != v.RecoveryUntil {
+				return nil, denied("封禁状态已变化，请联系管理员。")
+			}
 			err = s.tg.UnbanChatMember(ctx, v.ChatID, uid)
 			text = "已解除本次验证封禁，请重新申请入群。"
 		case "mute":
-			err = s.releaseMute(ctx, v.ChatID, uid, v.PriorPerms)
+			err = s.releaseMute(ctx, v.ChatID, uid, v.PriorPerms, v.ID)
 		case "restrict":
-			_, err = s.restoreVerifyPerms(ctx, v)
+			var speak bool
+			speak, err = s.restoreVerifyPerms(ctx, v)
+			if !speak && err == nil {
+				return nil, denied("当前仍有其他限制，请联系管理员。")
+			}
 		}
 		if err != nil {
 			s.modlog(v.ChatID, uid, "revive", "skipped_api", "解限结果待管理员核实")

@@ -71,6 +71,7 @@ type Service struct {
 	botMu          sync.RWMutex
 	publicBase     string
 	miniBase       string
+	turnstile      turnstileService
 	token          string
 	localFixture   bool
 	simSignURL     string
@@ -120,6 +121,8 @@ type Options struct {
 	Fixtures      []config.Fixture
 	APIBase       string          // For token validation
 	AppContext    context.Context // Application lifecycle context
+
+	TurnstileMasterKey string
 }
 
 func (s *Service) botIdentity() tg.User {
@@ -205,6 +208,7 @@ func newWithBot(st *store.Store, api tg.API, judge jev.Judge, me tg.User, opt Op
 	return &Service{
 		store: st, tg: api, jev: judge, owner: opt.OwnerID, bot: me,
 		publicBase: opt.PublicBase, miniBase: opt.MiniBase, token: opt.Token, localFixture: opt.LocalFixture,
+		turnstile:  newTurnstile(opt.TurnstileMasterKey),
 		simSignURL: opt.SimSignURL, simSignSecret: opt.SimSignSecret, fixtures: opt.Fixtures,
 		joins:        map[string]time.Time{},
 		http:         &http.Client{Timeout: 5 * time.Second},
