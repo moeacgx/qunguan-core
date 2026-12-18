@@ -215,9 +215,7 @@ func (s *Service) showScreen(ctx context.Context, userID, privateChat int64, mes
 		}
 	}
 	if screen == "home" && kb != nil && !acc.ReadOnly {
-		if address := s.MiniAppURL(); address != "" {
-			kb.InlineKeyboard = append(kb.InlineKeyboard, row(tg.InlineButton{Text: "📱 小程序管理", WebApp: &tg.WebAppInfo{URL: address + "?chat=" + itoa(chatID)}}))
-		}
+		kb.InlineKeyboard = append(kb.InlineKeyboard, row(s.miniButton(chatID)))
 	}
 	if screen == "verify" && s.store.Policy().PauseRevival {
 		text += "\n平台已暂停小游戏复活。"

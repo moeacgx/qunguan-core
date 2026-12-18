@@ -80,6 +80,12 @@ func (s *Service) onPrivate(ctx context.Context, m *tg.Message) {
 		s.showRevival(ctx, m.From.ID)
 		return
 	}
+	if name == "manage" || name == "start" && args == "manage" {
+		s.clearRuleState(m.From.ID)
+		s.clearToolInput(m.From.ID)
+		s.showMiniEntry(ctx, m.From.ID, 0, 0)
+		return
+	}
 	if s.handlePrivateVerify(ctx, m, name, args) {
 		return
 	}
@@ -379,6 +385,10 @@ func (s *Service) dispatchCallback(ctx context.Context, q *tg.CallbackQuery) err
 	}
 	s.clearToolInput(q.From.ID)
 	switch {
+	case data == "mini":
+		panel, _ := s.store.Panel(q.From.ID)
+		s.showMiniEntry(ctx, q.From.ID, mid, panel.SelectedChat)
+		return nil
 	case data == "list":
 		s.showList(ctx, q.From.ID, privateID, mid)
 		return nil

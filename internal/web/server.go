@@ -99,6 +99,7 @@ func (s *Server) config(w http.ResponseWriter, r *http.Request) {
 	_, bot := s.svc.GetCurrentBotInfo()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"totp": totp, "passkeys": keys, "bot_username": bot,
+		"mini_configured":        s.svc.MiniAppURL() != "",
 		"local_fixture":          s.local,
 		"fixtures":               s.svc.LocalFixtures(),
 		"owner_configured":       s.svc.OwnerAuthStatus(),

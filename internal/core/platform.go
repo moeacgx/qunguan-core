@@ -1,6 +1,7 @@
 package core
 
 import (
+	"net/netip"
 	"net/url"
 	"sort"
 	"strings"
@@ -11,13 +12,28 @@ import (
 )
 
 func (s *Service) PublicBase() string { return strings.TrimRight(s.publicBase, "/") }
-func (s *Service) MiniAppURL() string {
-	u, err := url.Parse(s.PublicBase())
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+
+// 允许小程序使用独立域名，平台后台仍可绑定本机。两种小程序共用一个来源。
+func (s *Service) miniURL(route string) string {
+	base := strings.TrimRight(s.miniBase, "/")
+	if s.miniBase == "" {
+		base = s.PublicBase()
+	}
+	u, err := url.Parse(base)
+	if err != nil || u.Scheme != "https" || u.User != nil || strings.ContainsAny(base, "?#") {
 		return ""
 	}
-	return s.PublicBase() + "/manage"
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if host == "" || host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return ""
+	}
+	if ip, err := netip.ParseAddr(host); err == nil && (!ip.IsGlobalUnicast() || ip.IsPrivate()) {
+		return ""
+	}
+	return base + route
 }
+
+func (s *Service) MiniAppURL() string { return s.miniURL("/manage") }
 
 func (s *Service) SavePolicy(policy model.PlatformPolicy) error {
 	s.revivalMu.Lock()

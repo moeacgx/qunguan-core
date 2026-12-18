@@ -137,7 +137,14 @@ onUnmounted(() => window.removeEventListener("hashchange",syncPage));
             <div v-if="review" class="nx-note"><strong>确认影响范围</strong><p v-for="[key,name] in changes" :key="key">{{name}}将{{draft[key]?'关闭':'开启'}}。{{key==='pause_joins'?'仅影响新的接入。':`适用于当前 ${active.length} 个接入对象及后续接入。`}}</p></div>
             <div v-if="changes.length" class="nx-actions"><button class="nx-ghost" :disabled="busy" @click="draft={...data.policy};review=false">撤销</button><button class="nx-primary" :disabled="busy || refreshing" @click="review ? save() : review=true">{{review?'确认保存':'查看影响并保存'}}</button></div>
           </section>
-          <section class="nx-panel"><h2>小程序入口</h2><p>{{data.mini_url || '请为服务设置可公开访问的 HTTPS 地址。配置后，机器人私聊会出现管理入口。'}}</p></section>
+          <section class="nx-panel">
+            <h2>群管小程序</h2>
+            <template v-if="data.mini_url">
+              <p>{{data.mini_url}}</p>
+              <small>在机器人私聊发送 /manage，点击「📱 打开群管小程序」。</small>
+            </template>
+            <p v-else>待接入公网 HTTPS。将 <code>QG_MINI_BASE</code> 设为小程序的 HTTPS 根地址，重启后在私聊发送 /manage。</p>
+          </section>
           <WorkspaceSystem :api="api" :status="data.status" :status-error="error" @refresh="refresh" @busy="busy=$event" />
         </template>
         <WorkspaceDefaults v-if="page==='defaults'" :api="api" @busy="busy=$event" @refresh="refresh" />

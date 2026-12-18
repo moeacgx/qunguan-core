@@ -70,7 +70,7 @@ func main() {
 
 		var svcErr error
 		svc, svcErr = core.New(st, api, judge, core.Options{
-			Token: activeToken, OwnerID: cfg.OwnerID, PublicBase: cfg.PublicBase,
+			Token: activeToken, OwnerID: cfg.OwnerID, PublicBase: cfg.PublicBase, MiniBase: cfg.MiniBase,
 			LocalFixture: cfg.LocalFixture, SimSignURL: cfg.SimSignURL, SimSignSecret: cfg.SimSignSecret,
 			Fixtures: cfg.Fixtures, APIBase: cfg.APIBase, AppContext: ctx,
 		})
@@ -84,7 +84,7 @@ func main() {
 		slog.Warn("启动无 Token 模式: Web 可用但 Bot 功能受限，请通过所有者登录设置 Token")
 		var svcErr error
 		svc, svcErr = core.NewNoToken(st, api, judge, core.Options{
-			Token: "", OwnerID: cfg.OwnerID, PublicBase: cfg.PublicBase,
+			Token: "", OwnerID: cfg.OwnerID, PublicBase: cfg.PublicBase, MiniBase: cfg.MiniBase,
 			LocalFixture: cfg.LocalFixture, SimSignURL: cfg.SimSignURL, SimSignSecret: cfg.SimSignSecret,
 			Fixtures: cfg.Fixtures, APIBase: cfg.APIBase, AppContext: ctx,
 		})

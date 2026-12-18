@@ -51,14 +51,39 @@ func (s *Service) addTargetRow() []tg.InlineButton {
 	}
 }
 
-// listKeyboard puts the chats the user may manage first, then the add pickers, then refresh.
-func (s *Service) listKeyboard(chats []tg.InlineButton) *tg.InlineKeyboard {
+// 已接入时使用 Telegram 原生小程序按钮，待接入时保留状态和原菜单的返回路径。
+func (s *Service) miniButton(chatID int64) tg.InlineButton {
+	address := s.MiniAppURL()
+	if address == "" {
+		return btn("📱 群管小程序 · 待接入", "mini")
+	}
+	if chatID != 0 {
+		address += "?chat=" + itoa(chatID)
+	}
+	return tg.InlineButton{Text: "📱 打开群管小程序", WebApp: &tg.WebAppInfo{URL: address}}
+}
+
+func (s *Service) showMiniEntry(ctx context.Context, userID int64, messageID int, chatID int64) {
+	text := "<b>📱 群管小程序</b>"
 	var rows [][]tg.InlineButton
+	entry := s.miniButton(chatID)
+	if entry.WebApp == nil {
+		text += "\n\n平台还需配置公网 HTTPS 地址。现在可以用机器人菜单管理群组和频道。"
+	} else {
+		rows = append(rows, row(entry))
+	}
+	back := btn("🤖 群组与频道", "list")
+	if chatID != 0 {
+		back = btn("🔙 返回管理面板", "home:"+itoa(chatID))
+	}
+	rows = append(rows, row(back))
+	s.present(ctx, userID, userID, messageID, text, keyboard(rows...), chatID)
+}
+
+func (s *Service) listKeyboard(chats []tg.InlineButton) *tg.InlineKeyboard {
+	rows := [][]tg.InlineButton{row(s.miniButton(0))}
 	if kb := two(chats...); kb != nil {
 		rows = append(rows, kb.InlineKeyboard...)
-	}
-	if address := s.MiniAppURL(); address != "" {
-		rows = append(rows, row(tg.InlineButton{Text: "📱 管理我的群组与频道", WebApp: &tg.WebAppInfo{URL: address}}))
 	}
 	if add := s.addTargetRow(); add != nil && !s.store.Policy().PauseJoins {
 		rows = append(rows, add)

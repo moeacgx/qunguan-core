@@ -4,9 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
-	"net/url"
 	"slices"
-	"strings"
 	"time"
 
 	"qunguan/internal/model"
@@ -42,11 +40,7 @@ func (s *Service) revivalURL() string {
 	if s.store.Policy().PauseRevival {
 		return ""
 	}
-	u, err := url.Parse(s.publicBase)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return ""
-	}
-	return strings.TrimRight(s.publicBase, "/") + "/revive"
+	return s.miniURL("/revive")
 }
 
 func revivalButton(address string) tg.InlineButton {

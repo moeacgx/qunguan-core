@@ -214,7 +214,8 @@ async function logout() {
 
 function openTelegram() {
   const botUsername = config.value.bot_username;
-  window.open(botUsername ? `https://t.me/${botUsername}` : "https://t.me/", "_blank", "noopener,noreferrer");
+  const start = config.value.mini_configured ? "?start=manage" : "";
+  window.open(`https://t.me/${botUsername}${start}`, "_blank", "noopener,noreferrer");
 }
 
 function fillForm(s) {
@@ -496,7 +497,6 @@ function typeLabel(t) {
 
 onMounted(() => {
   document.title = "我的群组与频道";
-  window.Telegram?.WebApp?.ready();
   startMini();
 });
 function goList() {
@@ -543,8 +543,10 @@ function goList() {
 
     <section v-if="miniLoading || chatLoading && !current" class="sheet" role="status">正在核对 Telegram 管理权限…</section>
     <section v-else-if="!me" class="sheet mini-intro">
-      <div class="mini-mark">N</div><h1>从 Telegram 进入群管</h1>
-      <p>在机器人私聊里发送 /start，点「管理我的群组与频道」。</p>
+      <div class="mini-mark">N</div><h1>群管小程序</h1>
+      <p v-if="config.mini_configured">在机器人私聊里发送 /manage，点「📱 打开群管小程序」。</p>
+      <p v-else-if="config.mini_configured === false">小程序正等待接入公网 HTTPS。现在可以在机器人私聊里发送 /start 管理群组和频道。</p>
+      <button v-else class="btn-secondary" @click="startMini">重新连接</button>
       <button v-if="config.bot_username" class="btn-primary" @click="openTelegram">打开 Telegram 机器人</button>
     </section>
     <section v-else-if="!current" class="sheet">

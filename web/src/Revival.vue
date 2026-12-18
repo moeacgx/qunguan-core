@@ -86,7 +86,6 @@ async function pick(index) {
 
 onMounted(() => {
   document.title = "验证复活";
-  window.Telegram?.WebApp?.ready();
   load();
 });
 onUnmounted(() => clearInterval(timer));

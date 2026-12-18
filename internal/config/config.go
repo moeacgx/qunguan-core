@@ -28,6 +28,7 @@ type Config struct {
 	DataFile      string
 	OwnerID       int64
 	PublicBase    string
+	MiniBase      string
 	LocalFixture  bool
 	SimSignURL    string
 	SimSignSecret string
@@ -46,6 +47,7 @@ func Load() (Config, error) {
 		DataFile:      env("QG_DATA_FILE", "data/state.json"),
 		OwnerID:       0,
 		PublicBase:    strings.TrimRight(os.Getenv("QG_PUBLIC_BASE"), "/"),
+		MiniBase:      strings.TrimSpace(os.Getenv("QG_MINI_BASE")),
 		LocalFixture:  os.Getenv("QG_LOCAL_FIXTURE") == "1",
 		SimSignURL:    os.Getenv("QG_SIM_SIGN_URL"),
 		SimSignSecret: os.Getenv("QG_SIM_SIGN_SECRET"),
