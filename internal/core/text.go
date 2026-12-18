@@ -6,7 +6,6 @@ import (
 	"strings"
 	"unicode"
 
-	"qunguan/internal/model"
 	"qunguan/internal/tg"
 )
 
@@ -38,30 +37,4 @@ func onOff(v bool) string {
 		return "开"
 	}
 	return "关"
-}
-
-func botPermText(f model.AdminFlags) string {
-	var p []string
-	if f.CanRestrictMembers {
-		p = append(p, "可限制成员")
-	}
-	if f.CanDeleteMessages {
-		p = append(p, "可删除消息")
-	}
-	if f.CanInviteUsers {
-		p = append(p, "可邀请")
-	}
-	if f.CanPinMessages {
-		p = append(p, "可置顶")
-	}
-	if f.CanChangeInfo {
-		p = append(p, "可改资料")
-	}
-	if f.CanManageChat {
-		p = append(p, "可管理聊天")
-	}
-	if len(p) == 0 {
-		return "无管理权限"
-	}
-	return strings.Join(p, "、")
 }

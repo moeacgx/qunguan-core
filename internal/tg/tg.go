@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"qunguan/internal/model"
@@ -85,6 +86,32 @@ func (m ChatMember) IsManager() bool {
 }
 
 type Message struct {
+	LeftChatMember  *User      `json:"left_chat_member,omitempty"`
+	BoostAdded      *struct{}  `json:"boost_added,omitempty"`
+	PinnedMessage   *struct{}  `json:"pinned_message,omitempty"`
+	NewChatPhoto    []struct{} `json:"new_chat_photo,omitempty"`
+	DeleteChatPhoto bool       `json:"delete_chat_photo,omitempty"`
+	NewChatTitle    string     `json:"new_chat_title,omitempty"`
+	ForwardOrigin   *struct {
+		Type string `json:"type"`
+	} `json:"forward_origin"`
+	ExternalReply    *struct{}       `json:"external_reply"`
+	RichMessage      *struct{}       `json:"rich_message"`
+	AutomaticForward bool            `json:"is_automatic_forward"`
+	CaptionEntities  []MessageEntity `json:"caption_entities"`
+	Photo            []struct{}      `json:"photo,omitempty"`
+	Sticker          *struct {
+		Type string `json:"type"`
+	} `json:"sticker,omitempty"`
+	Video          *struct{}       `json:"video,omitempty"`
+	Animation      *struct{}       `json:"animation,omitempty"`
+	Audio          *struct{}       `json:"audio,omitempty"`
+	Voice          *struct{}       `json:"voice,omitempty"`
+	VideoNote      *struct{}       `json:"video_note,omitempty"`
+	Document       *struct{}       `json:"document,omitempty"`
+	Poll           *struct{}       `json:"poll,omitempty"`
+	Contact        *struct{}       `json:"contact,omitempty"`
+	Location       *struct{}       `json:"location,omitempty"`
 	MessageID      int             `json:"message_id"`
 	From           *User           `json:"from"`
 	Chat           Chat            `json:"chat"`
@@ -97,15 +124,28 @@ type Message struct {
 	SenderChat     *Chat           `json:"sender_chat"`
 }
 
+// 仅判断成员发送的内容，跳过入群、置顶等系统事件。
+func (m *Message) HasMedia() bool {
+	return len(m.Photo) > 0 || m.Sticker != nil || m.Video != nil || m.Animation != nil ||
+		m.Audio != nil || m.Voice != nil || m.VideoNote != nil || m.Document != nil ||
+		m.Poll != nil || m.Contact != nil || m.Location != nil
+}
+
 type MessageEntity struct {
 	Type   string `json:"type"`
 	Offset int    `json:"offset"`
 	Length int    `json:"length"`
 }
 
+type WebAppInfo struct {
+	URL string `json:"url"`
+}
+
 type InlineButton struct {
-	Text         string `json:"text"`
-	CallbackData string `json:"callback_data,omitempty"`
+	WebApp       *WebAppInfo `json:"web_app,omitempty"`
+	Text         string      `json:"text"`
+	CallbackData string      `json:"callback_data,omitempty"`
+	URL          string      `json:"url,omitempty"`
 }
 
 type InlineKeyboard struct {
@@ -120,20 +160,44 @@ type CallbackQuery struct {
 }
 
 type ChatMemberUpdated struct {
-	Chat          Chat       `json:"chat"`
-	From          User       `json:"from"`
-	Date          int64      `json:"date"`
-	OldChatMember ChatMember `json:"old_chat_member"`
-	NewChatMember ChatMember `json:"new_chat_member"`
+	InviteLink *struct {
+		Creator User `json:"creator"`
+	} `json:"invite_link"`
+	ViaJoinRequest          bool       `json:"via_join_request"`
+	ViaChatFolderInviteLink bool       `json:"via_chat_folder_invite_link"`
+	Chat                    Chat       `json:"chat"`
+	From                    User       `json:"from"`
+	Date                    int64      `json:"date"`
+	OldChatMember           ChatMember `json:"old_chat_member"`
+	NewChatMember           ChatMember `json:"new_chat_member"`
+}
+
+// ChatJoinRequest is Telegram's chat_join_request update: someone asked to join
+// a chat that approves requests. Bio is optional and often absent; From carries
+// no bio of its own.
+type ChatJoinRequest struct {
+	Chat       Chat   `json:"chat"`
+	From       User   `json:"from"`
+	UserChatID int64  `json:"user_chat_id"`
+	Date       int64  `json:"date"`
+	Bio        string `json:"bio"`
+}
+
+// JoinRequestAPI is the optional write side of join requests. The real client
+// implements it; code asserts for it so a client without it simply cannot decline.
+type JoinRequestAPI interface {
+	DeclineChatJoinRequest(ctx context.Context, chatID, userID int64) error
 }
 
 type Update struct {
-	UpdateID      int64              `json:"update_id"`
-	Message       *Message           `json:"message"`
-	ChannelPost   *Message           `json:"channel_post"`
-	CallbackQuery *CallbackQuery     `json:"callback_query"`
-	MyChatMember  *ChatMemberUpdated `json:"my_chat_member"`
-	ChatMember    *ChatMemberUpdated `json:"chat_member"`
+	EditedMessage   *Message           `json:"edited_message"`
+	UpdateID        int64              `json:"update_id"`
+	Message         *Message           `json:"message"`
+	ChannelPost     *Message           `json:"channel_post"`
+	CallbackQuery   *CallbackQuery     `json:"callback_query"`
+	MyChatMember    *ChatMemberUpdated `json:"my_chat_member"`
+	ChatMember      *ChatMemberUpdated `json:"chat_member"`
+	ChatJoinRequest *ChatJoinRequest   `json:"chat_join_request"`
 }
 
 type API interface {
@@ -157,6 +221,7 @@ type Client struct {
 	base  string
 	token string
 	http  *http.Client
+	mu    sync.RWMutex
 }
 
 func New(apiBase, token string) *Client {
@@ -167,8 +232,18 @@ func New(apiBase, token string) *Client {
 	}
 }
 
+// SetToken atomically updates the bot token (for token rotation)
+func (c *Client) SetToken(newToken string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.token = newToken
+}
+
 func (c *Client) endpoint(method string) string {
-	return c.base + "/bot" + c.token + "/" + method
+	c.mu.RLock()
+	token := c.token
+	c.mu.RUnlock()
+	return c.base + "/bot" + token + "/" + method
 }
 
 type apiError struct {
@@ -262,6 +337,39 @@ func (c *Client) GetMe(ctx context.Context) (User, error) {
 	var u User
 	err := c.call(ctx, "getMe", map[string]any{}, &u)
 	return u, err
+}
+
+type ProfilePhotoAPI interface {
+	HasProfilePhoto(ctx context.Context, userID int64) (bool, error)
+}
+
+type MemberCountAPI interface {
+	GetChatMemberCount(ctx context.Context, chatID int64) (int, error)
+}
+
+func (c *Client) GetChatMemberCount(ctx context.Context, chatID int64) (int, error) {
+	var count *int
+	if err := c.call(ctx, "getChatMemberCount", map[string]any{"chat_id": chatID}, &count); err != nil {
+		return 0, err
+	}
+	if count == nil || *count < 0 {
+		return 0, &clientError{Method: "getChatMemberCount", Category: "response_payload"}
+	}
+	return *count, nil
+}
+
+func (c *Client) HasProfilePhoto(ctx context.Context, userID int64) (bool, error) {
+	var result struct {
+		Count *int `json:"total_count"`
+	}
+	if err := c.call(ctx, "getUserProfilePhotos", map[string]any{"user_id": userID, "limit": 1}, &result); err != nil {
+		return false, err
+	}
+	// 空响应或缺字段无法证明成员没有头像。
+	if result.Count == nil || *result.Count < 0 {
+		return false, &clientError{Method: "getUserProfilePhotos", Category: "response_payload"}
+	}
+	return *result.Count > 0, nil
 }
 
 func (c *Client) GetChat(ctx context.Context, chatID int64) (Chat, error) {
@@ -409,6 +517,22 @@ func (c *Client) UnbanChatMember(ctx context.Context, chatID, userID int64) erro
 	}, nil)
 }
 
+func (c *Client) DeclineChatJoinRequest(ctx context.Context, chatID, userID int64) error {
+	return c.call(ctx, "declineChatJoinRequest", map[string]any{"chat_id": chatID, "user_id": userID}, nil)
+}
+
+type PinAPI interface {
+	PinChatMessage(context.Context, int64, int) error
+}
+
+func (c *Client) UnpinChatMessage(ctx context.Context, chatID int64, mid int) error {
+	return c.call(ctx, "unpinChatMessage", map[string]any{"chat_id": chatID, "message_id": mid}, nil)
+}
+
+func (c *Client) PinChatMessage(ctx context.Context, chatID int64, mid int) error {
+	return c.call(ctx, "pinChatMessage", map[string]any{"chat_id": chatID, "message_id": mid, "disable_notification": true}, nil)
+}
+
 func (c *Client) DeleteMessage(ctx context.Context, chatID int64, messageID int) error {
 	return c.call(ctx, "deleteMessage", map[string]any{"chat_id": chatID, "message_id": messageID}, nil)
 }
@@ -425,9 +549,14 @@ func (c *Client) GetUpdates(ctx context.Context, offset int64, timeoutSec int) (
 	var out []Update
 	err := c.call(ctx, "getUpdates", map[string]any{
 		"offset": offset, "timeout": timeoutSec,
-		"allowed_updates": []string{"message", "channel_post", "callback_query", "my_chat_member", "chat_member"},
+		"allowed_updates": []string{"message", "edited_message", "channel_post", "callback_query", "my_chat_member", "chat_member", "chat_join_request"},
 	}, &out)
 	return out, err
 }
 
 var _ API = (*Client)(nil)
+var _ JoinRequestAPI = (*Client)(nil)
+
+func (c *Client) ApproveChatJoinRequest(ctx context.Context, chatID, userID int64) error {
+	return c.call(ctx, "approveChatJoinRequest", map[string]any{"chat_id": chatID, "user_id": userID}, nil)
+}

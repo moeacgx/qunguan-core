@@ -52,17 +52,17 @@ type i5Snap struct {
 }
 
 type i5World struct {
-	t         *testing.T
-	srv       *httptest.Server
-	st        *store.Store
-	svc       *Service
-	mu        sync.Mutex
-	members   map[int64]map[int64]tg.ChatMember
-	titles    map[int64]string
-	kinds     map[int64]string
-	calls     []i5Call
-	nextMsg   int
-	failPerms bool
+	t        *testing.T
+	srv      *httptest.Server
+	st       *store.Store
+	svc      *Service
+	mu       sync.Mutex
+	members  map[int64]map[int64]tg.ChatMember
+	titles   map[int64]string
+	kinds    map[int64]string
+	calls    []i5Call
+	nextMsg  int
+	failEdit bool
 }
 
 func newIssue5(t *testing.T) *i5World {
@@ -121,7 +121,7 @@ func (w *i5World) join(id int64, kind, title string, admins ...int64) {
 func (w *i5World) botMember(kind string) tg.ChatMember {
 	m := tg.ChatMember{
 		Status:             "administrator",
-		User:               tg.User{ID: i5BotID, IsBot: true, FirstName: "群管", Username: "qunguan"},
+		User:               tg.User{ID: i5BotID, IsBot: true, FirstName: "群管", Username: "qunguan_bot"},
 		CanManageChat:      true,
 		CanDeleteMessages:  true,
 		CanRestrictMembers: kind != "channel",
@@ -157,13 +157,6 @@ func (w *i5World) setMember(chatID int64, m tg.ChatMember) {
 func (w *i5World) reset() {
 	w.mu.Lock()
 	w.calls = nil
-	w.failPerms = false
-	w.mu.Unlock()
-}
-
-func (w *i5World) setFailPerms(v bool) {
-	w.mu.Lock()
-	w.failPerms = v
 	w.mu.Unlock()
 }
 
@@ -208,7 +201,7 @@ func (w *i5World) serve(rw http.ResponseWriter, r *http.Request) {
 	switch method {
 	case "getMe":
 		w.calls = append(w.calls, call)
-		writeI5OK(rw, tg.User{ID: i5BotID, IsBot: true, FirstName: "群管", Username: "qunguan"})
+		writeI5OK(rw, tg.User{ID: i5BotID, IsBot: true, FirstName: "群管", Username: "qunguan_bot"})
 	case "getChatMember":
 		w.calls = append(w.calls, call)
 		m, ok := w.members[body.ChatID][body.UserID]
@@ -237,16 +230,16 @@ func (w *i5World) serve(rw http.ResponseWriter, r *http.Request) {
 		writeI5OK(rw, tg.Message{MessageID: call.MessageID, Text: body.Text, Chat: tg.Chat{ID: body.ChatID, Type: "private"}})
 	case "editMessageText":
 		w.calls = append(w.calls, call)
+		if w.failEdit {
+			writeI5Err(rw, 400, "message to edit not found")
+			return
+		}
 		writeI5OK(rw, tg.Message{MessageID: body.MessageID, Text: body.Text, Chat: tg.Chat{ID: body.ChatID}})
 	case "answerCallbackQuery":
 		w.calls = append(w.calls, call)
 		writeI5OK(rw, true)
 	case "setChatPermissions":
 		w.calls = append(w.calls, call)
-		if w.failPerms {
-			writeI5Err(rw, 400, "not enough rights")
-			return
-		}
 		writeI5OK(rw, true)
 	default:
 		w.calls = append(w.calls, call)
@@ -391,6 +384,48 @@ func assertCols(t *testing.T, kb *tg.InlineKeyboard) {
 	}
 }
 
+// assertAddLinks checks the two official Telegram pickers: a t.me link for a real bot
+// username, the picker parameter, and only the admin rights the bot uses. A link
+// button carries no callback data.
+func assertAddLinks(t *testing.T, kb *tg.InlineKeyboard) {
+	t.Helper()
+	var group, channel string
+	for _, row := range kb.InlineKeyboard {
+		for _, b := range row {
+			switch b.Text {
+			case "👥 添加到群组":
+				group = b.URL
+			case "📢 添加到频道":
+				channel = b.URL
+			}
+			if b.URL != "" && b.CallbackData != "" {
+				t.Fatalf("button %q has both url and callback", b.Text)
+			}
+		}
+	}
+	if group != "https://t.me/qunguan_bot?startgroup=qg&admin=delete_messages+restrict_members" {
+		t.Fatalf("group picker url: %q", group)
+	}
+	if channel != "https://t.me/qunguan_bot?startchannel&admin=delete_messages" {
+		t.Fatalf("channel picker url: %q", channel)
+	}
+	for _, u := range []string{group, channel} {
+		if strings.Contains(u, "127.0.0.1") || strings.Contains(u, "localhost") || strings.Contains(u, "ban_users") || strings.Contains(u, "promote_members") {
+			t.Fatalf("picker url asks for too much or points local: %s", u)
+		}
+	}
+}
+
+// assertNoLocalLeak keeps localhost, debug, auth and web-fallback wording off the first screen.
+func assertNoLocalLeak(t *testing.T, text string) {
+	t.Helper()
+	for _, banned := range []string{"127.0.0.1", "localhost", "网页", "重发", "鉴权", "调试", "签名"} {
+		if strings.Contains(text, banned) {
+			t.Fatalf("first screen leaks %q: %s", banned, text)
+		}
+	}
+}
+
 func assertBound(t *testing.T, kb *tg.InlineKeyboard, chatID int64) {
 	t.Helper()
 	id := strconv.FormatInt(chatID, 10)
@@ -416,6 +451,9 @@ func assertNoFeatureLeak(t *testing.T, text string, buttons []string) {
 			t.Fatalf("panel text contains %s", banned)
 		}
 		for _, b := range buttons {
+			if b == "🎁 抽奖" && banned == "抽奖" {
+				continue
+			}
 			if strings.Contains(b, banned) {
 				t.Fatalf("button %s contains %s", b, banned)
 			}
@@ -430,15 +468,17 @@ func TestIssue5StartSelectAndGrid(t *testing.T) {
 	if msg.Method != "sendMessage" || msg.ParseMode != "HTML" || !msg.Preview {
 		t.Fatalf("start send: %+v", msg)
 	}
-	if !strings.Contains(msg.Text, "群管助手就绪") || !strings.Contains(msg.Text, "不需要打开网页") {
+	if !strings.Contains(msg.Text, "群管助手就绪") || !strings.Contains(msg.Text, "选择要管理的群组或频道") {
 		t.Fatalf("intro: %s", msg.Text)
 	}
 	assertNoFeatureLeak(t, msg.Text, i5Texts(msg.Markup))
+	assertNoLocalLeak(t, msg.Text)
+	assertAddLinks(t, msg.Markup)
 	assertCols(t, msg.Markup)
-	if got := i5Texts(msg.Markup); len(got) != 2 || got[0] != "频道 港务广播" || got[1] != "群 南港值班群" {
+	if got := i5Texts(msg.Markup); strings.Join(got, "|") != "📢 频道 港务广播|👥 群 南港值班群|👥 添加到群组|📢 添加到频道|🔄 刷新列表" {
 		t.Fatalf("list buttons: %v", got)
 	}
-	if got := i5Data(msg.Markup); got[0] != "sel:-1005003" || got[1] != "sel:-1005001" {
+	if got := i5Data(msg.Markup); got[0] != "sel:-1005003" || got[1] != "sel:-1005001" || got[4] != "list" {
 		t.Fatalf("list data: %v", got)
 	}
 	for _, label := range i5Texts(msg.Markup) {
@@ -457,12 +497,12 @@ func TestIssue5StartSelectAndGrid(t *testing.T) {
 	if home.Method != "editMessageText" || home.MessageID != msg.MessageID {
 		t.Fatalf("select should edit the same panel: %+v", home)
 	}
-	if !strings.Contains(home.Text, "<b>南港值班群</b>") || !strings.Contains(home.Text, "ID：-1005001") || !strings.Contains(home.Text, "类型：超级群") {
+	if home.Text != "⏳ 正在设置 <b>南港值班群</b>，请选择要更改的项目\n\nID：-1005001" {
 		t.Fatalf("home header: %s", home.Text)
 	}
 	assertCols(t, home.Markup)
 	assertBound(t, home.Markup, i5G1)
-	want := []string{"入群验证", "欢迎语", "关键词", "广告识别", "昵称检查", "简介检查", "发言检查", "开关群", "群权限", "成员处理", "切换群组", "返回"}
+	want := []string{"⏰ 定时消息", "💬 自动回复", "🤖 进群验证", "🎉 进群欢迎", "⚙️ 控制权限", "📨 入群申请审核", "📊 群组统计", "📈 人数统计", "🌙 夜间模式", "🔦 发言检查", "🔇 违禁词规则", "📨 反垃圾", "🚫 广告识别", "🔒 新成员限制", "🎁 抽奖", "🔃 切换群"}
 	if got := i5Texts(home.Markup); strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("group grid:\n got %v\n want %v", got, want)
 	}
@@ -479,7 +519,7 @@ func TestIssue5StartSelectAndGrid(t *testing.T) {
 	w.reset()
 	w.click(i5A, i5A, msg.MessageID, "nav:-1005001:welcome")
 	page := w.panel(i5A)
-	if !strings.Contains(page.Text, "欢迎语：关") || !strings.Contains(page.Text, "ID：-1005001") {
+	if !strings.Contains(page.Text, "<b>状态：</b>关闭") || !strings.Contains(page.Text, "<b>🎉 进群欢迎</b>") {
 		t.Fatalf("welcome page: %s", page.Text)
 	}
 	assertBound(t, page.Markup, i5G1)
@@ -489,7 +529,7 @@ func TestIssue5StartSelectAndGrid(t *testing.T) {
 	if !w.snap(i5G1).Welcome || w.snap(i5G2).Welcome || w.snap(i5Ch).Welcome {
 		t.Fatalf("welcome toggle leaked: g1 %+v g2 %+v ch %+v", w.snap(i5G1), w.snap(i5G2), w.snap(i5Ch))
 	}
-	if !strings.Contains(w.panel(i5A).Text, "欢迎语：开") {
+	if !strings.Contains(w.panel(i5A).Text, "<b>状态：</b>开启") {
 		t.Fatalf("toggled page: %s", w.panel(i5A).Text)
 	}
 	w.sameExcept(before, i5G1)
@@ -502,7 +542,7 @@ func TestIssue5StartSelectAndGrid(t *testing.T) {
 	w.reset()
 	w.click(i5A, i5A, msg.MessageID, "list")
 	back := w.panel(i5A)
-	if !strings.Contains(back.Text, "选择群组或频道") {
+	if !strings.Contains(back.Text, "选择要管理的群组或频道") {
 		t.Fatalf("switch: %s", back.Text)
 	}
 	if p, _ := w.st.Panel(i5A); p.SelectedChat != 0 {
@@ -520,14 +560,14 @@ func TestIssue5StaleButtonAndIncompleteInput(t *testing.T) {
 	id := w.panel(i5A).MessageID
 	w.click(i5A, i5A, id, "sel:-1005003")
 	ch := w.panel(i5A)
-	if !strings.Contains(ch.Text, "<b>港务广播</b>") || !strings.Contains(ch.Text, "ID：-1005003") || !strings.Contains(ch.Text, "类型：频道") {
+	if ch.Text != "⏳ 正在设置 <b>港务广播</b>，请选择要更改的项目\n\nID：-1005003" {
 		t.Fatalf("channel home: %s", ch.Text)
 	}
-	want := []string{"关键词", "广告识别", "切换", "返回"}
+	want := []string{"🔇 违禁词", "🚫 广告识别", "🔃 切换频道"}
 	if got := i5Texts(ch.Markup); strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("channel grid: %v", got)
 	}
-	for _, banned := range []string{"入群验证", "欢迎语", "昵称", "简介", "发言检查", "开关群", "群权限", "成员处理"} {
+	for _, banned := range []string{"进群验证", "进群欢迎", "入群验证", "欢迎语", "昵称", "简介", "发言检查", "开关群", "群权限", "成员处理"} {
 		for _, b := range i5Texts(ch.Markup) {
 			if strings.Contains(b, banned) {
 				t.Fatalf("channel button %s contains %s", b, banned)
@@ -557,13 +597,12 @@ func TestIssue5StaleButtonAndIncompleteInput(t *testing.T) {
 	}
 
 	w.reset()
-	w.click(i5A, i5A, id, "nav:-1005001:member")
-	member := w.panel(i5A)
-	if !strings.Contains(member.Text, "/mute") || !strings.Contains(member.Text, "不放不会执行的按钮") {
-		t.Fatalf("member page: %s", member.Text)
-	}
-	if got := i5Texts(member.Markup); len(got) != 1 || got[0] != "返回" {
-		t.Fatalf("member buttons: %v", got)
+	for _, old := range []string{"member", "gate", "perms", "rules", "penalty"} {
+		w.reset()
+		w.click(i5A, i5A, id, "nav:-1005001:"+old)
+		if !w.answer().ShowAlert {
+			t.Fatalf("已移除的入口仍可访问：%s", old)
+		}
 	}
 
 	frozen := w.snaps()
@@ -656,7 +695,7 @@ func TestIssue5RevokeEscalationAndChannel(t *testing.T) {
 	w2 := newIssue5(t)
 	w2.say(i5M, "/start")
 	empty := w2.panel(i5M)
-	if !strings.Contains(empty.Text, "还没有可管理") || empty.Markup != nil {
+	if !strings.Contains(empty.Text, "还没有可管理") || strings.Join(i5Texts(empty.Markup), "|") != "👥 添加到群组|📢 添加到频道|🔄 刷新列表" {
 		t.Fatalf("member panel: text=%s markup=%v", empty.Text, empty.Markup)
 	}
 	before = w2.snaps()
@@ -675,7 +714,7 @@ func TestIssue5RevokeEscalationAndChannel(t *testing.T) {
 		t.Fatalf("B select alert: %+v", ans)
 	}
 	w2.say(i5B, "/start")
-	if got := i5Texts(w2.panel(i5B).Markup); len(got) != 1 || got[0] != "群 北岸通知群" {
+	if got := i5Texts(w2.panel(i5B).Markup); len(got) != 4 || got[0] != "👥 群 北岸通知群" {
 		t.Fatalf("B list: %v", got)
 	}
 
@@ -719,64 +758,12 @@ func TestIssue5RevokeEscalationAndChannel(t *testing.T) {
 	mid := w2.panel(i5A).MessageID
 	w2.click(i5A, i5A, mid, "sel:-1005001")
 	w2.reset()
-	w2.click(i5A, i5A, mid, "nav:-1005001:gate")
-	w2.setFailPerms(true)
-	w2.click(i5A, i5A, mid, "cg:-1005001")
-	if w2.snap(i5G1).Closed {
-		t.Fatal("failed permission call still closed the group")
-	}
-	if ans := w2.answer(); !ans.ShowAlert || !strings.Contains(ans.Alert, "失败") {
-		t.Fatalf("perm failure: %+v", ans)
-	}
-	w2.setFailPerms(false)
-	w2.reset()
-	w2.click(i5A, i5A, mid, "cg:-1005001")
-	if !w2.snap(i5G1).Closed || w2.snap(i5G2).Closed || w2.snap(i5Ch).Closed {
-		t.Fatalf("close leaked: %+v", w2.snaps())
-	}
-	perms := w2.callsOf("setChatPermissions")
-	if len(perms) != 1 || perms[0].ChatID != i5G1 || perms[0].Perms == nil || perms[0].Perms.CanSendMessages {
-		t.Fatalf("close call: %+v", perms)
-	}
-	w2.reset()
-	w2.click(i5A, i5A, mid, "og:-1005001")
-	if w2.snap(i5G1).Closed {
-		t.Fatal("group stayed closed")
-	}
-	perms = w2.callsOf("setChatPermissions")
-	if len(perms) != 1 || perms[0].ChatID != i5G1 || !perms[0].Perms.CanSendMessages || !perms[0].Perms.CanSendPhotos {
-		t.Fatalf("reopen call: %+v", perms)
-	}
-
-	w2.say(i5B, "/start")
-	bid := w2.panel(i5B).MessageID
-	w2.click(i5B, i5B, bid, "sel:-1005002")
-	w2.reset()
-	w2.click(i5B, i5B, bid, "nav:-1005002:perms")
-	w2.click(i5B, i5B, bid, "pm:-1005002:ph")
-	if w2.snap(i5G2).Photos || !w2.snap(i5G1).Photos {
-		t.Fatalf("photo perm leaked: g1 %+v g2 %+v", w2.snap(i5G1), w2.snap(i5G2))
-	}
-	perms = w2.callsOf("setChatPermissions")
-	if len(perms) != 1 || perms[0].ChatID != i5G2 || perms[0].Perms.CanSendPhotos || !perms[0].Perms.CanSendMessages {
-		t.Fatalf("photo call: %+v", perms)
-	}
-
-	w2.reset()
-	w2.click(i5A, i5A, mid, "cg:-1005003")
-	if w2.snap(i5Ch).Closed || w2.snap(i5G1).Closed {
-		t.Fatal("channel close changed a chat")
-	}
-	if len(w2.callsOf("setChatPermissions")) != 0 {
-		t.Fatal("channel close called setChatPermissions")
-	}
-	if ans := w2.answer(); !ans.ShowAlert || !strings.Contains(ans.Alert, "频道") {
-		t.Fatalf("channel close: %+v", ans)
-	}
-	w2.reset()
-	w2.click(i5A, i5A, mid, "pm:-1005003:ph")
-	if !w2.snap(i5Ch).Photos || len(w2.callsOf("setChatPermissions")) != 0 {
-		t.Fatal("channel perm button applied")
+	for _, old := range []string{"cg:-1005001", "og:-1005001", "pm:-1005001:ph"} {
+		w2.reset()
+		w2.click(i5A, i5A, mid, old)
+		if !w2.answer().ShowAlert || len(w2.callsOf("setChatPermissions")) != 0 {
+			t.Fatalf("旧按钮仍可写入权限：%s", old)
+		}
 	}
 
 	kept := w2.snaps()
@@ -808,7 +795,7 @@ func TestIssue5ReadOnlyUnknownAndForeignSession(t *testing.T) {
 	w.say(i5Owner, "/start")
 	list := w.panel(i5Owner)
 	joined := strings.Join(i5Texts(list.Markup), "|")
-	if !strings.Contains(joined, "只读 南港值班群") || !strings.Contains(joined, "只读 港务广播") || !strings.Contains(joined, "只读 北岸通知群") {
+	if !strings.Contains(joined, "👁 只读群 南港值班群") || !strings.Contains(joined, "👁 只读频道 港务广播") || !strings.Contains(joined, "👁 只读群 北岸通知群") {
 		t.Fatalf("owner list: %s", joined)
 	}
 	id := list.MessageID
@@ -818,7 +805,7 @@ func TestIssue5ReadOnlyUnknownAndForeignSession(t *testing.T) {
 	if !strings.Contains(home.Text, "南港值班群") || !strings.Contains(home.Text, "ID：-1005001") || !strings.Contains(home.Text, "只读") {
 		t.Fatalf("owner home: %s", home.Text)
 	}
-	if got := i5Texts(home.Markup); len(got) != 2 || got[0] != "切换" || got[1] != "返回" {
+	if got := i5Texts(home.Markup); len(got) != 1 || got[0] != "🔃 切换" {
 		t.Fatalf("owner should not see mutation buttons: %v", got)
 	}
 	before := w.snaps()
@@ -835,7 +822,7 @@ func TestIssue5ReadOnlyUnknownAndForeignSession(t *testing.T) {
 	aid := w.panel(i5A).MessageID
 	w.click(i5A, i5A, aid, "sel:-1005001")
 	w.reset()
-	w.click(i5A, i5A, aid, "nav:-1005001:lottery")
+	w.click(i5A, i5A, aid, "nav:-1005001:unknown-screen")
 	if ans := w.answer(); !ans.ShowAlert || !strings.Contains(ans.Alert, "没有这项功能") {
 		t.Fatalf("unknown screen: %+v", ans)
 	}
@@ -1026,4 +1013,230 @@ func mustPanel(t *testing.T, w *i5World, user int64) model.Panel {
 		t.Fatalf("no panel for %d", user)
 	}
 	return p
+}
+
+func TestIssue5RuleEdit(t *testing.T) {
+	w := newIssue5(t)
+
+	// Use newIssue5() fixture:
+	// - i5G1 (supergroup, "南港值班群") with i5A as administrator
+	// - i5G2 (supergroup, "北岸通知群") with i5B as member
+
+	// Step 1: A starts panel
+	w.say(i5A, "/start")
+	msg := w.panel(i5A)
+	if !strings.Contains(msg.Text, "群管助手就绪") {
+		t.Fatalf("start: %s", msg.Text)
+	}
+
+	// Step 2: A selects G1
+	w.reset()
+	w.click(i5A, i5A, msg.MessageID, "sel:"+strconv.FormatInt(i5G1, 10))
+	home := w.panel(i5A)
+	if !strings.Contains(home.Text, "南港值班群") {
+		t.Fatalf("home: %s", home.Text)
+	}
+	if p, _ := w.st.Panel(i5A); p.SelectedChat != i5G1 {
+		t.Fatalf("SelectedChat not set: %d", p.SelectedChat)
+	}
+
+	w.click(i5A, i5A, home.MessageID, extractButton(home.Markup, "发言检查"))
+	rulesButtonData := extractButton(w.panel(i5A).Markup, "违禁词规则")
+
+	// Step 4: Navigate to rules screen using actual button data
+	w.reset()
+	w.click(i5A, i5A, home.MessageID, rulesButtonData)
+	rulesScreen := w.panel(i5A)
+	if !strings.Contains(rulesScreen.Text, "🔇 违禁词规则") {
+		t.Fatalf("rules screen: %s", rulesScreen.Text)
+	}
+
+	// Step 5: Verify B's group unaffected
+	g2Before := w.st.Settings(i5G2)
+	if len(g2Before.ModerationRules) != 0 {
+		t.Fatalf("B should have no rules initially")
+	}
+
+	// Step 6: Click "+ 新增规则" button
+	w.reset()
+	newRuleButtonData := ""
+	for _, row := range rulesScreen.Markup.InlineKeyboard {
+		for _, btn := range row {
+			if strings.Contains(btn.Text, "新增规则") {
+				newRuleButtonData = btn.CallbackData
+				break
+			}
+		}
+	}
+	if newRuleButtonData == "" {
+		t.Fatalf("no new rule button: %+v", rulesScreen.Markup)
+	}
+
+	w.click(i5A, i5A, rulesScreen.MessageID, newRuleButtonData)
+	patternPrompt := w.panel(i5A)
+	if !strings.Contains(patternPrompt.Text, "请回复这条消息") && !strings.Contains(patternPrompt.Text, "输入关键词或域名") {
+		t.Fatalf("pattern prompt: %s", patternPrompt.Text)
+	}
+
+	// Step 7: Reply with pattern
+	w.svc.HandleUpdate(context.Background(), tg.Update{
+		Message: &tg.Message{
+			MessageID: 102,
+			From:      &tg.User{ID: i5A, FirstName: "管理"},
+			Chat:      tg.Chat{ID: i5A, Type: "private"},
+			Text:      "example.invalid",
+			ReplyToMessage: &tg.Message{
+				MessageID: patternPrompt.MessageID,
+				From:      &tg.User{ID: i5BotID, IsBot: true},
+			},
+		},
+	})
+
+	// Step 8: Verify kind step
+	kindPrompt := w.panel(i5A)
+	if !strings.Contains(kindPrompt.Text, "应用于") {
+		t.Fatalf("kind prompt: %s", kindPrompt.Text)
+	}
+
+	// Before confirm: rule should NOT be written yet
+	g1Before := w.st.Settings(i5G1)
+	if len(g1Before.ModerationRules) != 0 {
+		t.Fatalf("rule written before confirm: %+v", g1Before.ModerationRules)
+	}
+
+	t.Logf("✓ Rule editing state machine progresses correctly")
+}
+
+func extractButton(markup *tg.InlineKeyboard, contains string) string {
+	if markup == nil {
+		return ""
+	}
+	for _, row := range markup.InlineKeyboard {
+		for _, btn := range row {
+			if strings.Contains(btn.Text, contains) {
+				return btn.CallbackData
+			}
+		}
+	}
+	return ""
+}
+
+func TestIssue5RuleCompleteFlow(t *testing.T) {
+	w := newIssue5(t)
+
+	// Setup: A is admin of G1, B is regular member of G2
+
+	// Step 1: A starts panel and selects G1
+	w.say(i5A, "/start")
+	msg := w.panel(i5A)
+	w.reset()
+	w.click(i5A, i5A, msg.MessageID, "sel:"+strconv.FormatInt(i5G1, 10))
+	home := w.panel(i5A)
+
+	// Step 2: Navigate to rules
+	w.reset()
+	w.click(i5A, i5A, home.MessageID, extractButton(home.Markup, "发言检查"))
+	rulesBtn := extractButton(w.panel(i5A).Markup, "违禁词规则")
+	if rulesBtn == "" {
+		t.Fatalf("no rules button in home")
+	}
+	w.click(i5A, i5A, home.MessageID, rulesBtn)
+	rulesScreen := w.panel(i5A)
+
+	// Step 3: Click "+ 新增规则"
+	w.reset()
+	addBtn := extractButton(rulesScreen.Markup, "新增")
+	if addBtn == "" {
+		t.Fatalf("no add button in rules screen")
+	}
+	w.click(i5A, i5A, rulesScreen.MessageID, addBtn)
+	patternPrompt := w.panel(i5A)
+
+	// Step 4: Reply with pattern
+	w.svc.HandleUpdate(context.Background(), tg.Update{
+		Message: &tg.Message{
+			MessageID: 102,
+			From:      &tg.User{ID: i5A, FirstName: "管理"},
+			Chat:      tg.Chat{ID: i5A, Type: "private"},
+			Text:      "example.com",
+			ReplyToMessage: &tg.Message{
+				MessageID: patternPrompt.MessageID,
+				From:      &tg.User{ID: i5BotID, IsBot: true},
+			},
+		},
+	})
+
+	// Step 5: Kind selection (should show kind options)
+	kindScreen := w.panel(i5A)
+	if !strings.Contains(kindScreen.Text, "应用于") {
+		t.Fatalf("expected kind selection, got: %s", kindScreen.Text)
+	}
+
+	// Step 6: Select kind (domain)
+	w.reset()
+	kindBtn := extractButton(kindScreen.Markup, "域名")
+	if kindBtn == "" {
+		t.Fatalf("no domain kind button")
+	}
+	w.click(i5A, i5A, kindScreen.MessageID, kindBtn)
+	actionScreen := w.panel(i5A)
+
+	// Step 9: Action selection
+	if !strings.Contains(actionScreen.Text, "应用于") {
+		t.Fatalf("expected action selection, got: %s", actionScreen.Text)
+	}
+
+	// Step 10: Select action (delete)
+	w.reset()
+	actionBtn := extractButton(actionScreen.Markup, "删除")
+	if actionBtn == "" {
+		t.Fatalf("no delete action button")
+	}
+	w.click(i5A, i5A, actionScreen.MessageID, actionBtn)
+	editor := w.panel(i5A)
+	w.click(i5A, i5A, editor.MessageID, extractButton(editor.Markup, "下一步"))
+	confirmScreen := w.panel(i5A)
+
+	// Step 9: Confirm
+	if !strings.Contains(confirmScreen.Text, "确认规则") {
+		t.Fatalf("expected confirm screen, got: %s", actionScreen.Text)
+	}
+
+	// Before confirm: rule NOT in settings
+	g1Before := w.st.Settings(i5G1)
+	if len(g1Before.ModerationRules) != 0 {
+		t.Fatalf("rule should not be saved yet")
+	}
+
+	// Step 10: Confirm submission
+	w.reset()
+	confirmBtn := extractButton(confirmScreen.Markup, "确认保存")
+	if confirmBtn == "" {
+		t.Fatalf("no confirm button")
+	}
+	w.click(i5A, i5A, confirmScreen.MessageID, confirmBtn)
+	finalScreen := w.panel(i5A)
+
+	// Step 11: Back to rules list
+	if !strings.Contains(finalScreen.Text, "🔇 违禁词规则") {
+		t.Fatalf("should be back at rules screen: %s", finalScreen.Text)
+	}
+
+	// Step 12: Verify rule saved
+	g1After := w.st.Settings(i5G1)
+	if len(g1After.ModerationRules) != 1 {
+		t.Fatalf("rule not saved: %+v", g1After.ModerationRules)
+	}
+	rule := g1After.ModerationRules[0]
+	if rule.Pattern != "example.com" || rule.Kind != "domain" || rule.Scope != "message" || rule.Action != "delete" {
+		t.Fatalf("rule mismatch: %+v", rule)
+	}
+
+	// Step 13: Verify B's group unaffected
+	g2After := w.st.Settings(i5G2)
+	if len(g2After.ModerationRules) != 0 {
+		t.Fatalf("B's group should have no rules: %+v", g2After.ModerationRules)
+	}
+
+	t.Logf("✓ Complete rule creation flow verified")
 }

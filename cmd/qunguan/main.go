@@ -38,22 +38,67 @@ func main() {
 		judge = jev.New(cfg.JEVBase, cfg.JEVKey, cfg.JEVModel, cfg.JEVTimeout)
 		slog.Info("judgment endpoint configured", "model", cfg.JEVModel)
 	} else {
-		slog.Warn("模型接口未配置，检查项不会处罚")
+		slog.Warn("模型接口未配置,检查项不会处罚")
 	}
-	svc, err := core.New(st, api, judge, core.Options{
-		Token: cfg.Token, OwnerID: cfg.OwnerID, PublicBase: cfg.PublicBase,
-		LocalFixture: cfg.LocalFixture, SimSignURL: cfg.SimSignURL, SimSignSecret: cfg.SimSignSecret,
-		Fixtures: cfg.Fixtures,
-	})
-	if err != nil {
-		category, status := tg.ClassifyError(err)
-		slog.Error("startup failed", "phase", "bot_api", "category", category, "status", status)
-		os.Exit(1)
-	}
+
+	// Create application lifecycle context
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	go poll(ctx, api, svc)
-	go expire(ctx, svc)
+
+	var svc *core.Service
+	tokenFromEnv := cfg.Token
+	tokenFromStore := st.BotTokenState()
+
+	// Determine which token to use:
+	// - If store has persisted token, ALWAYS use it (web commits take precedence)
+	// - Otherwise, use environment token (bootstrap only)
+	var activeToken string
+	if tokenFromStore != nil {
+		activeToken = tokenFromStore.Token
+		slog.Info("恢复持久化 Token", "bot_id", tokenFromStore.BotID, "bot_username", tokenFromStore.BotUsername)
+		if tokenFromEnv != "" && tokenFromEnv != activeToken {
+			slog.Warn("忽略环境变量 QG_BOT_TOKEN: 已有持久化 Token (网页提交优先)")
+		}
+	} else if tokenFromEnv != "" {
+		activeToken = tokenFromEnv
+		slog.Info("使用环境变量 Token (首次启动)")
+	}
+
+	if activeToken != "" {
+		// Update API client with active token
+		api = tg.New(cfg.APIBase, activeToken)
+
+		var svcErr error
+		svc, svcErr = core.New(st, api, judge, core.Options{
+			Token: activeToken, OwnerID: cfg.OwnerID, PublicBase: cfg.PublicBase, MiniBase: cfg.MiniBase,
+			LocalFixture: cfg.LocalFixture, SimSignURL: cfg.SimSignURL, SimSignSecret: cfg.SimSignSecret,
+			Fixtures: cfg.Fixtures, APIBase: cfg.APIBase, AppContext: ctx,
+		})
+		if svcErr != nil {
+			category, status := tg.ClassifyError(svcErr)
+			slog.Error("startup failed", "phase", "bot_api", "category", category, "status", status)
+			os.Exit(1)
+		}
+	} else {
+		// Bootstrap mode: no token yet, service will be limited
+		slog.Warn("启动无 Token 模式: Web 可用但 Bot 功能受限，请通过所有者登录设置 Token")
+		var svcErr error
+		svc, svcErr = core.NewNoToken(st, api, judge, core.Options{
+			Token: "", OwnerID: cfg.OwnerID, PublicBase: cfg.PublicBase, MiniBase: cfg.MiniBase,
+			LocalFixture: cfg.LocalFixture, SimSignURL: cfg.SimSignURL, SimSignSecret: cfg.SimSignSecret,
+			Fixtures: cfg.Fixtures, APIBase: cfg.APIBase, AppContext: ctx,
+		})
+		if svcErr != nil {
+			slog.Error("startup failed", "phase", "init")
+			os.Exit(1)
+		}
+	}
+
+	// Start polling and expiration if we have an active token
+	if activeToken != "" {
+		svc.StartPolling(ctx)
+		svc.StartExpire(ctx)
+	}
 	srv := &http.Server{Addr: cfg.HTTPAddr, Handler: web.New(svc, cfg.LocalFixture, cfg.OwnerID)}
 	go func() {
 		slog.Info("web", "addr", cfg.HTTPAddr)
@@ -63,46 +108,9 @@ func main() {
 		}
 	}()
 	<-ctx.Done()
+	svc.StopPolling() // Gracefully stop polling
+	svc.StopExpire()  // Gracefully stop expire
 	shctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(shctx)
-}
-
-func poll(ctx context.Context, api *tg.Client, svc *core.Service) {
-	var offset int64
-	for ctx.Err() == nil {
-		updates, err := api.GetUpdates(ctx, offset, 25)
-		if err != nil {
-			if ctx.Err() != nil {
-				return
-			}
-			category, status := tg.ClassifyError(err)
-			slog.Warn("getUpdates failed", "category", category, "status", status)
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(time.Second):
-			}
-			continue
-		}
-		for _, u := range updates {
-			if u.UpdateID >= offset {
-				offset = u.UpdateID + 1
-			}
-			svc.HandleUpdate(ctx, u)
-		}
-	}
-}
-
-func expire(ctx context.Context, svc *core.Service) {
-	t := time.NewTicker(time.Second)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			svc.Expire(ctx)
-		}
-	}
 }

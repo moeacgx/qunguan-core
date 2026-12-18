@@ -17,6 +17,11 @@ import (
 )
 
 func (s *Service) LoginTelegram(fields map[string]string) (model.WebSession, error) {
+	s.tokenMu.Lock()
+	defer s.tokenMu.Unlock()
+	if s.botToken() == "" {
+		return model.WebSession{}, unauth("机器人尚未就绪")
+	}
 	if err := tglogin.Check(s.botToken(), fields, time.Now()); err != nil {
 		return model.WebSession{}, unauth(err.Error())
 	}
@@ -25,13 +30,32 @@ func (s *Service) LoginTelegram(fields map[string]string) (model.WebSession, err
 		return model.WebSession{}, unauth(err.Error())
 	}
 	user := model.User{ID: id, FirstName: fields["first_name"], Username: fields["username"]}
+	return s.newMemberSession(user)
+}
+
+func (s *Service) LoginMiniApp(data string) (model.WebSession, error) {
+	s.tokenMu.Lock()
+	defer s.tokenMu.Unlock()
+	id, ok := tglogin.MiniAppUser(s.botToken(), data, time.Now())
+	if !ok {
+		return model.WebSession{}, unauth("请从机器人私聊重新打开群管小程序")
+	}
+	user, exists := s.store.User(id)
+	if !exists {
+		user = model.User{ID: id, FirstName: "Telegram 管理员"}
+	}
+	return s.newMemberSession(user)
+}
+
+func (s *Service) newMemberSession(user model.User) (model.WebSession, error) {
+	id := user.ID
 	s.store.PutUser(user)
 	token, err := randomHex(32)
 	if err != nil {
 		return model.WebSession{}, err
 	}
 	sess := model.WebSession{
-		Token: token, UserID: id, FirstName: user.FirstName, Username: user.Username,
+		Token: token, AuthBot: s.botIdentity().ID, CreatedAt: time.Now().UTC(), UserID: id, FirstName: user.FirstName, Username: user.Username,
 		ExpiresAt: time.Now().Add(7 * 24 * time.Hour).UTC(),
 	}
 	if err := s.store.PutSession(sess); err != nil {
@@ -40,16 +64,15 @@ func (s *Service) LoginTelegram(fields map[string]string) (model.WebSession, err
 	return sess, nil
 }
 
-// botToken is held by the Telegram client. Login checks need the same token.
-// The service stores it explicitly so a fake API in tests can still verify hashes.
-func (s *Service) botToken() string { return s.token }
+// 登录校验使用当前运行中的机器人令牌。
+func (s *Service) botToken() string { return s.tokenManager.GetCurrentToken() }
 
 func (s *Service) SessionUser(token string) (model.User, error) {
 	if token == "" {
 		return model.User{}, unauth("未登录")
 	}
 	sess, ok := s.store.Session(token)
-	if !ok || time.Now().After(sess.ExpiresAt) {
+	if !ok || sess.IsOwner || sess.AuthBot != 0 && sess.AuthBot != s.botIdentity().ID || !time.Now().Before(sess.ExpiresAt) {
 		return model.User{}, unauth("登录已失效")
 	}
 	u, ok := s.store.User(sess.UserID)
@@ -61,6 +84,10 @@ func (s *Service) SessionUser(token string) (model.User, error) {
 
 func (s *Service) Logout(token string) {
 	_ = s.store.DeleteSession(token)
+}
+
+func (s *Service) GetSession(token string) (model.WebSession, bool) {
+	return s.store.Session(token)
 }
 
 func (s *Service) LocalFixtures() []map[string]any {

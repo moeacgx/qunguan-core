@@ -8,30 +8,84 @@ import (
 	"unicode/utf8"
 
 	"qunguan/internal/model"
+	"qunguan/internal/tg"
 )
 
 type SettingsPatch struct {
-	WelcomeEnabled      *bool
-	WelcomeText         *string
-	VerifyEnabled       *bool
-	VerifyType          *string
-	VerifyTimeoutSec    *int
-	VerifyFailAction    *string
-	QAQuestion          *string
-	QAAnswers           *[]string
-	KeywordEnabled      *bool
-	Keywords            *[]string
-	AdEnabled           *bool
-	NicknameEnabled     *bool
-	BioEnabled          *bool
-	MessageCheckEnabled *bool
+	CleanupChange                   *cleanupChange
+	AdminApproval                   *bool
+	RevivalEnabled                  *bool
+	ExpectedUpdatedAt               *time.Time
+	NicknameDirectOnly              *bool
+	BioDirectOnly                   *bool
+	RateLimit                       *model.RateLimit
+	ExpectedRateLimit               *model.RateLimit
+	NewMemberRestriction            *model.NewMemberRestriction
+	ExpectedNewMemberRestriction    *model.NewMemberRestriction
+	AntiSpam                        *model.AntiSpam
+	ExpectedAntiSpam                *model.AntiSpam
+	SpeechChecks                    *model.SpeechChecks
+	ExpectedSpeechChecks            *model.SpeechChecks
+	NightMode                       *model.NightMode
+	ExpectedNightMode               *model.NightMode
+	MemberStatisticsEnabled         *bool
+	ExpectedMemberStatisticsEnabled *bool
+	StatisticsEnabled               *bool
+	ExpectedStatisticsEnabled       *bool
+	ControlAccess                   *string
+	ExpectedControlAccess           *string
+	JEVModel                        *string
+	WelcomeEnabled                  *bool
+	WelcomeText                     *string
+	VerifyEnabled                   *bool
+	VerifyType                      *string
+	VerifyTimeoutSec                *int
+	VerifyFailAction                *string
+	QAQuestion                      *string
+	QAAnswers                       *[]string
+	KeywordEnabled                  *bool
+	Keywords                        *[]string
+	AdEnabled                       *bool
+	NicknameEnabled                 *bool
+	BioEnabled                      *bool
+	RequireAvatar                   *bool
+	RequireUsername                 *bool
+	MessageCheckEnabled             *bool
+	ModerationRules                 *[]model.ModerationRule
+	// ExpectedModerationRules is the snapshot of the rules the caller read and
+	// based ModerationRules on. It is required whenever ModerationRules is set.
+	ExpectedModerationRules *[]model.ModerationRule
+	// Policy carries the per-kind penalties and the join-request screening switch.
+	// Each part is merged into what is stored, so only changed items are written.
+	Policy PolicyPatch
+}
+
+// sameRules reports whether two rule lists are identical, order included.
+// Rules are checked in order, so a different order is a different list.
+func sameRules(a, b []model.ModerationRule) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func (p SettingsPatch) groupOnly() bool {
-	return p.WelcomeEnabled != nil || p.WelcomeText != nil || p.VerifyEnabled != nil ||
+	if p.CleanupChange != nil || p.AdminApproval != nil || p.RevivalEnabled != nil {
+		return true
+	}
+	return p.NicknameDirectOnly != nil || p.BioDirectOnly != nil || p.RateLimit != nil ||
+		p.NewMemberRestriction != nil || p.AntiSpam != nil || p.SpeechChecks != nil || p.NightMode != nil ||
+		p.MemberStatisticsEnabled != nil || p.StatisticsEnabled != nil || p.ControlAccess != nil ||
+		p.ModerationRules != nil || p.JEVModel != nil || p.WelcomeEnabled != nil || p.WelcomeText != nil || p.VerifyEnabled != nil ||
 		p.VerifyType != nil || p.VerifyTimeoutSec != nil || p.VerifyFailAction != nil ||
 		p.QAQuestion != nil || p.QAAnswers != nil || p.NicknameEnabled != nil ||
-		p.BioEnabled != nil || p.MessageCheckEnabled != nil
+		p.BioEnabled != nil || p.MessageCheckEnabled != nil || p.RequireAvatar != nil ||
+		p.RequireUsername != nil || p.Policy.touchesPolicy()
 }
 
 func (s *Service) PatchSettings(ctx context.Context, actor, chatID int64, p SettingsPatch) (model.Settings, error) {
@@ -39,16 +93,236 @@ func (s *Service) PatchSettings(ctx context.Context, actor, chatID int64, p Sett
 	if err != nil {
 		return model.Settings{}, err
 	}
-	st := s.store.Settings(chatID)
 	if acc.Chat.IsChannel() && p.groupOnly() {
-		return st, denied("频道没有这项群功能")
+		return s.store.Settings(chatID), denied("频道没有这项群功能")
+	}
+	if p.RevivalEnabled != nil {
+		if acc.Chat.Type != "supergroup" || !acc.Member.Flags().CanRestrictMembers {
+			return model.Settings{}, denied("管理复活需要超级群的限制成员权限")
+		}
+		if *p.RevivalEnabled && !acc.Bot.Flags().CanRestrictMembers {
+			return model.Settings{}, denied("机器人需要限制成员权限")
+		}
+	}
+	if p.ControlAccess != nil && acc.Member.Status != "creator" {
+		return s.store.Settings(chatID), denied("只有群创建者可以修改控制权限")
+	}
+	if p.NewMemberRestriction != nil {
+		if acc.Chat.Type != "supergroup" {
+			return model.Settings{}, denied("新成员限制仅适用于超级群")
+		}
+		if !acc.Member.Flags().CanRestrictMembers {
+			return model.Settings{}, denied("设置新成员限制需要限制成员权限")
+		}
+		if p.NewMemberRestriction.Enabled && !acc.Bot.Flags().CanRestrictMembers {
+			return model.Settings{}, denied("机器人需要限制成员权限才能启用新成员限制")
+		}
+	}
+	settingsBeforeWrite := s.store.Settings(chatID)
+	messageCheckEnabled := settingsBeforeWrite.MessageCheckEnabled
+	if p.MessageCheckEnabled != nil {
+		messageCheckEnabled = *p.MessageCheckEnabled
+	}
+	rateLimit := settingsBeforeWrite.RateLimit
+	if p.RateLimit != nil {
+		rateLimit = *p.RateLimit
+	}
+	if err := validateRateLimitBotPermissions(acc.Bot, messageCheckEnabled, rateLimit); err != nil {
+		return s.store.Settings(chatID), err
+	}
+	if p.NightMode != nil && !acc.Member.Flags().CanRestrictMembers {
+		return model.Settings{}, denied("设置夜间模式需要限制成员权限")
+	}
+	if p.NightMode != nil && p.NightMode.Enabled && !acc.Bot.Flags().CanRestrictMembers {
+		return s.store.Settings(chatID), denied("机器人需要限制成员权限才能启用夜间模式")
+	}
+	if p.SpeechChecks != nil && p.SpeechChecks.RequireChannel != 0 && (p.ExpectedSpeechChecks == nil || p.SpeechChecks.RequireChannel != p.ExpectedSpeechChecks.RequireChannel) {
+		if p.SpeechChecks.RequireChannel >= 0 {
+			return model.Settings{}, bad("频道 ID 必须为负数")
+		}
+		if _, err := s.Access(ctx, actor, p.SpeechChecks.RequireChannel, "settings"); err != nil {
+			return model.Settings{}, denied("请使用你和机器人共同管理的频道")
+		}
+		lookupCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		channel, lookupErr := s.tg.GetChat(lookupCtx, p.SpeechChecks.RequireChannel)
+		if lookupErr != nil || channel.Type != "channel" || channel.ID != p.SpeechChecks.RequireChannel {
+			return s.store.Settings(chatID), bad("无法确认订阅目标为频道")
+		}
+		bot, lookupErr := s.tg.GetChatMember(lookupCtx, channel.ID, s.botIdentity().ID)
+		if lookupErr != nil || !bot.IsManager() {
+			return s.store.Settings(chatID), bad("机器人需要是订阅频道的管理员")
+		}
+	}
+	if p.Policy.enablesScreening() {
+		// Telegram only lets a bot decide join requests with can_invite_users. This is
+		// the live permission read by Access just now, not anything the page sent.
+		if acc.Chat.Type != "supergroup" {
+			return s.store.Settings(chatID), bad("只有超级群支持入群申请审核")
+		}
+		if !acc.Bot.Flags().CanInviteUsers {
+			return s.store.Settings(chatID), missingInviteUsers()
+		}
+	}
+	if p.NightMode != nil {
+		s.groupPermissionMu.Lock()
+		defer s.groupPermissionMu.Unlock()
+	}
+	result, err := s.store.UpdateSettings(chatID, func(st *model.Settings) error {
+		if err := checkMenuWrite(ctx, chatID, st); err != nil {
+			return err
+		}
+		if !controlAllowed(acc.Member, st.ControlAccess) {
+			return denied("当前控制权限不允许你配置机器人")
+		}
+		messageCheckEnabled := st.MessageCheckEnabled
+		if p.MessageCheckEnabled != nil {
+			messageCheckEnabled = *p.MessageCheckEnabled
+		}
+		rateLimit := st.RateLimit
+		if p.RateLimit != nil {
+			rateLimit = *p.RateLimit
+		}
+		if err := validateRateLimitBotPermissions(acc.Bot, messageCheckEnabled, rateLimit); err != nil {
+			return err
+		}
+		return applyPatch(st, p)
+	})
+	if a := actionOf(ctx); a != nil && err == nil {
+		a.saved = true
+	}
+	return result, err
+}
+
+func validateRateLimitBotPermissions(bot tg.ChatMember, messageCheckEnabled bool, rateLimit model.RateLimit) error {
+	if !messageCheckEnabled || !rateLimit.Enabled {
+		return nil
+	}
+	if !bot.Flags().CanDeleteMessages {
+		return denied("机器人需要删除消息权限才能启用发言限速")
+	}
+	if rateLimit.Action != "delete" && !bot.Flags().CanRestrictMembers {
+		return denied("所选限速处置需要机器人限制成员权限")
+	}
+	return nil
+}
+
+// applyPatch validates p and applies it to st. It runs inside the store lock, so
+// fields the patch does not mention keep whatever a concurrent writer saved.
+func applyPatch(st *model.Settings, p SettingsPatch) error {
+	if p.CleanupChange != nil {
+		if err := p.CleanupChange.apply(st); err != nil {
+			return err
+		}
+	}
+	if p.AdminApproval != nil {
+		st.AdminApproval = *p.AdminApproval
+	}
+	if p.RevivalEnabled != nil {
+		st.RevivalEnabled = *p.RevivalEnabled
+	}
+	if p.ExpectedUpdatedAt != nil && !st.UpdatedAt.Equal(*p.ExpectedUpdatedAt) {
+		return settingsConflict()
+	}
+	if p.NewMemberRestriction != nil {
+		if p.ExpectedNewMemberRestriction == nil || st.NewMemberRestriction == nil || *p.ExpectedNewMemberRestriction != *st.NewMemberRestriction {
+			return settingsConflict()
+		}
+		if p.NewMemberRestriction.Minutes < 0 || p.NewMemberRestriction.Minutes > model.MaxMuteMinutes {
+			return bad("新成员禁言时长需为 0 到 40000 分钟")
+		}
+		next := *p.NewMemberRestriction
+		st.NewMemberRestriction = &next
+	}
+	if p.RateLimit != nil {
+		if p.ExpectedRateLimit == nil || *p.ExpectedRateLimit != st.RateLimit {
+			return settingsConflict()
+		}
+		if err := validateRateLimit(*p.RateLimit); err != nil {
+			return err
+		}
+		st.RateLimit = *p.RateLimit
+	}
+	if p.AntiSpam != nil {
+		if p.ExpectedAntiSpam == nil || !sameSpam(*p.ExpectedAntiSpam, st.AntiSpam) {
+			return settingsConflict()
+		}
+		cfg, err := validateSpam(*p.AntiSpam)
+		if err != nil {
+			return err
+		}
+		st.AntiSpam = cfg
+	}
+	if p.SpeechChecks != nil {
+		if p.ExpectedSpeechChecks == nil || !sameSpeech(*p.ExpectedSpeechChecks, st.SpeechChecks) {
+			return settingsConflict()
+		}
+		value, err := validateSpeech(*p.SpeechChecks)
+		if err != nil {
+			return err
+		}
+		st.SpeechChecks = value
+	}
+	if p.NightMode != nil {
+		if p.ExpectedNightMode == nil || normalizeNight(*p.ExpectedNightMode) != normalizeNight(st.NightMode) {
+			return settingsConflict()
+		}
+		n, err := validateNight(*p.NightMode)
+		if err != nil {
+			return err
+		}
+		st.NightMode = n
+	}
+	if p.MemberStatisticsEnabled != nil {
+		if p.ExpectedMemberStatisticsEnabled == nil || *p.ExpectedMemberStatisticsEnabled != st.MemberStatisticsEnabled {
+			return settingsConflict()
+		}
+		st.MemberStatisticsEnabled = *p.MemberStatisticsEnabled
+	}
+	if p.StatisticsEnabled != nil {
+		if p.ExpectedStatisticsEnabled == nil || *p.ExpectedStatisticsEnabled != st.StatisticsEnabled {
+			return settingsConflict()
+		}
+		st.StatisticsEnabled = *p.StatisticsEnabled
+	}
+	if p.ControlAccess != nil {
+		if p.ExpectedControlAccess == nil || controlMode(*p.ExpectedControlAccess) != controlMode(st.ControlAccess) {
+			return settingsConflict()
+		}
+		switch *p.ControlAccess {
+		case "all", "promote", "creator", "restrict":
+			st.ControlAccess = *p.ControlAccess
+		default:
+			return bad("控制权限模式无效")
+		}
+	}
+	// A whole-list rules write is only valid against the rules it was based on.
+	// This runs first and inside the store lock: on a mismatch nothing in the
+	// request, rules or other fields, is written.
+	if err := applyPolicy(st, p.Policy); err != nil {
+		return err
+	}
+	if p.ModerationRules != nil {
+		if p.ExpectedModerationRules == nil {
+			return baselineRequired()
+		}
+		if !sameRules(st.ModerationRules, *p.ExpectedModerationRules) {
+			return rulesConflict()
+		}
+	}
+	if p.JEVModel != nil {
+		name := strings.TrimSpace(*p.JEVModel)
+		if utf8.RuneCountInString(name) > 128 || strings.ContainsAny(name, "\r\n") {
+			return bad("模型名称需为单行，最长 128 个字符")
+		}
+		st.JEVModel = name
 	}
 	if p.WelcomeEnabled != nil {
 		st.WelcomeEnabled = *p.WelcomeEnabled
 	}
 	if p.WelcomeText != nil {
 		if utf8.RuneCountInString(*p.WelcomeText) > 1000 {
-			return st, bad("欢迎语太长")
+			return bad("欢迎语太长")
 		}
 		st.WelcomeText = *p.WelcomeText
 	}
@@ -60,24 +334,24 @@ func (s *Service) PatchSettings(ctx context.Context, actor, chatID int64, p Sett
 		case "image", "grid", "math", "qa":
 			st.VerifyType = *p.VerifyType
 		default:
-			return st, bad("不支持的验证类型")
+			return bad("不支持的验证类型")
 		}
 	}
 	if p.VerifyTimeoutSec != nil {
 		if *p.VerifyTimeoutSec < 1 || *p.VerifyTimeoutSec > 900 {
-			return st, bad("验证超时需在 1 到 900 秒")
+			return bad("验证超时需在 1 到 900 秒")
 		}
 		st.VerifyTimeoutSec = *p.VerifyTimeoutSec
 	}
 	if p.VerifyFailAction != nil {
 		if *p.VerifyFailAction != "kick" && *p.VerifyFailAction != "restrict" {
-			return st, bad("失败处理只能是踢出或保持限制")
+			return bad("失败处理只能是踢出或保持限制")
 		}
 		st.VerifyFailAction = *p.VerifyFailAction
 	}
 	if p.QAQuestion != nil {
 		if utf8.RuneCountInString(*p.QAQuestion) > 200 {
-			return st, bad("问题太长")
+			return bad("问题太长")
 		}
 		st.QAQuestion = strings.TrimSpace(*p.QAQuestion)
 	}
@@ -99,13 +373,29 @@ func (s *Service) PatchSettings(ctx context.Context, actor, chatID int64, p Sett
 	if p.BioEnabled != nil {
 		st.BioEnabled = *p.BioEnabled
 	}
+	if p.RequireAvatar != nil {
+		st.RequireAvatar = *p.RequireAvatar
+	}
+	if p.RequireUsername != nil {
+		st.RequireUsername = *p.RequireUsername
+	}
+	if p.NicknameDirectOnly != nil {
+		st.NicknameDirectOnly = *p.NicknameDirectOnly
+	}
+	if p.BioDirectOnly != nil {
+		st.BioDirectOnly = *p.BioDirectOnly
+	}
 	if p.MessageCheckEnabled != nil {
 		st.MessageCheckEnabled = *p.MessageCheckEnabled
 	}
-	if err := s.store.PutSettings(st); err != nil {
-		return st, err
+	if p.ModerationRules != nil {
+		rules, err := normalizeRuleChanges(*p.ModerationRules, st.ModerationRules)
+		if err != nil {
+			return err
+		}
+		st.ModerationRules = rules
 	}
-	return st, nil
+	return nil
 }
 
 func cleanList(in []string, maxItems, maxRunes int) []string {
@@ -137,7 +427,12 @@ func (s *Service) Mute(ctx context.Context, actor, chatID, target int64, minutes
 	if err != nil {
 		return err
 	}
+	s.revivalMu.Lock()
+	defer s.revivalMu.Unlock()
 	if err := s.checkPunishTarget(ctx, acc, actor, target); err != nil {
+		return err
+	}
+	if err := s.invalidateRecovery(chatID, target); err != nil {
 		return err
 	}
 	minutes = clampMuteMinutes(minutes)
@@ -154,6 +449,8 @@ func (s *Service) Unmute(ctx context.Context, actor, chatID, target int64) error
 	if err != nil {
 		return err
 	}
+	s.revivalMu.Lock()
+	defer s.revivalMu.Unlock()
 	if err := s.checkPunishTarget(ctx, acc, actor, target); err != nil {
 		return err
 	}
@@ -162,6 +459,9 @@ func (s *Service) Unmute(ctx context.Context, actor, chatID, target int64) error
 		return bad("群已关闭，不能解除单人限制，以免放宽全员关闭")
 	}
 	if err := s.releaseMute(ctx, chatID, target, st.MemberPerms); err != nil {
+		return err
+	}
+	if err := s.invalidateRecovery(chatID, target); err != nil {
 		return err
 	}
 	s.modlog(chatID, target, "unmute", "allowed", fmt.Sprintf("操作者 %d", actor))
@@ -179,15 +479,35 @@ func clampMuteMinutes(minutes int) int {
 }
 
 func (s *Service) Kick(ctx context.Context, actor, chatID, target int64) error {
+	return s.removeMember(ctx, actor, chatID, target, true)
+}
+
+func (s *Service) Ban(ctx context.Context, actor, chatID, target int64) error {
+	return s.removeMember(ctx, actor, chatID, target, false)
+}
+
+func (s *Service) removeMember(ctx context.Context, actor, chatID, target int64, allowRejoin bool) error {
 	acc, err := s.Access(ctx, actor, chatID, "restrict")
 	if err != nil {
 		return err
 	}
+	s.revivalMu.Lock()
+	defer s.revivalMu.Unlock()
 	if err := s.checkPunishTarget(ctx, acc, actor, target); err != nil {
 		return err
 	}
+	if err := s.invalidateRecovery(chatID, target); err != nil {
+		return err
+	}
 	if err := s.tg.BanChatMember(ctx, chatID, target); err != nil {
-		return bad("踢出接口失败，没有改用其他处罚")
+		if allowRejoin {
+			return bad("踢出接口失败，没有改用其他处罚")
+		}
+		return bad("封禁失败，请检查机器人权限")
+	}
+	if !allowRejoin {
+		s.modlog(chatID, target, "ban", "punished_ban", fmt.Sprintf("操作者 %d", actor))
+		return nil
 	}
 	if err := s.tg.UnbanChatMember(ctx, chatID, target); err != nil {
 		s.modlog(chatID, target, "kick", "punished_kick", "已封禁但解除封禁失败，对方暂时不能重新加入")
@@ -207,7 +527,7 @@ func (s *Service) checkPunishTarget(ctx context.Context, acc Access, actor, targ
 	if target == actor {
 		return bad("不能对自己执行")
 	}
-	if target == s.bot.ID {
+	if target == s.botIdentity().ID {
 		return bad("不能对机器人执行")
 	}
 	tm, err := s.tg.GetChatMember(ctx, acc.Chat.ID, target)
@@ -228,6 +548,11 @@ func (s *Service) SetGroupOpen(ctx context.Context, actor, chatID int64, open bo
 	if !acc.Chat.IsGroup() {
 		return denied("频道不能开关群")
 	}
+	s.groupPermissionMu.Lock()
+	defer s.groupPermissionMu.Unlock()
+	if _, active := s.store.NightLock(chatID); active {
+		return bad("请先停用夜间模式并等待本轮结束")
+	}
 	st := s.store.Settings(chatID)
 	if open && !st.GroupClosed {
 		return bad("群已经是开启状态")
@@ -235,8 +560,7 @@ func (s *Service) SetGroupOpen(ctx context.Context, actor, chatID int64, open bo
 	if !open && st.GroupClosed {
 		return bad("群已经关闭")
 	}
-	st.GroupClosed = !open
-	if err := s.store.PutSettings(st); err != nil {
+	if _, err := s.store.UpdateSettings(chatID, func(current *model.Settings) error { current.GroupClosed = !open; return nil }); err != nil {
 		return err
 	}
 	perms := st.MemberPerms
@@ -246,8 +570,7 @@ func (s *Service) SetGroupOpen(ctx context.Context, actor, chatID int64, open bo
 		outcome = "group_closed"
 	}
 	if err := s.tg.SetChatPermissions(ctx, chatID, perms); err != nil {
-		st.GroupClosed = open
-		_ = s.store.PutSettings(st)
+		_, _ = s.store.UpdateSettings(chatID, func(current *model.Settings) error { current.GroupClosed = open; return nil })
 		return bad("修改群权限失败，已保持原状态")
 	}
 	s.modlog(chatID, actor, "gate", outcome, "")
@@ -262,10 +585,14 @@ func (s *Service) SetMemberPerms(ctx context.Context, actor, chatID int64, perms
 	if !acc.Chat.IsGroup() {
 		return denied("频道不能设置群权限")
 	}
+	s.groupPermissionMu.Lock()
+	defer s.groupPermissionMu.Unlock()
+	if _, active := s.store.NightLock(chatID); active {
+		return bad("请先停用夜间模式并等待本轮结束")
+	}
 	st := s.store.Settings(chatID)
 	prev := st.MemberPerms
-	st.MemberPerms = perms
-	if err := s.store.PutSettings(st); err != nil {
+	if _, err := s.store.UpdateSettings(chatID, func(current *model.Settings) error { current.MemberPerms = perms; return nil }); err != nil {
 		return err
 	}
 	if st.GroupClosed {
@@ -273,8 +600,7 @@ func (s *Service) SetMemberPerms(ctx context.Context, actor, chatID int64, perms
 		return nil
 	}
 	if err := s.tg.SetChatPermissions(ctx, chatID, perms); err != nil {
-		st.MemberPerms = prev
-		_ = s.store.PutSettings(st)
+		_, _ = s.store.UpdateSettings(chatID, func(current *model.Settings) error { current.MemberPerms = prev; return nil })
 		return bad("同步群权限失败")
 	}
 	s.modlog(chatID, actor, "perms", "applied", "")

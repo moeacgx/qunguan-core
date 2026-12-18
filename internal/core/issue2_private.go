@@ -41,7 +41,7 @@ func (s *Service) handlePrivateVerify(ctx context.Context, m *tg.Message, comman
 		}
 	default:
 		reply := m.ReplyToMessage
-		if reply == nil || reply.MessageID <= 0 || reply.From == nil || reply.From.ID != s.bot.ID {
+		if reply == nil || reply.MessageID <= 0 || reply.From == nil || reply.From.ID != s.botIdentity().ID {
 			return false
 		}
 		s.store.View(func(state *store.State) {
@@ -98,6 +98,15 @@ func (s *Service) sendPrivateVerifyPrompt(ctx context.Context, v model.Verificat
 	if err != nil || msg.MessageID <= 0 {
 		return bad("发送验证题失败，请重试")
 	}
+	// 持久化私聊题目时同时保留外部处罚写入的失效标记。
+	s.revivalMu.Lock()
+	defer s.revivalMu.Unlock()
+	latest, ok := s.store.Verify(v.ID)
+	if !ok || latest.Status != "pending" || latest.RecoveryBlocked {
+		s.scheduleCleanup(v.UserID, msg.MessageID, 0)
+		return bad("验证已结束，请联系管理员。")
+	}
+	v = latest
 	previous := v.PrivateMessageID
 	v.PrivateMessageID = msg.MessageID
 	if err := s.store.PutVerify(v); err != nil {
@@ -105,6 +114,9 @@ func (s *Service) sendPrivateVerifyPrompt(ctx context.Context, v model.Verificat
 		_ = s.store.PutVerify(v)
 		_ = s.tg.DeleteMessage(ctx, v.UserID, msg.MessageID)
 		return bad("保存验证题失败，请重试")
+	}
+	if previous > 0 {
+		s.scheduleCleanup(v.UserID, previous, 0)
 	}
 	return nil
 }

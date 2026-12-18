@@ -2,17 +2,51 @@ package core
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"qunguan/internal/model"
+	"qunguan/internal/ruleengine"
 	"qunguan/internal/tg"
 )
 
 func (s *Service) HandleUpdate(ctx context.Context, u tg.Update) {
+	if s.store.Policy().PauseJoins && u.MyChatMember == nil {
+		var id int64
+		switch {
+		case u.Message != nil:
+			id = u.Message.Chat.ID
+		case u.EditedMessage != nil:
+			id = u.EditedMessage.Chat.ID
+		case u.ChannelPost != nil:
+			id = u.ChannelPost.Chat.ID
+		case u.ChatMember != nil:
+			id = u.ChatMember.Chat.ID
+		case u.ChatJoinRequest != nil:
+			id = u.ChatJoinRequest.Chat.ID
+		}
+		if id < 0 {
+			if chat, ok := s.store.Chat(id); !ok || chat.Removed {
+				return
+			}
+		}
+	}
+	s.recordStatistics(u)
 	switch {
 	case u.Message != nil:
 		s.onMessage(ctx, u.Message)
+	case u.EditedMessage != nil:
+		m := u.EditedMessage
+		if model.IsGroupType(m.Chat.Type) {
+			text := trim(m.Text)
+			if text == "" {
+				text = trim(m.Caption)
+			}
+			st := s.store.Settings(m.Chat.ID)
+			s.checkSpam(ctx, m, true, st, text, skipSpamAI(st, text))
+		}
 	case u.ChannelPost != nil:
 		s.onChannelPost(ctx, u.ChannelPost)
 	case u.CallbackQuery != nil:
@@ -21,6 +55,8 @@ func (s *Service) HandleUpdate(ctx context.Context, u tg.Update) {
 		s.onMyChatMember(ctx, u.MyChatMember)
 	case u.ChatMember != nil:
 		s.onChatMember(ctx, u.ChatMember)
+	case u.ChatJoinRequest != nil:
+		s.onJoinRequest(ctx, u.ChatJoinRequest)
 	}
 }
 
@@ -40,14 +76,42 @@ func (s *Service) onPrivate(ctx context.Context, m *tg.Message) {
 	}
 	s.store.PutUser(m.From.Model())
 	name, args, isCmd := parseCommand(m.Text)
+	if name == "revive" || name == "start" && args == "revive" {
+		s.showRevival(ctx, m.From.ID)
+		return
+	}
+	if name == "manage" || name == "start" && args == "manage" {
+		s.clearRuleState(m.From.ID)
+		s.clearToolInput(m.From.ID)
+		s.showMiniEntry(ctx, m.From.ID, 0, 0)
+		return
+	}
 	if s.handlePrivateVerify(ctx, m, name, args) {
+		return
+	}
+	if s.handlePrivateRule(ctx, m) {
+		return
+	}
+	if s.activityInput(ctx, m, name) {
+		return
+	}
+	if s.handleToolInput(ctx, m) {
 		return
 	}
 	if !isCmd || (name != "start" && name != "panel") {
 		_, _ = s.tg.SendMessage(ctx, m.Chat.ID, "发送 /start 打开管理面板。", nil)
 		return
 	}
+	s.clearRuleState(m.From.ID)
+	s.clearToolInput(m.From.ID)
 	s.showList(ctx, m.From.ID, m.Chat.ID, 0)
+}
+
+func skipSpamAI(st model.Settings, text string) bool {
+	if !st.AntiSpam.Filters["ai"] || !st.MessageCheckEnabled || messageMode(st) == checkOff || text == "" {
+		return false
+	}
+	return ruleengine.New(st.ModerationRules).Match(text, "message").Matched != nil
 }
 
 func (s *Service) onGroupMessage(ctx context.Context, m *tg.Message) {
@@ -56,7 +120,15 @@ func (s *Service) onGroupMessage(ctx context.Context, m *tg.Message) {
 		s.store.PutUser(m.From.Model())
 	}
 	for _, u := range m.NewChatMembers {
-		s.onJoin(ctx, m.Chat, u)
+		s.onJoinAt(ctx, m.Chat, u, m.Date)
+	}
+	st := s.store.Settings(m.Chat.ID)
+	if s.cleanSystem(m, st.Cleanup) {
+		return
+	}
+	if m.SenderChat != nil {
+		s.checkSpam(ctx, m, false, st, trim(m.Text), false)
+		return
 	}
 	if m.From == nil || m.From.IsBot {
 		return
@@ -65,25 +137,81 @@ func (s *Service) onGroupMessage(ctx context.Context, m *tg.Message) {
 	if text == "" {
 		text = trim(m.Caption)
 	}
-	if text == "" {
+	if text == "" && !m.HasMedia() && m.RichMessage == nil {
 		return
 	}
+	rateLimitEnabled := st.MessageCheckEnabled && st.RateLimit.Enabled
+	managedCommand := false
 	if name, args, ok := parseCommand(text); ok {
-		s.onCommand(ctx, m, name, args)
+		if name == "ban" {
+			command, _, _ := strings.Cut(text, " ")
+			if _, target, directed := strings.Cut(command, "@"); directed && !strings.EqualFold(target, s.botIdentity().Username) {
+				return
+			}
+		}
+		switch name {
+		case "start", "panel", "kick", "ban", "mute", "unmute":
+			s.onCommand(ctx, m, name, args)
+			s.cleanCommand(ctx, m, st)
+			return
+		}
+		if st.AntiSpam.Filters["command"] && len(m.Entities) > 0 && m.Entities[0].Type == "bot_command" && m.Entities[0].Offset == 0 {
+			managedCommand = true
+		}
+		if len(st.AntiSpam.Filters) == 0 && !rateLimitEnabled {
+			return
+		}
+	}
+	if text != "" && s.handleVerifyText(ctx, m, text) {
 		return
 	}
-	if s.handleVerifyText(ctx, m, text) {
-		return
-	}
+	checkProfile := st.MessageCheckEnabled && (st.RequireAvatar || st.RequireUsername || st.SpeechChecks.CheckNickname || st.SpeechChecks.CheckBio ||
+		st.SpeechChecks.RequireChannel != 0 || len(st.SpeechChecks.NicknameWords) > 0)
 	member, err := s.tg.GetChatMember(ctx, m.Chat.ID, m.From.ID)
 	if err != nil {
 		s.modlog(m.Chat.ID, m.From.ID, "message", "skipped_unavailable", "无法确认成员身份，不处罚")
 		return
 	}
 	if member.IsManager() {
+		s.handleActivities(ctx, m)
 		return
 	}
-	s.moderateText(ctx, m.Chat, m.From.ID, m.MessageID, text)
+	if managedCommand {
+		s.cleanCommandWithMember(ctx, m, st, &member)
+		return
+	}
+	if rateLimitEnabled && memberPresent(member) && rateLimitMessageEligible(m) {
+		decision := s.consumeRateLimit(time.Now(), m.Chat.ID, m.From.ID, m.MessageID, st.RateLimit)
+		if decision.duplicate {
+			return
+		}
+		if decision.exceeded {
+			s.enforceRateLimit(ctx, m, st.RateLimit, decision)
+			return
+		}
+	}
+	// AI 反垃圾和广告识别共用广告模型，显式发言规则先于模型执行。
+	if s.checkSpamWithMember(ctx, m, false, st, text, skipSpamAI(st, text), &member) {
+		return
+	}
+	// 无文字的媒体仍需先经过限速和反垃圾过滤。
+	if text == "" && !checkProfile {
+		return
+	}
+	if checkProfile && s.checkSpeaker(ctx, m, st) {
+		return
+	}
+	if st.AntiSpam.Filters["ai"] && !slices.Contains(st.AntiSpam.Allow, m.From.ID) {
+		st.AdEnabled = false
+	}
+	if s.moderateMessage(ctx, st, m, m.From.ID, text) && text != "" && memberPresent(member) {
+		s.handleActivities(ctx, m)
+	}
+}
+
+func rateLimitMessageEligible(m *tg.Message) bool {
+	return m.MessageID > 0 && m.From != nil && m.From.ID > 0 && !m.From.IsBot && m.SenderChat == nil &&
+		!m.AutomaticForward && len(m.NewChatMembers) == 0
 }
 
 func (s *Service) onChannelPost(ctx context.Context, m *tg.Message) {
@@ -100,17 +228,33 @@ func (s *Service) onChannelPost(ctx context.Context, m *tg.Message) {
 		uid = m.From.ID
 		s.store.PutUser(m.From.Model())
 	}
-	s.moderateText(ctx, m.Chat, uid, m.MessageID, text)
+	s.moderateMessage(ctx, s.store.Settings(m.Chat.ID), m, uid, text)
 }
 
 func (s *Service) onCommand(ctx context.Context, m *tg.Message, name, args string) {
 	switch name {
 	case "start", "panel":
-		_, _ = s.tg.SendMessage(ctx, m.Chat.ID, "请在私聊里发送 /start，群里只处理 /mute、/unmute 和 /kick。", nil)
+		// Telegram posts "/start qg" into a group right after the bot is added through the
+		// official picker. It is not a command to answer, and it needs no refresh: the
+		// my_chat_member update of the same join already redrew the lists. Stay silent.
+		if name == "start" && args == startGroupPayload {
+			return
+		}
+		s.notice(ctx, m.Chat.ID, "admin", "请在私聊里发送 /start，群里只处理 /mute、/unmute、/kick 和回复 /ban。")
 	case "mute":
 		s.cmdMute(ctx, m, args, false)
 	case "unmute":
 		s.cmdMute(ctx, m, args, true)
+	case "ban":
+		if m.ReplyToMessage == nil || m.ReplyToMessage.From == nil {
+			s.notice(ctx, m.Chat.ID, "admin", "请回复目标成员的消息使用 /ban。")
+			return
+		}
+		if err := s.Ban(ctx, m.From.ID, m.Chat.ID, m.ReplyToMessage.From.ID); err != nil {
+			s.notice(ctx, m.Chat.ID, "admin", esc(err.Error()))
+			return
+		}
+		s.notice(ctx, m.Chat.ID, "admin", "已封禁该成员。")
 	case "kick":
 		s.cmdKick(ctx, m, args)
 	}
@@ -126,23 +270,23 @@ func (s *Service) cmdMute(ctx context.Context, m *tg.Message, args string, unmut
 		err = s.Mute(ctx, m.From.ID, m.Chat.ID, target, minutes)
 	}
 	if err != nil {
-		_, _ = s.tg.SendMessage(ctx, m.Chat.ID, esc(err.Error()), nil)
+		s.notice(ctx, m.Chat.ID, "admin", esc(err.Error()))
 		return
 	}
 	if unmute {
-		_, _ = s.tg.SendMessage(ctx, m.Chat.ID, "已解除限制。", nil)
+		s.notice(ctx, m.Chat.ID, "admin", "已解除限制。")
 		return
 	}
-	_, _ = s.tg.SendMessage(ctx, m.Chat.ID, "已限制发言 "+strconv.Itoa(minutes)+" 分钟。", nil)
+	s.notice(ctx, m.Chat.ID, "admin", "已限制发言 "+strconv.Itoa(minutes)+" 分钟。")
 }
 
 func (s *Service) cmdKick(ctx context.Context, m *tg.Message, args string) {
 	target, _ := commandTarget(m, args)
 	if err := s.Kick(ctx, m.From.ID, m.Chat.ID, target); err != nil {
-		_, _ = s.tg.SendMessage(ctx, m.Chat.ID, esc(err.Error()), nil)
+		s.notice(ctx, m.Chat.ID, "admin", esc(err.Error()))
 		return
 	}
-	_, _ = s.tg.SendMessage(ctx, m.Chat.ID, "已踢出，对方可以重新加入。", nil)
+	s.notice(ctx, m.Chat.ID, "admin", "已踢出，对方可以重新加入。")
 }
 
 func commandTarget(m *tg.Message, args string) (int64, int) {
@@ -202,6 +346,9 @@ func (s *Service) dispatchCallback(ctx context.Context, q *tg.CallbackQuery) err
 		if !ok || sid == "" {
 			return bad("验证按钮无效")
 		}
+		if answer == "admit" {
+			return s.approveRequest(ctx, q, sid)
+		}
 		return s.submitVerifyCallback(ctx, q, sid, answer)
 	}
 	if q.Message == nil {
@@ -223,7 +370,31 @@ func (s *Service) dispatchCallback(ctx context.Context, q *tg.CallbackQuery) err
 	privateID := q.Message.Chat.ID
 	mid := q.Message.MessageID
 	data := q.Data
+	if strings.HasPrefix(data, "label:") {
+		return nil
+	}
+	if !strings.HasPrefix(data, "mr:") {
+		// Any other page ends a rule wizard, so its old buttons stop working.
+		s.clearRuleState(q.From.ID)
+	}
+	if strings.HasPrefix(data, "ax:") {
+		return s.activityCallback(ctx, q, privateID, mid, strings.TrimPrefix(data, "ax:"))
+	}
+	if strings.HasPrefix(data, "nmr:") {
+		return s.cbNewMemberRestriction(ctx, q, privateID, mid, strings.TrimPrefix(data, "nmr:"))
+	}
+	s.clearToolInput(q.From.ID)
 	switch {
+	case strings.HasPrefix(data, "mini:"):
+		chatID, err := parseChatID(strings.TrimPrefix(data, "mini:"))
+		if err != nil {
+			return bad("请重新打开管理面板")
+		}
+		if err := s.policyTarget(q, privateID, mid, chatID); err != nil {
+			return err
+		}
+		s.showMiniEntry(ctx, q.From.ID, mid, chatID)
+		return nil
 	case data == "list":
 		s.showList(ctx, q.From.ID, privateID, mid)
 		return nil
@@ -245,20 +416,36 @@ func (s *Service) dispatchCallback(ctx context.Context, q *tg.CallbackQuery) err
 			return err
 		}
 		return s.showScreen(ctx, q.From.ID, privateID, mid, chatID, screen)
+	case strings.HasPrefix(data, "clean:"):
+		return s.cbCleanup(ctx, q, privateID, mid, strings.TrimPrefix(data, "clean:"))
 	case strings.HasPrefix(data, "tg:"):
 		return s.cbToggle(ctx, q, privateID, mid, strings.TrimPrefix(data, "tg:"))
 	case strings.HasPrefix(data, "vt:"):
 		return s.cbVerifyType(ctx, q, privateID, mid, strings.TrimPrefix(data, "vt:"))
 	case strings.HasPrefix(data, "to:"):
 		return s.cbTimeout(ctx, q, privateID, mid, strings.TrimPrefix(data, "to:"))
-	case strings.HasPrefix(data, "fa:"):
-		return s.cbFailAction(ctx, q, privateID, mid, strings.TrimPrefix(data, "fa:"))
-	case strings.HasPrefix(data, "og:"):
-		return s.cbOpen(ctx, q, privateID, mid, strings.TrimPrefix(data, "og:"), true)
-	case strings.HasPrefix(data, "cg:"):
-		return s.cbOpen(ctx, q, privateID, mid, strings.TrimPrefix(data, "cg:"), false)
-	case strings.HasPrefix(data, "pm:"):
-		return s.cbPerm(ctx, q, privateID, mid, strings.TrimPrefix(data, "pm:"))
+	case strings.HasPrefix(data, "mr:"):
+		return s.cbModerateRule(ctx, q, privateID, mid, strings.TrimPrefix(data, "mr:"))
+	case strings.HasPrefix(data, "vp:"):
+		return s.cbPenalty(ctx, q, privateID, mid, strings.TrimPrefix(data, "vp:"))
+	case strings.HasPrefix(data, "pa:"):
+		return s.cbPenalty(ctx, q, privateID, mid, strings.TrimPrefix(data, "pa:"))
+	case strings.HasPrefix(data, "jr:"):
+		return s.cbJoinRequest(ctx, q, privateID, mid, strings.TrimPrefix(data, "jr:"))
+	case strings.HasPrefix(data, "ca:"):
+		return s.cbControl(ctx, q, privateID, mid, strings.TrimPrefix(data, "ca:"))
+	case strings.HasPrefix(data, "gs:"):
+		return s.cbStatistics(ctx, q, privateID, mid, strings.TrimPrefix(data, "gs:"))
+	case strings.HasPrefix(data, "mc:"):
+		return s.cbMemberStatistics(ctx, q, privateID, mid, strings.TrimPrefix(data, "mc:"))
+	case strings.HasPrefix(data, "nm:"):
+		return s.cbNight(ctx, q, privateID, mid, strings.TrimPrefix(data, "nm:"))
+	case strings.HasPrefix(data, "sp:"):
+		return s.cbSpam(ctx, q, privateID, mid, strings.TrimPrefix(data, "sp:"))
+	case strings.HasPrefix(data, "sc:"):
+		return s.cbSpeechChecks(ctx, q, privateID, mid, strings.TrimPrefix(data, "sc:"))
+	case strings.HasPrefix(data, "rl:"):
+		return s.cbRateLimit(ctx, q, privateID, mid, strings.TrimPrefix(data, "rl:"))
 	default:
 		return bad("无法识别的按钮")
 	}
@@ -281,48 +468,55 @@ func (s *Service) cbToggle(ctx context.Context, q *tg.CallbackQuery, privateID i
 	if err != nil {
 		return err
 	}
-	cur, err := s.ChatDetail(ctx, q.From.ID, chatID)
-	if err != nil {
+	key, setting, explicit := strings.Cut(key, ":")
+	if key == "nick" || key == "bio" {
+		if !validCheckMode(setting) {
+			return bad("检查方式已失效，请重新打开进群验证")
+		}
+	} else if explicit && setting != "0" && setting != "1" {
+		return bad("按钮无效")
+	}
+	if !explicit && key != "welcome_reset" {
+		return bad("按钮已失效，请重新打开")
+	}
+	if err := s.policyTarget(q, privateID, mid, chatID); err != nil {
 		return err
 	}
-	st := cur.Settings
+	value := setting == "1"
+	enabled, directOnly := setting != checkOff, setting == checkDirect
 	p := SettingsPatch{}
-	screen := "home"
+	screen := key
 	switch key {
 	case "verify":
-		v := !st.VerifyEnabled
-		p.VerifyEnabled = &v
-		screen = "verify"
+		p.VerifyEnabled = &value
 	case "welcome":
-		v := !st.WelcomeEnabled
-		p.WelcomeEnabled = &v
-		screen = "welcome"
-	case "welcome_default":
+		p.WelcomeEnabled = &value
+	case "welcome_reset":
 		text := model.DefaultSettings(chatID).WelcomeText
-		on := true
 		p.WelcomeText = &text
-		p.WelcomeEnabled = &on
 		screen = "welcome"
 	case "keyword":
-		v := !st.KeywordEnabled
-		p.KeywordEnabled = &v
-		screen = "keyword"
+		p.KeywordEnabled = &value
+		if chat, ok := s.store.Chat(chatID); ok && !chat.IsChannel() {
+			screen = "legacy"
+		}
 	case "ad":
-		v := !st.AdEnabled
-		p.AdEnabled = &v
-		screen = "ad"
+		p.AdEnabled = &value
+		screen = "spam"
 	case "nick":
-		v := !st.NicknameEnabled
-		p.NicknameEnabled = &v
-		screen = "nick"
+		p.NicknameEnabled, p.NicknameDirectOnly = &enabled, &directOnly
+		screen = "verify"
 	case "bio":
-		v := !st.BioEnabled
-		p.BioEnabled = &v
-		screen = "bio"
-	case "speech":
-		v := !st.MessageCheckEnabled
-		p.MessageCheckEnabled = &v
+		p.BioEnabled, p.BioDirectOnly = &enabled, &directOnly
+		screen = "verify"
+	case "avatar":
+		p.RequireAvatar = &value
 		screen = "speech"
+	case "username":
+		p.RequireUsername = &value
+		screen = "speech"
+	case "speech":
+		p.MessageCheckEnabled = &value
 	default:
 		return bad("未知设置")
 	}
@@ -337,6 +531,9 @@ func (s *Service) cbVerifyType(ctx context.Context, q *tg.CallbackQuery, private
 	if err != nil {
 		return err
 	}
+	if err := s.policyTarget(q, privateID, mid, chatID); err != nil {
+		return err
+	}
 	if _, err := s.PatchSettings(ctx, q.From.ID, chatID, SettingsPatch{VerifyType: &typ}); err != nil {
 		return err
 	}
@@ -344,71 +541,20 @@ func (s *Service) cbVerifyType(ctx context.Context, q *tg.CallbackQuery, private
 }
 
 func (s *Service) cbTimeout(ctx context.Context, q *tg.CallbackQuery, privateID int64, mid int, rest string) error {
-	chatID, err := parseChatID(rest)
+	chatText, value, explicit := strings.Cut(rest, ":")
+	chatID, err := parseChatID(chatText)
 	if err != nil {
 		return bad("聊天无效")
 	}
-	cur, err := s.ChatDetail(ctx, q.From.ID, chatID)
-	if err != nil {
+	if err := s.policyTarget(q, privateID, mid, chatID); err != nil {
 		return err
 	}
-	next := 60
-	switch cur.Settings.VerifyTimeoutSec {
-	case 60:
-		next = 180
-	case 180:
-		next = 300
-	default:
-		next = 60
+	next, err := strconv.Atoi(value)
+	if !explicit || err != nil || (next != 60 && next != 300 && next != 600) {
+		return bad("请选择有效的验证时长")
 	}
 	if _, err := s.PatchSettings(ctx, q.From.ID, chatID, SettingsPatch{VerifyTimeoutSec: &next}); err != nil {
 		return err
 	}
 	return s.showScreen(ctx, q.From.ID, privateID, mid, chatID, "verify")
-}
-
-func (s *Service) cbFailAction(ctx context.Context, q *tg.CallbackQuery, privateID int64, mid int, rest string) error {
-	chatID, err := parseChatID(rest)
-	if err != nil {
-		return bad("聊天无效")
-	}
-	cur, err := s.ChatDetail(ctx, q.From.ID, chatID)
-	if err != nil {
-		return err
-	}
-	next := "restrict"
-	if cur.Settings.VerifyFailAction == "restrict" {
-		next = "kick"
-	}
-	if _, err := s.PatchSettings(ctx, q.From.ID, chatID, SettingsPatch{VerifyFailAction: &next}); err != nil {
-		return err
-	}
-	return s.showScreen(ctx, q.From.ID, privateID, mid, chatID, "verify")
-}
-
-func (s *Service) cbOpen(ctx context.Context, q *tg.CallbackQuery, privateID int64, mid int, rest string, open bool) error {
-	chatID, err := parseChatID(rest)
-	if err != nil {
-		return bad("聊天无效")
-	}
-	if err := s.SetGroupOpen(ctx, q.From.ID, chatID, open); err != nil {
-		return err
-	}
-	return s.showScreen(ctx, q.From.ID, privateID, mid, chatID, "gate")
-}
-
-func (s *Service) cbPerm(ctx context.Context, q *tg.CallbackQuery, privateID int64, mid int, rest string) error {
-	chatID, code, err := splitChatRest(rest)
-	if err != nil {
-		return err
-	}
-	cur, err := s.ChatDetail(ctx, q.From.ID, chatID)
-	if err != nil {
-		return err
-	}
-	perms := permSet(cur.Settings.MemberPerms, code, !permOn(cur.Settings.MemberPerms, code))
-	if err := s.SetMemberPerms(ctx, q.From.ID, chatID, perms); err != nil {
-		return err
-	}
-	return s.showScreen(ctx, q.From.ID, privateID, mid, chatID, "perms")
 }

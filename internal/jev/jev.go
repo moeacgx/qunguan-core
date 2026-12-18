@@ -11,8 +11,15 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
+)
+
+const (
+	DefaultModel     = "jev-guard"
+	DefaultTimeoutMS = 1500
+	MaxTimeoutMS     = 10000
 )
 
 type Request struct {
@@ -24,7 +31,14 @@ type Request struct {
 	Policy Policy `json:"policy"`
 }
 
+// 提示词和成员输入分开传递。服务端通过 matched 返回命中的规则编号。
+type Prompt struct {
+	ID          string `json:"id"`
+	Instruction string `json:"instruction"`
+}
+
 type Policy struct {
+	Prompts  []Prompt `json:"prompts,omitempty"`
 	Keywords []string `json:"keywords,omitempty"`
 }
 
@@ -84,13 +98,22 @@ type Client struct {
 }
 
 func New(base, key, model string, timeout time.Duration) *Client {
-	if timeout <= 0 {
-		timeout = 1500 * time.Millisecond
+	model = strings.TrimSpace(model)
+	if model == "" {
+		model = DefaultModel
+	}
+	if timeout <= 0 || timeout > MaxTimeoutMS*time.Millisecond {
+		timeout = DefaultTimeoutMS * time.Millisecond
 	}
 	return &Client{
 		base: strings.TrimRight(base, "/"), key: key, model: model, timeout: timeout,
 		http: &http.Client{Timeout: timeout + 200*time.Millisecond}, now: time.Now,
 	}
+}
+
+// Defaults 只返回判断时可公开的参数，供群管理页显示。
+func (c *Client) Defaults() (string, int) {
+	return c.model, int(c.timeout.Milliseconds())
 }
 
 func (c *Client) Judge(ctx context.Context, in Request) (Result, error) {
@@ -158,6 +181,22 @@ func (c *Client) judge(ctx context.Context, in Request) (Result, error) {
 		return Result{}, &CallError{
 			Provider: out.Provider, LiveModel: out.LiveModel,
 			Err: errors.New("模型接口没有给出可用结论"),
+		}
+	}
+	// 提示词只能返回匹配结论，处罚由本群保存的规则决定。
+	if len(in.Policy.Prompts) > 0 && out.Action != "allow" && out.Action != "none" && out.Action != "no_action" {
+		matched := false
+		for _, p := range in.Policy.Prompts {
+			if p.ID != "" && slices.Contains(out.Matched, p.ID) {
+				matched = true
+				break
+			}
+		}
+		if !out.LiveModel || !matched {
+			return Result{}, &CallError{Provider: out.Provider, LiveModel: out.LiveModel, Err: errors.New("提示词判断缺少有效的规则编号或在线模型标识")}
+		}
+		if out.Action == "violation" || out.Action == "ban" {
+			return out, nil
 		}
 	}
 	switch out.Action {

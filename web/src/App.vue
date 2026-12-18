@@ -1,19 +1,114 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from "vue";
 
-const config = ref({ local_fixture: false, fixtures: [] });
+import MiniWorkspace from "./MiniWorkspace.vue";
+import "./mini.css";
+import { copyRules, rulePatch } from "./rule-baseline.js";
+import CheckRules from "./CheckRules.vue";
+import CheckModes from "./CheckModes.vue";
+import JevStatus from "./JevStatus.vue";
+import RateLimit from "./RateLimit.vue";
+import { profileUsesJEV, speechContent } from "./check-modes.js";
+import { rateLimitDraft, rateLimitSummary } from "./rate-limit.js";
+import ModulePenalties from "./ModulePenalties.vue";
+import JoinRequestScreening from "./JoinRequestScreening.vue";
+import GroupStatistics from "./GroupStatistics.vue";
+import AntiSpam from "./AntiSpam.vue";
+import MemberStatistics from "./MemberStatistics.vue";
+import { copyPenalties, penaltyDraft, penaltyPatch, penaltyErrors, joinDraft, joinPatch, joinError, saveFailure } from "./penalty-baseline.js";
+
+const config = ref({});
 const me = ref(null);
 const chats = ref([]);
 const current = ref(null);
 const logs = ref([]);
+const joinReviews = computed(() => logs.value.filter(log => log.kind === "join_request"));
+const moderationLogs = computed(() => logs.value.filter(log => log.kind !== "join_request"));
 const audits = ref([]);
 const error = ref("");
 const notice = ref("");
-const targetId = ref("");
-const minutes = ref(60);
+const acting = ref(false);
 const keywordText = ref("");
+const nicknameWords = ref("");
+function spamDraft(value) {
+  return {
+    filters: { ...value?.filters }, allowText: (value?.allow || []).join(" "),
+    message_limit: value?.message_limit ?? 1000, name_limit: value?.name_limit ?? 40,
+    action: value?.action || "warn", warnings: value?.warnings ?? 3,
+    escalation: value?.escalation || "mute", minutes: value?.minutes ?? 60,
+    delete_sec: value?.delete_sec ?? 600,
+  };
+}
+function spamPayload(draft) {
+  const { allowText, ...payload } = draft;
+  payload.allow = allowText.split(/[，,\s]+/).filter(Boolean).map(id => {
+    if (!/^-?\d+$/.test(id) || !Number.isSafeInteger(Number(id)) || !Number(id)) throw new Error("请输入有效的白名单 ID");
+    return Number(id);
+  });
+  payload.filters = Object.fromEntries(Object.entries(draft.filters).filter(([, on]) => on));
+  return payload;
+}
+function speechDraft(value) {
+  return {
+    ...speechContent(value),
+    require_channel: value?.require_channel ?? 0,
+    nickname_words: [...(value?.nickname_words || [])],
+    reminder_delete_sec: value?.reminder_delete_sec ?? 0,
+  };
+}
 const answerText = ref("");
+const savedDraft = ref("");
+function snapshotDraft() {
+  return JSON.stringify([form, penalties, joinScreening, nicknameWords.value, keywordText.value, answerText.value]);
+}
+const dirty = computed(() => !!current.value && savedDraft.value !== snapshotDraft());
+function clearFeedback() {
+  error.value = "";
+  notice.value = "";
+}
+function discard() {
+  fillForm(current.value.settings);
+  clearFeedback();
+}
+const adMode = computed({
+  get() {
+    if (form.anti_spam.filters.ai) return form.ad_enabled ? "both" : "spam";
+    return form.ad_enabled ? "custom" : "off";
+  },
+  set(value) {
+    form.ad_enabled = value === "custom" || value === "both";
+    form.anti_spam.filters.ai = value === "spam" || value === "both";
+  },
+});
 
+// 加载与保存状态
+const loadingChats = ref(false);
+const chatsError = ref("");
+const chatLoading = ref(false);
+const chatError = ref("");
+const chatRecordsError = ref("");
+const chatSaving = ref(false);
+const chatConflict = ref(false);
+const chatRuleBaseline = ref([]);
+const chatPenaltyBaseline = ref({});
+const chatJoinBaseline = ref(joinDraft());
+const penalties = reactive(penaltyDraft({}));
+const joinScreening = reactive(joinDraft());
+const penaltyFieldErrors = computed(() => penaltyErrors(penalties, chatPenaltyBaseline.value));
+const joinFieldError = computed(() => joinError(joinScreening, chatJoinBaseline.value));
+const logoutError = ref("");
+let chatGeneration = 0;
+let settingsSentKinds = { rules: false, penalties: false, join: false };
+let chatController;
+let chatsGeneration = 0;
+
+// 操作确认
+const confirmAction = ref(null); // { type, params, label }
+
+const miniLoading = ref(true);
+
+const miniSearch = ref("");
+const selectable = computed(() => chats.value.filter(view => `${view.chat.title} ${view.chat.id}`.toLowerCase().includes(miniSearch.value.trim().toLowerCase())));
 const form = reactive({
   welcome_enabled: false,
   welcome_text: "",
@@ -26,74 +121,136 @@ const form = reactive({
   keyword_enabled: false,
   keywords: [],
   ad_enabled: false,
+  nickname_direct_only: false,
+  bio_direct_only: false,
   nickname_enabled: false,
   bio_enabled: false,
   message_check_enabled: false,
+  require_avatar: false,
+  require_username: false,
+  control_access: "all",
+  anti_spam: spamDraft(),
+  rate_limit: rateLimitDraft(),
+  new_member_restriction: { enabled: false, minutes: 1 },
+  speech_checks: speechDraft(),
+  statistics_enabled: false,
+  member_statistics_enabled: false,
+  night_mode: { enabled: false, mode: "mute", start: "00:00", end: "06:00", timezone: "Asia/Shanghai", notify: true },
+  jev_model: "",
+  moderation_rules: [],
 });
 
+const speechAI = computed(() => form.message_check_enabled && (
+  (form.speech_checks.message_mode || "jev") === "jev" || profileUsesJEV(form.speech_checks)
+));
+const requestAI = computed(() => joinScreening.enabled && profileUsesJEV(joinScreening));
+const joinAI = computed(() => profileUsesJEV(form, true));
 const isChannel = computed(() => current.value?.chat?.type === "channel");
 const readOnly = computed(() => !!current.value?.read_only || !current.value?.can_manage);
 
 async function api(path, opt = {}) {
   const res = await fetch(path, {
-    credentials: "same-origin",
-    headers: { "Content-Type": "application/json", ...(opt.headers || {}) },
     ...opt,
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json", "X-QG-Client": "mini", ...(opt.headers || {}) },
   });
-  const data = await res.json().catch(() => ({}));
+  const data = await res.json().catch(() => null);
   if (!res.ok) {
-    throw new Error(data.error || "请求失败");
+    throw Object.assign(new Error(data?.error || `请求失败（${res.status}）`), { status: res.status, code: data?.code });
   }
+  if (!data || typeof data !== "object") throw new Error("服务器未返回有效数据");
   return data;
 }
 
-async function loadConfig() {
-  config.value = await api("/api/auth/config");
-  if (!config.value.fixtures) config.value.fixtures = [];
-}
-
-async function refreshMe() {
+async function startMini() {
+  miniLoading.value = true;
+  error.value = "";
   try {
-    me.value = await api("/api/me");
+    const params = new URLSearchParams(location.hash.slice(1));
+    const data = window.Telegram?.WebApp?.initData || params.get("tgWebAppData");
+    config.value = await api("/api/auth/config");
+    if (data) {
+      me.value = await api("/api/auth/mini", {method:"POST", body:JSON.stringify({init_data:data})});
+    } else {
+      me.value = await api("/api/me");
+    }
+    if (me.value?.owner) {me.value = null; throw new Error("请从 Telegram 机器人进入。");}
+    const target = new URLSearchParams(location.search).get("chat");
+    if (target && /^-[1-9][0-9]{0,15}$/.test(target) && Number.isSafeInteger(Number(target))) {
+      await openChat(target);
+      if (current.value) return;
+    }
     await refreshChats();
-  } catch {
-    me.value = null;
-  }
+  } catch(e) {
+    if (e.status !== 401 || location.hash.includes("tgWebAppData")) error.value = e.message;
+  } finally { miniLoading.value = false; }
 }
 
 async function refreshChats() {
-  const data = await api("/api/chats");
-  chats.value = data.chats || [];
-  if (current.value) {
-    const still = chats.value.find((c) => c.chat.id === current.value.chat.id);
-    if (still) await openChat(still.chat.id);
-    else current.value = null;
-  }
-}
-
-async function loginFixture(id) {
-  error.value = "";
+  const generation = ++chatsGeneration;
+  loadingChats.value = true;
+  chatsError.value = "";
   try {
-    await api("/api/auth/local-fixture", { method: "POST", body: JSON.stringify({ id }) });
-    await refreshMe();
+    const data = await api("/api/chats");
+    if (generation !== chatsGeneration) return;
+    if (!Array.isArray(data.chats)) throw new Error("服务器未返回有效的群组列表");
+    chats.value = data.chats;
+    if (current.value && !chats.value.some(view => view.chat.id === current.value.chat.id)) {
+      chatGeneration++;
+      chatController?.abort();
+      current.value = null;
+      chatSaving.value = false;
+      chatLoading.value = false;
+      chatError.value = "该群组已不在可查看列表中。";
+    }
   } catch (e) {
-    error.value = e.message;
+    if (generation === chatsGeneration) chatsError.value = e.message;
+  } finally {
+    if (generation === chatsGeneration) loadingChats.value = false;
   }
 }
 
 async function logout() {
-  await api("/api/auth/logout", { method: "POST", body: "{}" });
+  logoutError.value = "";
+  try {
+    await api("/api/auth/logout", { method: "POST", body: "{}" });
+  } catch (requestError) {
+    logoutError.value = requestError.message;
+    return;
+  }
+  chatGeneration++;
+  chatsGeneration++;
+  chatController?.abort();
   me.value = null;
   chats.value = [];
   current.value = null;
+  logs.value = [];
+  audits.value = [];
+
+  error.value = "";
+  notice.value = "";
+  chatsError.value = "";
+  chatError.value = "";
+  chatLoading.value = false;
+  chatSaving.value = false;
+  loadingChats.value = false;
+}
+
+function openTelegram() {
+  const botUsername = config.value.bot_username;
+  const start = config.value.mini_configured ? "?start=manage" : "";
+  window.open(`https://t.me/${botUsername}${start}`, "_blank", "noopener,noreferrer");
 }
 
 function fillForm(s) {
+  form.admin_approval = !!s.admin_approval;
+  form.revival_enabled = !!s.revival_enabled;
   form.welcome_enabled = !!s.welcome_enabled;
   form.welcome_text = s.welcome_text || "";
   form.verify_enabled = !!s.verify_enabled;
   form.verify_type = s.verify_type || "math";
   form.verify_timeout_sec = s.verify_timeout_sec || 60;
+  form.jev_model = s.jev_model || "";
   form.verify_fail_action = s.verify_fail_action || "kick";
   form.qa_question = s.qa_question || "";
   form.qa_answers = [...(s.qa_answers || [])];
@@ -102,57 +259,209 @@ function fillForm(s) {
   form.ad_enabled = !!s.ad_enabled;
   form.nickname_enabled = !!s.nickname_enabled;
   form.bio_enabled = !!s.bio_enabled;
+  form.nickname_direct_only = !!s.nickname_direct_only;
+  form.bio_direct_only = !!s.bio_direct_only;
   form.message_check_enabled = !!s.message_check_enabled;
+  form.require_avatar = !!s.require_avatar;
+  form.require_username = !!s.require_username;
+  form.control_access = s.control_access || "all";
+  form.anti_spam = spamDraft(s.anti_spam);
+  form.rate_limit = rateLimitDraft(s.rate_limit);
+  form.new_member_restriction = { enabled: false, minutes: 1, ...s.new_member_restriction };
+  form.speech_checks = speechDraft(s.speech_checks);
+  nicknameWords.value = form.speech_checks.nickname_words.join("\n");
+  form.statistics_enabled = !!s.statistics_enabled;
+  form.member_statistics_enabled = !!s.member_statistics_enabled;
+  form.night_mode = { enabled: false, mode: "mute", start: "00:00", end: "06:00", timezone: "Asia/Shanghai", notify: true, ...s.night_mode };
+  chatRuleBaseline.value = copyRules(s.moderation_rules);
+  form.moderation_rules = copyRules(s.moderation_rules);
+  chatPenaltyBaseline.value = copyPenalties(s.penalties);
+  Object.assign(penalties, penaltyDraft(s.penalties));
+  chatJoinBaseline.value = joinDraft(s.join_request_screening);
+  Object.assign(joinScreening, joinDraft(s.join_request_screening));
   keywordText.value = "";
   answerText.value = "";
+  savedDraft.value = snapshotDraft();
 }
 
-async function openChat(id) {
-  error.value = "";
-  notice.value = "";
-  const view = await api("/api/chats/" + id);
-  current.value = view;
-  fillForm(view.settings);
-  logs.value = (await api("/api/chats/" + id + "/logs")).logs || [];
-  audits.value = (await api("/api/chats/" + id + "/audits")).audits || [];
+async function readChatRecords(id, generation, signal) {
+  const results = await Promise.allSettled([
+    api(`/api/chats/${id}/logs`, { signal }),
+    api(`/api/chats/${id}/audits`, { signal }),
+  ]);
+  if (generation !== chatGeneration) return;
+  const [logResult, auditResult] = results;
+  logs.value = logResult.value?.logs || [];
+  audits.value = auditResult.value?.audits || [];
+  chatRecordsError.value = results.some(result => result.status === "rejected") ? "部分记录未能读取。" : "";
 }
 
-function settingsBody() {
-  const body = {
-    keyword_enabled: form.keyword_enabled,
-    keywords: form.keywords,
-    ad_enabled: form.ad_enabled,
-  };
-  if (!isChannel.value) {
-    Object.assign(body, {
-      welcome_enabled: form.welcome_enabled,
-      welcome_text: form.welcome_text,
-      verify_enabled: form.verify_enabled,
-      verify_type: form.verify_type,
-      verify_timeout_sec: Number(form.verify_timeout_sec),
-      verify_fail_action: form.verify_fail_action,
-      qa_question: form.qa_question,
-      qa_answers: form.qa_answers,
-      nickname_enabled: form.nickname_enabled,
-      bio_enabled: form.bio_enabled,
-      message_check_enabled: form.message_check_enabled,
-    });
+async function openChat(id, reload = false) {
+  const sameChat = String(current.value?.chat.id) === String(id);
+
+  if (sameChat && (!reload || chatSaving.value)) return;
+  const generation = ++chatGeneration;
+  chatController?.abort();
+  const controller = new AbortController();
+  chatController = controller;
+  chatLoading.value = true;
+  chatError.value = "";
+  if (!sameChat) {
+    current.value = null;
+    error.value = "";
+    notice.value = "";
+    confirmAction.value = null;
+    chatSaving.value = false;
+    chatConflict.value = false;
+    chatRecordsError.value = "";
+    logs.value = [];
+    audits.value = [];
   }
+  try {
+    const view = await api(`/api/chats/${id}`, { signal: controller.signal });
+    if (generation !== chatGeneration) return;
+    if (!view.settings || String(view.chat?.id) !== String(id)) throw new Error("服务器未返回对应的群组设置");
+    current.value = view;
+    fillForm(view.settings);
+    error.value = "";
+    notice.value = "";
+    chatConflict.value = false;
+    readChatRecords(id, generation, controller.signal);
+  } catch (requestError) {
+    if (generation !== chatGeneration) return;
+    if (sameChat) error.value = `未能重新读取，当前草稿仍保留：${requestError.message}`;
+    else chatError.value = requestError.message;
+  } finally {
+    if (generation === chatGeneration) chatLoading.value = false;
+  }
+}
+
+function settingsBody(page) {
+  const original = current.value.settings;
+  const body = { expected_updated_at: original.updated_at };
+  function change(key, value, prior = original[key]) {
+    if (JSON.stringify(value) === JSON.stringify(prior)) return;
+    body[key] = value;
+    body[`expected_${key}`] = prior;
+  }
+  function toggles(...keys) {
+    for (const key of keys) {
+      if (form[key] !== !!original[key]) body[key] = form[key];
+    }
+  }
+  switch (page) {
+    case "verify":
+      toggles("admin_approval", "revival_enabled", "verify_enabled", "nickname_enabled", "bio_enabled", "nickname_direct_only", "bio_direct_only");
+      body.verify_type = form.verify_type;
+      body.verify_timeout_sec = Number(form.verify_timeout_sec);
+      if (form.verify_type === "qa") {
+        body.qa_question = form.qa_question;
+        body.qa_answers = form.qa_answers;
+      }
+      Object.assign(body, joinPatch(joinScreening, chatJoinBaseline.value));
+      break;
+    case "welcome":
+      toggles("welcome_enabled");
+      body.welcome_text = form.welcome_text;
+      break;
+    case "new":
+      change("new_member_restriction", form.new_member_restriction, original.new_member_restriction ?? { enabled: false, minutes: 1 });
+      break;
+    case "spam":
+      toggles("ad_enabled");
+      if (!isChannel.value) change("anti_spam", spamPayload(form.anti_spam), spamPayload(spamDraft(original.anti_spam)));
+      break;
+    case "rules":
+      toggles("keyword_enabled");
+      body.keywords = form.keywords;
+      if (!isChannel.value) {
+        body.jev_model = form.jev_model.trim();
+        Object.assign(body, rulePatch(form.moderation_rules, chatRuleBaseline.value));
+      }
+      break;
+    case "speech": {
+      toggles("message_check_enabled", "require_avatar", "require_username");
+      const speech = speechDraft(form.speech_checks);
+      speech.nickname_words = nicknameWords.value.split("\n").map(word => word.trim()).filter(Boolean);
+      change("speech_checks", speech, speechDraft(original.speech_checks));
+      change("rate_limit", rateLimitDraft(form.rate_limit), rateLimitDraft(original.rate_limit));
+      break;
+    }
+    case "stats":
+      change("statistics_enabled", form.statistics_enabled, !!original.statistics_enabled);
+      break;
+    case "members":
+      change("member_statistics_enabled", form.member_statistics_enabled, !!original.member_statistics_enabled);
+      break;
+    case "night":
+      change("night_mode", form.night_mode);
+      break;
+    case "access":
+      change("control_access", form.control_access, original.control_access || "all");
+      break;
+    default:
+      throw new Error("请重新打开设置页。");
+  }
+  // 离开页面时会先处理草稿，处罚组件只提交相对基线有变化的项。
+  if (!isChannel.value) Object.assign(body, penaltyPatch(penalties, chatPenaltyBaseline.value));
   return body;
 }
 
-async function save() {
+async function save(page) {
+  if (!dirty.value || chatSaving.value || chatConflict.value || readOnly.value || chatLoading.value) return;
+  const generation = chatGeneration;
+  const id = current.value.chat.id;
+  if (page === "new" && !Number.isInteger(form.new_member_restriction.minutes)) {
+    error.value = "禁言时长需填写整数分钟。";
+    return;
+  }
+  if (page === "verify" && form.verify_enabled && form.verify_type === "qa" && (!form.qa_question.trim() || !form.qa_answers.length)) {
+    error.value = "请填写问题并至少添加一个答案。";
+    return;
+  }
+  if ((page === "rules" && keywordText.value.trim()) || (page === "verify" && form.verify_type === "qa" && answerText.value.trim())) {
+    error.value = "还有未加入列表的关键词或答案，请先点击对应的添加按钮。";
+    return;
+  }
+  if (!isChannel.value && (Object.keys(penaltyFieldErrors.value).length || (page === "verify" && joinFieldError.value))) {
+    error.value = "处罚或申请审核设置有误，请按各项提示修改后再保存。";
+    return;
+  }
+  chatSaving.value = true;
   error.value = "";
   notice.value = "";
   try {
-    await api("/api/chats/" + current.value.chat.id + "/settings", {
+    const body = settingsBody(page);
+    settingsSentKinds = {
+      rules: Object.hasOwn(body, "moderation_rules"),
+      penalties: Object.hasOwn(body, "penalties"),
+      join: Object.hasOwn(body, "join_request_screening"),
+    };
+    const settings = await api(`/api/chats/${id}/settings`, {
       method: "PUT",
-      body: JSON.stringify(settingsBody()),
+      body: JSON.stringify(body),
     });
+    if (generation !== chatGeneration) return;
+    if (!Object.hasOwn(settings, "moderation_rules")) {
+      chatConflict.value = true;
+      throw new Error("服务器未返回新的设置，请先重新读取。");
+    }
+    const jev = { ...current.value.jev };
+    const model = settings.jev_model || jev.default_model;
+    if (model !== jev.model) {
+      jev.model = model;
+      jev.last = jev.configured ? "已配置，暂无判断" : "未配置";
+    }
+    current.value = { ...current.value, settings, jev };
+    fillForm(settings);
     notice.value = "已保存";
-    await openChat(current.value.chat.id);
   } catch (e) {
-    error.value = e.message;
+    if (generation !== chatGeneration) return;
+    const failure = saveFailure(e, settingsSentKinds);
+    if (failure.kind === "stale") chatConflict.value = true;
+    error.value = failure.message;
+  } finally {
+    if (generation === chatGeneration) chatSaving.value = false;
   }
 }
 
@@ -163,17 +472,39 @@ function addWord(list, text) {
 }
 
 async function act(path, body) {
+  const generation = chatGeneration;
+  const id = current.value.chat.id;
   error.value = "";
   notice.value = "";
   try {
-    await api("/api/chats/" + current.value.chat.id + path, {
+    await api(`/api/chats/${id}${path}`, {
       method: "POST",
       body: JSON.stringify(body || {}),
     });
+    if (generation !== chatGeneration) return;
     notice.value = "已执行";
-    await openChat(current.value.chat.id);
+    confirmAction.value = null;
+    readChatRecords(id, generation, chatController?.signal);
   } catch (e) {
-    error.value = e.message;
+    if (generation === chatGeneration) error.value = e.message;
+  }
+}
+
+function prepareAction(type, target) {
+  const labels = { mute: "禁言", unmute: "解除禁言", kick: "踢出，允许再次加入", ban: "封禁，禁止再次加入" };
+  const params = { target_id: target };
+  if (type === "mute") params.minutes = 60;
+  confirmAction.value = { type: `/${type}`, params, label: labels[type], chat: current.value.chat.id };
+}
+
+async function executeConfirmedAction() {
+  if (acting.value || !confirmAction.value || confirmAction.value.chat !== current.value?.chat.id) return;
+  const { type, params } = confirmAction.value;
+  acting.value = true;
+  try {
+    await act(type, params);
+  } finally {
+    acting.value = false;
   }
 }
 
@@ -184,99 +515,107 @@ function typeLabel(t) {
   return t;
 }
 
-onMounted(async () => {
-  await loadConfig();
-  await refreshMe();
+onMounted(() => {
+  document.title = "我的群组与频道";
+  startMini();
 });
+function goList() {
+  if (chatSaving.value) return;
+  chatGeneration++;
+  chatController?.abort();
+  current.value = null;
+  confirmAction.value = null;
+
+  error.value = notice.value = "";
+  miniSearch.value = "";
+  refreshChats();
+}
 </script>
-
 <template>
-  <div class="app">
-    <aside>
-      <div class="brand">
-        <span>群管</span>
-        <small>本地管理台</small>
-      </div>
-      <template v-if="me">
-        <p class="who">{{ me.first_name }} <code>{{ me.id }}</code></p>
-        <p v-if="me.owner" class="tag">所有者可见全部，操作仍要 Telegram 权限</p>
-        <button class="ghost" @click="logout">退出</button>
-        <ul>
-          <li v-for="c in chats" :key="c.chat.id">
-            <button :class="{ on: current && current.chat.id === c.chat.id }" @click="openChat(c.chat.id)">
-              <b>{{ c.chat.title || "未命名" }}</b>
-              <span>{{ typeLabel(c.chat.type) }} {{ c.read_only ? "只读" : "" }}</span>
-            </button>
-          </li>
-        </ul>
-        <p v-if="chats.length === 0" class="empty">没有可显示的聊天。</p>
-      </template>
-      <template v-else>
-        <p class="lead">登录只接受 Telegram 签名。不能自己填一个用户 ID 就进去。</p>
-        <div v-if="config.local_fixture" class="fixtures">
-          <p>下面这些是本机模拟器签名的夹具，生产构建不会出现。</p>
-          <button v-for="f in config.fixtures" :key="f.id" @click="loginFixture(f.id)">{{ f.label }}</button>
-        </div>
-        <p v-else>请从 Telegram 登录组件带回签名后再提交。</p>
-      </template>
-    </aside>
-    <main>
-      <p v-if="error" class="error">{{ error }}</p>
-      <p v-if="notice" class="notice">{{ notice }}</p>
-      <section v-if="!me" class="hero">
-        <h1>把机器人加进群或频道后，在这里看同一份设置。</h1>
-        <p>私聊里的按钮和这个页面读写的是同一份数据。频道页面不会出现入群验证、禁言或开关群。</p>
-      </section>
-      <section v-else-if="!current" class="hero">
-        <h1>选择左侧的聊天。</h1>
-        <p>列表来自实时成员校验。权限被取消后，这里会消失或变成拒绝。</p>
-      </section>
-      <section v-else class="sheet">
-        <header>
-          <div>
-            <h1>{{ current.chat.title }}</h1>
-            <p>ID {{ current.chat.id }} · {{ typeLabel(current.chat.type) }} · {{ current.role }}</p>
-          </div>
-          <div class="flags">
-            <span>机器人限制成员 {{ current.bot_can_restrict ? "有" : "无" }}</span>
-            <span>机器人删除消息 {{ current.bot_can_delete ? "有" : "无" }}</span>
-          </div>
-        </header>
+  <main class="mini-root">
+    <div v-if="!current && me" class="mini-top">
+      <strong>我的群组与频道</strong>
+      <button v-if="me" class="mini-back" @click="logout">退出</button>
+    </div>
+    <div class="error" role="alert" v-if="!current && (logoutError || chatError || error)">{{logoutError || chatError || error}}</div>
 
-        <form @submit.prevent="save">
-          <fieldset>
-            <legend>关键词与广告</legend>
-            <label><input type="checkbox" v-model="form.keyword_enabled" :disabled="readOnly" /> 关键词检查</label>
-            <label><input type="checkbox" v-model="form.ad_enabled" :disabled="readOnly" /> 广告识别</label>
-            <p class="hint">词表会交给模型接口，本地不直接按词处罚。接口超时或失败时不处罚。</p>
-            <div class="pills">
-              <span v-for="(w, i) in form.keywords" :key="w">{{ w }} <button type="button" :disabled="readOnly" @click="form.keywords.splice(i, 1)">×</button></span>
-            </div>
-            <div class="row" v-if="!readOnly">
-              <input v-model="keywordText" placeholder="添加一个关键词" />
-              <button type="button" @click="form.keywords = addWord(form.keywords, keywordText); keywordText = ''">添加</button>
-            </div>
+      <!-- 群操作确认 -->
+      <div v-if="confirmAction" class="modal-overlay" @click.self="!acting && (confirmAction = null)">
+        <div class="modal confirm-dialog" role="dialog" aria-modal="true" aria-label="确认操作" @click.stop>
+          <h2>确认操作</h2>
+          <p class="confirm-message">{{ confirmAction.label }}</p>
+          <div class="confirm-target" v-if="current">
+            <p><strong>当前群组：</strong>{{ current.chat.title }}</p>
+            <p v-if="confirmAction.params.target_id">
+              <strong>目标用户 ID：</strong>{{ confirmAction.params.target_id }}
+            </p>
+            <label v-if="confirmAction.type === '/mute'">禁言时长（分钟）
+              <input v-model.number="confirmAction.params.minutes" type="number" min="1" max="40000" required />
+            </label>
+            <p v-if="error" role="alert">{{ error }}</p>
+          </div>
+          <div class="modal-actions">
+            <button class="btn-primary" :disabled="acting || (confirmAction.type === '/mute' && !(Number.isInteger(confirmAction.params.minutes) && confirmAction.params.minutes >= 1 && confirmAction.params.minutes <= 40000))" @click="executeConfirmedAction">确认执行</button>
+            <button class="btn-secondary" :disabled="acting" @click="confirmAction = null">取消</button>
+          </div>
+        </div>
+      </div>
+
+    <section v-if="miniLoading || chatLoading && !current" class="sheet loading" role="status">正在核对 Telegram 管理权限…</section>
+    <section v-else-if="!me" class="sheet mini-intro">
+      <div class="mini-mark">N</div><h1>群管小程序</h1>
+      <p v-if="config.mini_configured">在机器人私聊里发送 /manage，点「📱 打开群管小程序」。</p>
+      <p v-else-if="config.mini_configured === false">小程序正等待接入公网 HTTPS。现在可以在机器人私聊里发送 /start 管理群组和频道。</p>
+      <button v-else class="btn-secondary" @click="startMini">重新连接</button>
+      <button v-if="config.bot_username" class="btn-primary" @click="openTelegram">打开 Telegram 机器人</button>
+    </section>
+    <section v-else-if="!current" class="sheet picker">
+      <input v-model="miniSearch" placeholder="搜索群组或频道" aria-label="搜索群组或频道" />
+      <p v-if="loadingChats">正在刷新权限…</p>
+      <p v-else-if="chatsError" class="error">{{chatsError}}</p>
+      <p v-else-if="!selectable.length">暂无有权管理的匹配群组或频道。</p>
+      <button type="button" class="mini-item" :disabled="loadingChats" v-for="view in selectable" :key="view.chat.id" @click="openChat(view.chat.id)">
+        <span class="mini-mark">{{view.chat.type==='channel'?'频':'群'}}</span>
+        <span><b>{{view.chat.title || view.chat.id}}</b><small>{{typeLabel(view.chat.type)}} · {{view.can_manage?'可管理':'只读'}}</small></span>›
+      </button>
+      <button type="button" class="btn-secondary" :disabled="loadingChats" @click="refreshChats">刷新列表</button>
+    </section>
+    <MiniWorkspace v-else :key="current.chat.id" :view="current" :form="form" :screening="joinScreening" :dirty="dirty"
+      :busy="chatSaving || chatLoading || acting" :read-only="readOnly" @switch="goList" @logout="logout" @discard="discard" @navigate="clearFeedback">
+      <template #feedback>
+        <p v-if="logoutError || chatError" class="error" role="alert">{{ logoutError || chatError }}</p>
+      </template>
+      <template #default="{ page, go }">
+        <form v-if="page !== 'records'" @submit.prevent="save(page)">
+          <fieldset class="chat-form-fields" :disabled="chatSaving || chatLoading">
+          <fieldset v-if="page === 'verify' && current.chat.type === 'supergroup'">
+            <legend>进群前 · 入群申请审核</legend>
+            <JevStatus :status="current.jev" :model="form.jev_model" :enabled="requestAI">模型不可用且无其他明确违规依据时，留给管理员审核。</JevStatus>
+            <button type="button" class="mini-rule-link" @click="go('rules')">管理违禁词规则　›</button>
+            <JoinRequestScreening :reviews="joinReviews" @refresh="readChatRecords(current.chat.id, chatGeneration, chatController?.signal)" :draft="joinScreening" :error="joinFieldError" :disabled="readOnly" :chat-type="current.chat.type" :bot-can-invite="current.bot_can_invite_users ?? null" />
           </fieldset>
 
-          <fieldset v-if="!isChannel">
-            <legend>入群与欢迎</legend>
-            <label><input type="checkbox" v-model="form.welcome_enabled" :disabled="readOnly" /> 欢迎语</label>
-            <textarea v-model="form.welcome_text" :disabled="readOnly" rows="3"></textarea>
-            <label><input type="checkbox" v-model="form.verify_enabled" :disabled="readOnly" /> 入群验证</label>
-            <div class="row">
-              <select v-model="form.verify_type" :disabled="readOnly">
-                <option value="image">图片</option>
-                <option value="grid">网格</option>
-                <option value="math">算术</option>
-                <option value="qa">问答</option>
-              </select>
-              <input type="number" min="1" max="900" v-model.number="form.verify_timeout_sec" :disabled="readOnly" />
-              <select v-model="form.verify_fail_action" :disabled="readOnly">
-                <option value="kick">失败踢出</option>
-                <option value="restrict">失败保持限制</option>
-              </select>
+          <fieldset v-if="page === 'verify'">
+            <legend>进群后 · 资料与验证</legend>
+            <label><input type="checkbox" v-model="form.admin_approval" :disabled="readOnly" /> 管理员一次放行</label>
+            <label v-if="current.chat.type==='supergroup'"><input type="checkbox" v-model="form.revival_enabled" :disabled="readOnly || !current.can_set_new_member_restriction" /> 验证失败小游戏复活</label>
+            <CheckModes scene="verify" :draft="form" :disabled="readOnly" />
+            <JevStatus :status="current.jev" :model="form.jev_model" :enabled="joinAI">
+              进群时独立检查资料，简介缺失或模型不可用时跳过该项。答题和超时由本地处理。
+            </JevStatus>
+            <button type="button" class="mini-rule-link" @click="go('rules')">管理违禁词规则　›</button>
+            <label><input type="checkbox" v-model="form.verify_enabled" :disabled="readOnly" /> 答题验证</label>
+            <div class="choices" role="group" aria-label="验证方式">
+              <button v-for="[mode, label] in [['math','算术题'],['image','图片'],['grid','网格'],['qa','问答']]" :key="mode" type="button" :disabled="readOnly" :aria-pressed="form.verify_type === mode" @click="form.verify_type = mode">{{ label }}</button>
             </div>
-            <input v-model="form.qa_question" :disabled="readOnly" placeholder="自定义问题" />
+            <label>验证时长（秒）
+              <input type="number" min="1" max="900" required v-model.number="form.verify_timeout_sec" :disabled="readOnly" />
+            </label>
+            <div class="choices" role="group" aria-label="常用时长">
+              <button v-for="n in [1, 5, 10]" :key="n" type="button" :disabled="readOnly" :aria-pressed="form.verify_timeout_sec === n * 60" @click="form.verify_timeout_sec = n * 60">{{ n }} 分钟</button>
+            </div>
+            <template v-if="form.verify_type === 'qa'">
+              <input v-model="form.qa_question" maxlength="200" :disabled="readOnly" placeholder="自定义问题" />
             <div class="pills">
               <span v-for="(w, i) in form.qa_answers" :key="w">{{ w }} <button type="button" :disabled="readOnly" @click="form.qa_answers.splice(i, 1)">×</button></span>
             </div>
@@ -284,102 +623,180 @@ onMounted(async () => {
               <input v-model="answerText" placeholder="可接受的答案" />
               <button type="button" @click="form.qa_answers = addWord(form.qa_answers, answerText); answerText = ''">添加</button>
             </div>
-            <p class="hint">问答没配对时不会拦人。模型不可用、简介拿不到，也不会当成违规。</p>
+            </template>
+            <ModulePenalties :modules="['verify_failure']" :draft="penalties" :baseline="chatPenaltyBaseline" :form="form" :errors="penaltyFieldErrors" :disabled="readOnly" :bot-can-restrict="current.bot_can_restrict" />
           </fieldset>
 
-          <fieldset v-if="!isChannel">
-            <legend>发言与资料</legend>
-            <label><input type="checkbox" v-model="form.nickname_enabled" :disabled="readOnly" /> 昵称</label>
-            <label><input type="checkbox" v-model="form.bio_enabled" :disabled="readOnly" /> 简介（拿不到就跳过）</label>
-            <label><input type="checkbox" v-model="form.message_check_enabled" :disabled="readOnly" /> 发言检查</label>
+          <fieldset v-if="page === 'welcome'">
+            <legend>进群欢迎</legend>
+            <label><input type="checkbox" v-model="form.welcome_enabled" :disabled="readOnly" /> 开启进群欢迎</label>
+            <textarea aria-label="欢迎内容" maxlength="1000" v-model="form.welcome_text" :disabled="readOnly" rows="4"></textarea>
+            <div v-if="form.welcome_text" class="greeting-preview"><small>消息预览</small><p>{{ form.welcome_text }}</p></div>
           </fieldset>
 
-          <p v-if="isChannel" class="hint">频道只保留关键词和广告识别。入群验证、欢迎、禁言、踢人、开关群都不在这里。</p>
-          <button v-if="!readOnly" type="submit">保存设置</button>
-          <p v-else class="hint">当前是只读。所有者可以查看，但不能代替管理员改设置。</p>
+          <fieldset v-if="page === 'new'" :disabled="readOnly || !current.can_set_new_member_restriction">
+            <legend>新成员限制</legend>
+            <label><input type="checkbox" v-model="form.new_member_restriction.enabled" :disabled="!current.bot_can_restrict && !form.new_member_restriction.enabled" /> 新成员入群后禁言</label>
+            <label>禁言时长（分钟，0 表示永久）
+              <input type="number" min="0" max="40000" step="1" required v-model.number="form.new_member_restriction.minutes" />
+            </label>
+            <p v-if="!current.bot_can_restrict" class="hint">启用前请授予机器人限制成员权限。</p>
+            <p v-else-if="!current.can_set_new_member_restriction" class="hint">修改此项需要设置机器人和限制成员的权限。</p>
+            <p v-else-if="form.new_member_restriction.minutes === 0" class="hint">永久禁言需要管理员手动解除。关闭开关只影响以后入群的成员。</p>
+            <p v-else class="hint">从入群开始计时，验证通过后保留剩余禁言时间。修改只影响以后入群的成员。</p>
+          </fieldset>
+
+          <fieldset v-if="page === 'spam'">
+            <legend>AI 广告识别</legend>
+            <label v-if="isChannel"><input type="checkbox" v-model="form.ad_enabled" :disabled="readOnly" /> 识别频道广告</label>
+            <template v-else>
+              <div class="choices" role="group" aria-label="广告处理方式">
+                <button v-for="[value, label] in [['off','关闭'], ['spam','跟随反垃圾'], ['custom','单独处罚']]" :key="value" type="button" :disabled="readOnly" :aria-pressed="adMode === value" @click="adMode = value">{{ label }}</button>
+              </div>
+              <p v-if="adMode === 'both'" class="hint">当前同时启用了两种旧设置，白名单成员单独判断，其他成员跟随反垃圾。</p>
+              <p v-if="adMode === 'custom'" class="hint">单独处罚按广告规则执行，反垃圾白名单仅适用于常规过滤。</p>
+              <ModulePenalties v-if="form.ad_enabled" :modules="['ad']" :draft="penalties" :baseline="chatPenaltyBaseline" :form="form" :errors="penaltyFieldErrors" :disabled="readOnly" :bot-can-restrict="current.bot_can_restrict" />
+            </template>
+            <p v-if="(form.ad_enabled || form.anti_spam.filters.ai) && !current.jev.configured" class="hint">平台尚未配置 AI 审核，直接过滤规则可正常使用。</p>
+          </fieldset>
+          <AntiSpam v-if="page === 'spam' && !isChannel" :draft="form.anti_spam" :disabled="readOnly" />
+
+          <fieldset v-if="page === 'rules' && !isChannel">
+            <legend>违禁词规则</legend>
+            <details><summary>AI 审核设置</summary>
+            <label>本群模型<input v-model.trim="form.jev_model" maxlength="128" placeholder="使用平台默认模型" :disabled="readOnly" /></label>
+            <JevStatus :status="current.jev" :model="form.jev_model" :enabled="speechAI || requestAI || joinAI" />
+            </details>
+            <CheckRules :rules="form.moderation_rules" :settings="form" :screening="joinScreening" :disabled="readOnly" />
+            <p class="hint">发言与进群共用以下资料处罚。申请审核仅拒绝明确违规的本次申请。</p>
+            <ModulePenalties :modules="['nickname', 'bio']" :draft="penalties" :baseline="chatPenaltyBaseline" :form="form" :errors="penaltyFieldErrors" :disabled="readOnly" :bot-can-restrict="current.bot_can_restrict" />
+          </fieldset>
+
+          <fieldset v-if="page === 'rules'">
+            <legend>消息词表</legend>
+            <label><input type="checkbox" v-model="form.keyword_enabled" :disabled="readOnly" /> 启用关键词检查</label>
+            <div class="pills">
+              <span v-for="(w, i) in form.keywords" :key="w">{{ w }} <button type="button" :disabled="readOnly" @click="form.keywords.splice(i, 1)">×</button></span>
+            </div>
+            <div class="row" v-if="!readOnly">
+              <input v-model="keywordText" placeholder="添加一个关键词" />
+              <button type="button" @click="form.keywords = addWord(form.keywords, keywordText); keywordText = ''">添加</button>
+            </div>
+            <ModulePenalties v-if="!isChannel" :modules="['keyword']" :draft="penalties" :baseline="chatPenaltyBaseline" :form="form" :errors="penaltyFieldErrors" :disabled="readOnly" :bot-can-restrict="current.bot_can_restrict" />
+          </fieldset>
+
+          <fieldset v-if="page === 'speech'">
+            <legend>发言检查</legend>
+            <label><input type="checkbox" v-model="form.message_check_enabled" :disabled="readOnly" /> 启用发言检查</label>
+            <label><input type="checkbox" v-model="form.require_avatar" :disabled="readOnly" /> 必须设置头像</label>
+            <label><input type="checkbox" v-model="form.require_username" :disabled="readOnly" /> 必须设置 Telegram 用户名</label>
+            <CheckModes scene="speech" :draft="form.speech_checks" :disabled="readOnly" />
+            <JevStatus :status="current.jev" :model="form.jev_model" :enabled="speechAI">
+              {{ form.message_check_enabled ? '首条直接命中优先。选择「直接＋JEV」时，未命中再交给模型。简介缺失或模型不可用时跳过该项。' : '发言检查已暂停，保留本页选择。' }}
+            </JevStatus>
+            <button type="button" class="mini-rule-link" @click="go('rules')">管理违禁词规则　›</button>
+            <label>必须订阅的频道 ID（0 关闭）
+              <input type="number" step="1" max="0" required v-model.number="form.speech_checks.require_channel" :disabled="readOnly" />
+            </label>
+            <p class="hint">请选择你和机器人共同管理的频道。频道查询异常时跳过订阅检查。</p>
+            <label>提醒删除时间（秒，0 保留）
+              <input type="number" min="0" max="86400" required v-model.number="form.speech_checks.reminder_delete_sec" :disabled="readOnly" />
+            </label>
+            <p class="hint">头像、用户名、频道订阅或原昵称禁用词未达要求时，按发言处置执行，未设置处置时仅提示。</p>
+            <label v-if="!isChannel">发言昵称禁用词（每行一个，最多 50 项）
+              <textarea rows="3" v-model="nicknameWords" :disabled="readOnly"></textarea>
+            </label>
+            <p v-if="!isChannel" class="hint">昵称禁用词只在发言检查开启时生效，按发言要求提醒和处罚。</p>
+            <RateLimit :draft="form.rate_limit" :disabled="readOnly" />
+            <p class="hint">限速摘要：{{ rateLimitSummary(form.rate_limit) }} · {{ form.message_check_enabled ? '随发言检查运行' : '发言检查关闭时暂停' }}</p>
+            <p v-if="form.rate_limit.enabled && !current.bot_can_delete" class="error" role="status">机器人缺少删除消息权限，限速无法删除超额消息。</p>
+            <p v-else-if="form.rate_limit.enabled && form.rate_limit.action !== 'delete' && !current.bot_can_restrict" class="error" role="status">当前附加处罚需要机器人限制成员权限。</p>
+            <ModulePenalties :modules="['message']" :draft="penalties" :baseline="chatPenaltyBaseline" :form="form" :errors="penaltyFieldErrors" :disabled="readOnly" :bot-can-restrict="current.bot_can_restrict" />
+          </fieldset>
+
+          <fieldset v-if="page === 'night'" :disabled="readOnly || !current.can_schedule_night">
+            <legend>夜间模式</legend>
+            <p v-if="!current.can_schedule_night" class="hint">需要限制成员权限才能设置夜间模式。</p>
+            <label><input type="checkbox" v-model="form.night_mode.enabled" :disabled="readOnly || (!current.bot_can_restrict && !form.night_mode.enabled)" /> 开启夜间模式</label>
+            <label>限制模式
+              <select v-model="form.night_mode.mode" :disabled="readOnly"><option value="mute">全员禁言</option><option value="media">禁止媒体</option></select>
+            </label>
+            <div class="row">
+              <label>开始时间 <input type="time" v-model="form.night_mode.start" :disabled="readOnly" required /></label>
+              <label>结束时间 <input type="time" v-model="form.night_mode.end" :disabled="readOnly" required /></label>
+            </div>
+            <label>时区 <input v-model="form.night_mode.timezone" :disabled="readOnly" maxlength="64" placeholder="Asia/Shanghai" required /></label>
+            <label><input type="checkbox" v-model="form.night_mode.notify" :disabled="readOnly" /> 开始与结束时发送群通知</label>
+            <p class="hint">支持跨午夜时段，每分钟检查一次。结束时恢复开始前的群权限。人工修改权限后暂停当晚自动恢复。</p>
+            <p v-if="!current.bot_can_restrict" class="hint">机器人需要限制成员权限才能启用夜间模式。</p>
+          </fieldset>
+
+          <fieldset v-if="page === 'stats'">
+            <legend>群组统计</legend>
+            <label><input type="checkbox" v-model="form.statistics_enabled" :disabled="readOnly" /> 开启群组统计</label>
+            <GroupStatistics :key="current.chat.id" :chat-id="current.chat.id" :request="api" />
+          </fieldset>
+
+          <fieldset v-if="page === 'members'">
+            <legend>人数统计</legend>
+            <label><input type="checkbox" v-model="form.member_statistics_enabled" :disabled="readOnly" /> 开启每日人数统计</label>
+            <MemberStatistics :key="current.chat.id" :chat-id="current.chat.id" :request="api" />
+          </fieldset>
+
+          <fieldset v-if="page === 'access'">
+            <legend>控制权限</legend>
+            <label for="control-access">可配置机器人的管理员</label>
+            <select id="control-access" v-model="form.control_access" :disabled="readOnly || !current.can_control_access">
+              <option value="all">所有管理员</option>
+              <option value="promote">拥有添加管理员权限</option>
+              <option value="creator">仅创建者</option>
+              <option value="restrict">拥有封禁权限</option>
+            </select>
+            <p class="hint">只有群创建者可以修改控制权限。</p>
+          </fieldset>
+          </fieldset>
+          <div v-if="chatConflict" class="error" role="alert">
+            <p>群设置已在别处修改，草稿已保留。</p>
+            <button type="button" :disabled="chatLoading" @click="openChat(current.chat.id, true)">放弃改动并重新读取</button>
+          </div>
+          <div class="mini-save">
+            <p v-if="error" class="error" role="alert">{{ error }}</p>
+            <p v-else-if="notice && !dirty" class="notice" role="status">{{ notice }}</p>
+            <small v-else>{{ readOnly ? '仅可查看' : dirty ? '有未保存的修改' : '已同步群设置' }}</small>
+            <button v-if="dirty && !readOnly" type="button" :disabled="chatSaving" @click="discard">撤销</button>
+            <button v-if="!readOnly" class="btn-primary" type="submit" :disabled="chatConflict || chatSaving || chatLoading || !dirty">{{ chatSaving ? '保存中…' : '保存设置' }}</button>
+          </div>
         </form>
-
-        <div v-if="!isChannel && !readOnly" class="ops">
-          <h2>成员与群状态</h2>
-          <div class="row">
-            <input v-model="targetId" placeholder="目标用户 ID" />
-            <input type="number" v-model.number="minutes" min="1" />
-            <button type="button" @click="act('/mute', { target_id: Number(targetId), minutes })">禁言</button>
-            <button type="button" @click="act('/unmute', { target_id: Number(targetId) })">解除</button>
-            <button type="button" @click="act('/kick', { target_id: Number(targetId) })">踢出</button>
-          </div>
-          <div class="row">
-            <button type="button" @click="act('/close')">关闭群发言</button>
-            <button type="button" @click="act('/open')">恢复关闭前权限</button>
-          </div>
-          <p class="hint">群状态：{{ current.settings.group_closed ? "关闭" : "开启" }}</p>
-        </div>
-
-        <div class="split">
+        <p v-if="chatRecordsError && ['records','verify'].includes(page)" role="alert" class="error">{{ chatRecordsError }}</p>
+        <p v-if="page === 'records' && notice" class="notice" role="status">{{ notice }}</p>
+        <div v-if="page === 'records'" class="split">
           <div>
             <h2>加入与权限记录</h2>
+            <p class="hint" v-if="!audits.length">暂无记录</p>
             <ol>
               <li v-for="a in audits" :key="a.id"><code>{{ a.kind }}</code> {{ a.detail }}</li>
             </ol>
           </div>
           <div>
             <h2>判断记录</h2>
+            <p class="hint" v-if="!moderationLogs.length">暂无记录</p>
             <ol>
-              <li v-for="a in logs" :key="a.id"><code>{{ a.kind }}</code> {{ a.outcome }} <span>{{ a.detail }}</span></li>
+              <li v-for="a in moderationLogs" :key="a.id">
+                <code>{{ a.kind }}</code> {{ a.outcome }} · {{ a.user_id }} <span>{{ a.detail }}</span>
+                <details v-if="a.user_id > 0 && !isChannel && !readOnly && current.bot_can_restrict">
+                  <summary>处理该成员</summary>
+                  <div class="action-buttons">
+                    <button type="button" @click="prepareAction('mute', a.user_id)">禁言</button>
+                    <button type="button" @click="prepareAction('unmute', a.user_id)">解除禁言</button>
+                    <button type="button" @click="prepareAction('kick', a.user_id)">踢出</button>
+                    <button type="button" class="btn-danger" @click="prepareAction('ban', a.user_id)">封禁</button>
+                  </div>
+                </details>
+              </li>
             </ol>
           </div>
         </div>
-      </section>
-    </main>
-  </div>
+      </template>
+    </MiniWorkspace>
+  </main>
 </template>
-
-<style>
-:root {
-  color-scheme: light;
-  --ink: #1c2430;
-  --paper: #f3efe6;
-  --card: #fffdf8;
-  --line: #d9d1c3;
-  --green: #0f6e56;
-  --red: #8d2f2f;
-}
-* { box-sizing: border-box; }
-body { margin: 0; font-family: "Segoe UI", "Microsoft YaHei", sans-serif; color: var(--ink); background: var(--paper); }
-button, input, select, textarea { font: inherit; color: inherit; }
-.app { display: grid; grid-template-columns: 280px 1fr; min-height: 100vh; }
-aside { background: var(--ink); color: #f3efe6; padding: 24px 18px; }
-.brand { display: flex; flex-direction: column; gap: 4px; margin-bottom: 22px; }
-.brand span { font-size: 28px; letter-spacing: 0.08em; }
-.brand small, .who, .tag, .empty, .lead { color: #d5ccbe; }
-code { font-family: "Cascadia Mono", ui-monospace, monospace; font-size: 12px; }
-aside button, main button { border: 1px solid #d9d1c3; background: var(--card); padding: 8px 12px; cursor: pointer; }
-aside button { width: 100%; text-align: left; margin: 6px 0; background: transparent; color: #f3efe6; border-color: #3c4656; }
-aside button.on { border-color: #d7b15e; }
-.ghost { width: auto; }
-ul { list-style: none; padding: 0; }
-ul button b, ul button span { display: block; }
-ul button span { color: #b7ad9f; font-size: 12px; }
-main { padding: 28px; }
-.hero h1, .sheet h1 { font-weight: 600; letter-spacing: -0.03em; margin: 0 0 8px; }
-.sheet { background: var(--card); border: 1px solid var(--line); padding: 22px; }
-header { display: flex; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
-.flags { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
-fieldset { border: 1px solid var(--line); margin: 0 0 16px; padding: 12px; }
-legend { padding: 0 6px; }
-label { display: inline-flex; gap: 6px; margin: 6px 12px 6px 0; }
-textarea, input, select { border: 1px solid var(--line); background: #fff; padding: 8px; }
-textarea, input[type="text"], input[placeholder] { width: 100%; }
-.row { display: flex; gap: 8px; margin: 8px 0; flex-wrap: wrap; }
-.pills { display: flex; gap: 6px; flex-wrap: wrap; }
-.pills span { background: #efe7d8; padding: 4px 8px; }
-.hint { color: #5c6570; font-size: 13px; }
-.error { background: #f8e6e6; color: var(--red); padding: 8px 12px; }
-.notice { background: #e5f3ee; color: var(--green); padding: 8px 12px; }
-.split { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-ol { padding-left: 18px; }
-h2 { font-size: 16px; }
-@media (max-width: 860px) {
-  .app, .split, header { display: block; }
-}
-</style>

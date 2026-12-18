@@ -157,7 +157,7 @@ func adminFlow() {
 	hrows := keyboard(home)
 	assertTwoCol(hrows)
 	htext := joinButtons(hrows)
-	for _, want := range []string{"入群验证", "欢迎语", "关键词", "广告识别", "昵称检查", "简介检查", "发言检查", "开关群", "群权限", "成员处理", "切换群组", "返回"} {
+	for _, want := range []string{"定时消息", "自动回复", "抽奖", "进群验证", "进群欢迎", "控制权限", "入群申请审核", "群组统计", "人数统计", "夜间模式", "发言检查", "违禁词", "反垃圾", "昵称检查", "简介检查", "广告识别", "切换群"} {
 		if !strings.Contains(htext, want) {
 			fatal("群面板缺少 %s: %s", want, htext)
 		}
@@ -165,7 +165,7 @@ func adminFlow() {
 	resetCalls()
 	inject(cb(adminA, "甲", "tg:-1001001:welcome", 11))
 	wel := waitCall("editMessageText", func(m map[string]any) bool {
-		return strings.Contains(str(m["text"]), "欢迎语：开")
+		return strings.Contains(str(m["text"]), "进群欢迎") && strings.Contains(str(m["text"]), "<b>状态：</b>开启")
 	}, 8*time.Second)
 	_ = wel
 	fmt.Println("PASS private panel")
@@ -197,7 +197,7 @@ func webShare() {
 		fatal("改群1时群2的欢迎语被改了")
 	}
 	resetCalls()
-	inject(cb(adminA, "甲", "home:-1001001", 12))
+	inject(cb(adminA, "甲", "nav:-1001001:welcome", 12))
 	waitCall("editMessageText", func(m map[string]any) bool {
 		return strings.Contains(str(m["text"]), "港口值班，先看置顶。")
 	}, 8*time.Second)
@@ -260,10 +260,10 @@ func channelUI() {
 	}, 8*time.Second)
 	got := joinButtons(keyboard(body))
 	assertTwoCol(keyboard(body))
-	if !strings.Contains(got, "关键词") || !strings.Contains(got, "广告识别") {
-		fatal("频道面板缺关键词/广告: %s", got)
+	if !strings.Contains(got, "违禁词") || !strings.Contains(got, "广告识别") {
+		fatal("频道面板缺违禁词/广告: %s", got)
 	}
-	for _, banned := range []string{"入群验证", "欢迎语", "昵称", "简介", "发言检查", "开关群", "群权限", "成员处理"} {
+	for _, banned := range []string{"进群验证", "进群欢迎", "入群验证", "欢迎语", "昵称", "简介", "发言检查", "开关群", "群权限", "成员处理"} {
 		if strings.Contains(got, banned) {
 			fatal("频道面板出现群功能 %s", banned)
 		}
@@ -290,7 +290,7 @@ func staleButton() {
 	resetCalls()
 	inject(cb(adminA, "甲", "tg:-1001001:keyword", 16))
 	waitCall("editMessageText", func(m map[string]any) bool {
-		return strings.Contains(str(m["text"]), "关键词：开") && strings.Contains(str(m["text"]), "-1001001")
+		return strings.Contains(str(m["text"]), "违禁词") && strings.Contains(str(m["text"]), "<b>状态：</b>开启") && strings.Contains(fmt.Sprint(m["reply_markup"]), "home:-1001001")
 	}, 8*time.Second)
 	a := login(adminA)
 	ch := getJSON(a, fmt.Sprintf("%s/api/chats/%d", app, channel))
@@ -609,8 +609,8 @@ func revoke() {
 	memberSet(g1, adminA, "甲", "member", false, false, false, false)
 	resetCalls()
 	inject(tg.Update{ChatMember: &tg.ChatMemberUpdated{
-		Chat: tg.Chat{ID: g1, Type: "supergroup", Title: "南港值班群"},
-		From: tg.User{ID: adminB, FirstName: "乙"},
+		Chat:          tg.Chat{ID: g1, Type: "supergroup", Title: "南港值班群"},
+		From:          tg.User{ID: adminB, FirstName: "乙"},
 		OldChatMember: tg.ChatMember{Status: "administrator", User: tg.User{ID: adminA, FirstName: "甲"}, CanRestrictMembers: true, CanDeleteMessages: true, CanManageChat: true},
 		NewChatMember: tg.ChatMember{Status: "member", User: tg.User{ID: adminA, FirstName: "甲"}},
 	}})
@@ -681,8 +681,8 @@ func setVerifyOff(c *http.Client) {
 func joinMember(id int64, name string) {
 	memberSet(g1, id, name, "left", false, false, false, false)
 	inject(tg.Update{ChatMember: &tg.ChatMemberUpdated{
-		Chat: tg.Chat{ID: g1, Type: "supergroup", Title: "南港值班群"},
-		From: tg.User{ID: id, FirstName: name},
+		Chat:          tg.Chat{ID: g1, Type: "supergroup", Title: "南港值班群"},
+		From:          tg.User{ID: id, FirstName: name},
 		OldChatMember: tg.ChatMember{Status: "left", User: tg.User{ID: id, FirstName: name}},
 		NewChatMember: tg.ChatMember{Status: "member", User: tg.User{ID: id, FirstName: name}},
 	}})

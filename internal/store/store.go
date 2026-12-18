@@ -4,26 +4,42 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"sync"
 	"time"
 
 	"qunguan/internal/model"
+	"qunguan/internal/owner"
 )
 
 type State struct {
-	Chats    map[int64]*model.Chat          `json:"chats"`
-	Admins   map[string]*model.Admin        `json:"admins"`
-	Settings map[int64]*model.Settings      `json:"settings"`
-	Sessions map[string]*model.WebSession   `json:"sessions"`
-	Verify   map[string]*model.Verification `json:"verify"`
-	Mutes    map[string]model.MuteLock      `json:"mutes,omitempty"`
-	Users    map[int64]*model.User          `json:"users"`
-	Panels   map[int64]*model.Panel         `json:"panels"`
-	Audits   []model.Audit                  `json:"audits"`
-	Logs     []model.ModLog                 `json:"logs"`
-	Seq      int64                          `json:"seq"`
+	ReviewDay        string                           `json:"review_day,omitempty"`
+	ReviewKinds      map[string]int64                 `json:"review_kinds,omitempty"`
+	Policy           model.PlatformPolicy             `json:"platform_policy,omitzero"`
+	Security         owner.Security                   `json:"owner_security,omitzero"`
+	Activities       map[int64]model.GroupActivities  `json:"activities,omitempty"`
+	SpamHistory      map[int64]*model.SpamHistory     `json:"spam_history,omitempty"`
+	MessageDeletions map[string]model.MessageDeletion `json:"message_deletions,omitempty"`
+	NightLocks       map[int64]model.NightLock        `json:"night_locks,omitempty"`
+	Statistics       map[int64]*model.ChatStatistics  `json:"statistics,omitempty"`
+	Chats            map[int64]*model.Chat            `json:"chats"`
+	Admins           map[string]*model.Admin          `json:"admins"`
+	Settings         map[int64]*model.Settings        `json:"settings"`
+	Sessions         map[string]*model.WebSession     `json:"sessions"`
+	Verify           map[string]*model.Verification   `json:"verify"`
+	Mutes            map[string]model.MuteLock        `json:"mutes,omitempty"`
+	Users            map[int64]*model.User            `json:"users"`
+	Panels           map[int64]*model.Panel           `json:"panels"`
+	Audits           []model.Audit                    `json:"audits"`
+	Logs             []model.ModLog                   `json:"logs"`
+	Seq              int64                            `json:"seq"`
+	OwnerCreds       *owner.Credentials               `json:"owner_credentials,omitempty"`
+	BotTokenState    *owner.TokenState                `json:"bot_token_state,omitempty"`
+	ActivationState  *owner.ActivationState           `json:"activation_state,omitempty"`
+	GlobalDefaults   *model.GlobalDefaults            `json:"global_defaults,omitempty"`
+	JEVConfig        *model.JEVConfig                 `json:"jev_config,omitempty"`
 }
 
 func newState() *State {
@@ -39,6 +55,18 @@ func newState() *State {
 }
 
 func (st *State) normalize() {
+	if st.SpamHistory == nil {
+		st.SpamHistory = map[int64]*model.SpamHistory{}
+	}
+	if st.MessageDeletions == nil {
+		st.MessageDeletions = map[string]model.MessageDeletion{}
+	}
+	if st.NightLocks == nil {
+		st.NightLocks = map[int64]model.NightLock{}
+	}
+	if st.Statistics == nil {
+		st.Statistics = map[int64]*model.ChatStatistics{}
+	}
 	if st.Mutes == nil {
 		st.Mutes = map[string]model.MuteLock{}
 	}
@@ -116,10 +144,8 @@ func (s *Store) persist() error {
 		return err
 	}
 	if err := os.Rename(tmp, s.path); err != nil {
-		_ = os.Remove(s.path)
-		if err2 := os.Rename(tmp, s.path); err2 != nil {
-			return err2
-		}
+		_ = os.Remove(tmp)
+		return err
 	}
 	return nil
 }
@@ -143,15 +169,24 @@ func (s *Store) MuteLock(chatID, userID int64) (lock model.MuteLock, ok bool) {
 }
 
 func (s *Store) SetMuteLock(chatID, userID int64, lock model.MuteLock) error {
-	return s.Update(func(st *State) error {
-		key := adminKey(chatID, userID)
-		if lock.AppliedUntil == 0 {
-			delete(st.Mutes, key)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := adminKey(chatID, userID)
+	prev, had := s.st.Mutes[key]
+	if lock.AppliedUntil == 0 && !lock.Permanent {
+		delete(s.st.Mutes, key)
+	} else {
+		s.st.Mutes[key] = lock
+	}
+	if err := s.persist(); err != nil {
+		if had {
+			s.st.Mutes[key] = prev
 		} else {
-			st.Mutes[key] = lock
+			delete(s.st.Mutes, key)
 		}
-		return nil
-	})
+		return err
+	}
+	return nil
 }
 
 func (s *Store) View(fn func(*State)) {
@@ -186,12 +221,53 @@ func (s *Store) UpsertChat(c model.Chat) error {
 		cp := c
 		cp.UpdatedAt = time.Now().UTC()
 		prev, ok := st.Chats[c.ID]
+		if st.Policy.PauseJoins && (c.IsGroup() || c.IsChannel()) && (!ok || prev.Removed && !c.Removed) {
+			return ErrIntakePaused
+		}
 		if ok && cp.Title == "" {
 			cp.Title = prev.Title
 		}
 		st.Chats[c.ID] = &cp
 		if _, ok := st.Settings[c.ID]; !ok {
+			// First time this chat joins - apply global defaults if configured
 			def := model.DefaultSettings(c.ID)
+			if gd := st.GlobalDefaults; gd != nil && c.IsGroup() {
+				// Deep copy global defaults to this chat
+				def.TemplateRevision = gd.Revision
+				def.AdminApproval = gd.AdminApproval
+				def.RevivalEnabled = gd.RevivalEnabled && c.Type == "supergroup"
+				def.SpeechChecks.ReminderDeleteSec = gd.ReminderSeconds
+				if gd.SpamFilter {
+					def.AntiSpam.Filters["link"] = true
+				}
+				def.WelcomeEnabled = gd.WelcomeEnabled
+				def.WelcomeText = gd.WelcomeText
+				def.VerifyEnabled = gd.VerifyEnabled
+				def.VerifyType = gd.VerifyType
+				def.VerifyTimeoutSec = gd.VerifyTimeoutSec
+				def.VerifyFailAction = gd.VerifyFailAction
+				def.QAQuestion = gd.QAQuestion
+				def.QAAnswers = append([]string(nil), gd.QAAnswers...)
+				def.KeywordEnabled = gd.KeywordEnabled
+				def.Keywords = append([]string(nil), gd.Keywords...)
+				def.AdEnabled = gd.AdEnabled
+				if gd.RateLimit.WindowSeconds > 0 {
+					def.RateLimit = gd.RateLimit
+				}
+				def.NicknameEnabled = gd.NicknameEnabled
+				def.BioEnabled = gd.BioEnabled
+				def.MessageCheckEnabled = gd.MessageCheckEnabled
+				def.SpeechChecks.SpeechContent = gd.SpeechChecks
+				def.ProfileReview = gd.ProfileReview
+				def.RequireAvatar = gd.RequireAvatar
+				def.RequireUsername = gd.RequireUsername
+				def.ModerationRules = append([]model.ModerationRule{}, gd.ModerationRules...)
+				def.Penalties = model.ClonePenalties(gd.Penalties)
+				// Only supergroups can have join requests; elsewhere the switch stays off.
+				if c.Type == "supergroup" {
+					def.JoinRequestScreening = gd.JoinRequestScreening
+				}
+			}
 			st.Settings[c.ID] = &def
 		}
 		return nil
@@ -259,9 +335,65 @@ func (s *Store) Settings(chatID int64) model.Settings {
 }
 
 func cloneSettings(in model.Settings) model.Settings {
+	if in.RateLimit.WindowSeconds == 0 {
+		in.RateLimit = model.DefaultRateLimit()
+	}
+	// 旧群没有此字段，显式保存的 0 则表示永久，两者需分开处理。
+	restriction := model.NewMemberRestriction{Minutes: 1}
+	if in.NewMemberRestriction != nil {
+		restriction = *in.NewMemberRestriction
+	}
+	in.NewMemberRestriction = &restriction
+	if in.AntiSpam.Action == "" {
+		in.AntiSpam = model.DefaultAntiSpam()
+	}
+	in.AntiSpam.Filters = maps.Clone(in.AntiSpam.Filters)
+	if in.AntiSpam.Filters == nil {
+		in.AntiSpam.Filters = map[string]bool{}
+	}
+	in.AntiSpam.Allow = append([]int64{}, in.AntiSpam.Allow...)
+	in.SpeechChecks.NicknameWords = append([]string(nil), in.SpeechChecks.NicknameWords...)
+	if in.NightMode.Mode == "" {
+		in.NightMode = model.DefaultNightMode()
+	}
 	in.QAAnswers = append([]string(nil), in.QAAnswers...)
 	in.Keywords = append([]string(nil), in.Keywords...)
+	if in.ModerationRules != nil {
+		in.ModerationRules = append([]model.ModerationRule{}, in.ModerationRules...)
+	}
+	in.Penalties = model.ClonePenalties(in.Penalties)
 	return in
+}
+
+// UpdateSettings applies fn to the current settings of one chat while holding the
+// store lock, so concurrent writers (Telegram panel, Web PUT) cannot overwrite
+// each other's changes. When fn returns an error nothing is stored.
+func (s *Store) UpdateSettings(chatID int64, fn func(*model.Settings) error) (model.Settings, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	prev, had := s.st.Settings[chatID]
+	var cur model.Settings
+	if had {
+		cur = cloneSettings(*prev)
+	} else {
+		cur = model.DefaultSettings(chatID)
+	}
+	if err := fn(&cur); err != nil {
+		return cloneSettings(cur), err
+	}
+	cur.ChatID = chatID
+	cur.UpdatedAt = time.Now().UTC()
+	next := cloneSettings(cur)
+	s.st.Settings[chatID] = &next
+	if err := s.persist(); err != nil {
+		if had {
+			s.st.Settings[chatID] = prev
+		} else {
+			delete(s.st.Settings, chatID)
+		}
+		return cloneSettings(cur), err
+	}
+	return cloneSettings(cur), nil
 }
 
 func (s *Store) PutSettings(stng model.Settings) error {
@@ -304,6 +436,15 @@ func (s *Store) Audits(chatID int64, limit int) []model.Audit {
 func (s *Store) AddLog(chatID, userID int64, kind, outcome, detail string) error {
 	return s.Update(func(st *State) error {
 		st.Seq++
+		switch kind {
+		case "join_request", "rule_match", "nickname", "bio", "ad", "mute_decision", "keyword", "rate_limit", "spam", "message":
+			day := time.Now().Format("2006-01-02")
+			if day != st.ReviewDay || st.ReviewKinds == nil {
+				st.ReviewDay = day
+				st.ReviewKinds = make(map[string]int64)
+			}
+			st.ReviewKinds[kind]++
+		}
 		st.Logs = append(st.Logs, model.ModLog{
 			ID: st.Seq, ChatID: chatID, UserID: userID, Kind: kind, Outcome: outcome, Detail: detail, At: time.Now().UTC(),
 		})
@@ -435,9 +576,21 @@ func (s *Store) DueVerifications(now time.Time) []model.Verification {
 	return out
 }
 
+func clonePanel(p model.Panel) model.Panel {
+	if p.RuleDraft != nil {
+		d := *p.RuleDraft
+		p.RuleDraft = &d
+	}
+	if p.RuleOrig != nil {
+		o := *p.RuleOrig
+		p.RuleOrig = &o
+	}
+	return p
+}
+
 func (s *Store) PutPanel(p model.Panel) error {
 	return s.Update(func(st *State) error {
-		cp := p
+		cp := clonePanel(p)
 		st.Panels[p.PrivateChatID] = &cp
 		return nil
 	})
@@ -450,5 +603,231 @@ func (s *Store) Panel(userID int64) (model.Panel, bool) {
 	if !ok {
 		return model.Panel{}, false
 	}
-	return *p, true
+	return clonePanel(*p), true
+}
+
+// UpdatePanelAndSettings checks and changes one user's panel and one chat's
+// settings in a single store lock and a single write. panelFn runs first; when
+// either function returns an error nothing is stored. A wizard commit uses it so
+// that "the draft is still valid" and "the rules are written" cannot be split by
+// a deadline or another writer.
+func (s *Store) UpdatePanelAndSettings(userID, chatID int64, panelFn func(*model.Panel) error, settingsFn func(*model.Settings) error) (model.Settings, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	prevPanel, hadPanel := s.st.Panels[userID]
+	var p model.Panel
+	if hadPanel {
+		p = clonePanel(*prevPanel)
+	}
+	p.PrivateChatID = userID
+	prevSet, hadSet := s.st.Settings[chatID]
+	cur := model.DefaultSettings(chatID)
+	if hadSet {
+		cur = cloneSettings(*prevSet)
+	}
+	if err := panelFn(&p); err != nil {
+		return cloneSettings(cur), err
+	}
+	if err := settingsFn(&cur); err != nil {
+		return cloneSettings(cur), err
+	}
+	cur.ChatID = chatID
+	cur.UpdatedAt = time.Now().UTC()
+	np, ns := clonePanel(p), cloneSettings(cur)
+	s.st.Panels[userID], s.st.Settings[chatID] = &np, &ns
+	if err := s.persist(); err != nil {
+		if hadPanel {
+			s.st.Panels[userID] = prevPanel
+		} else {
+			delete(s.st.Panels, userID)
+		}
+		if hadSet {
+			s.st.Settings[chatID] = prevSet
+		} else {
+			delete(s.st.Settings, chatID)
+		}
+		return cloneSettings(cur), err
+	}
+	return cloneSettings(cur), nil
+}
+
+// UpdatePanel runs fn on a copy of the user's panel under the store lock and
+// stores the result when fn returns nil. Check-and-change steps use it so two
+// clicks of the same button cannot both pass the check.
+func (s *Store) UpdatePanel(userID int64, fn func(*model.Panel) error) error {
+	return s.Update(func(st *State) error {
+		var cur model.Panel
+		if p, ok := st.Panels[userID]; ok {
+			cur = clonePanel(*p)
+		}
+		cur.PrivateChatID = userID
+		if err := fn(&cur); err != nil {
+			return err
+		}
+		cur.PrivateChatID = userID
+		st.Panels[userID] = &cur
+		return nil
+	})
+}
+
+func (s *Store) OwnerCredentials() *owner.Credentials {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.st.OwnerCreds == nil {
+		return nil
+	}
+	cp := *s.st.OwnerCreds
+	return &cp
+}
+
+func (s *Store) PutOwnerCredentials(creds *owner.Credentials) error {
+	return s.Update(func(st *State) error {
+		if creds == nil {
+			st.OwnerCreds = nil
+		} else {
+			cp := *creds
+			st.OwnerCreds = &cp
+		}
+		return nil
+	})
+}
+
+func (s *Store) BotTokenState() *owner.TokenState {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.st.BotTokenState == nil {
+		return nil
+	}
+	cp := *s.st.BotTokenState
+	return &cp
+}
+
+func (s *Store) PutBotTokenState(state *owner.TokenState) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	previous := s.st.BotTokenState
+	if state == nil {
+		s.st.BotTokenState = nil
+	} else {
+		cp := *state
+		s.st.BotTokenState = &cp
+	}
+	if err := s.persist(); err != nil {
+		s.st.BotTokenState = previous
+		return err
+	}
+	return nil
+}
+
+// ActivationState retrieves the current activation state
+func (s *Store) ActivationState() *owner.ActivationState {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.st.ActivationState == nil {
+		return nil
+	}
+	cp := *s.st.ActivationState
+	return &cp
+}
+
+// PutActivationState persists the activation state atomically
+func (s *Store) PutActivationState(state *owner.ActivationState) error {
+	return s.Update(func(st *State) error {
+		if state == nil {
+			st.ActivationState = nil
+		} else {
+			cp := *state
+			st.ActivationState = &cp
+		}
+		return nil
+	})
+}
+
+// GlobalDefaults retrieves global default rules
+func (s *Store) GlobalDefaults() *model.GlobalDefaults {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.st.GlobalDefaults == nil {
+		return nil
+	}
+	cp := *s.st.GlobalDefaults
+	cp.QAAnswers = append([]string(nil), cp.QAAnswers...)
+	cp.Keywords = append([]string(nil), cp.Keywords...)
+	cp.ModerationRules = append([]model.ModerationRule{}, cp.ModerationRules...)
+	cp.Penalties = model.ClonePenalties(cp.Penalties)
+	return &cp
+}
+
+func cloneGlobalDefaults(in model.GlobalDefaults) model.GlobalDefaults {
+	in.QAAnswers = append([]string(nil), in.QAAnswers...)
+	in.Keywords = append([]string(nil), in.Keywords...)
+	in.ModerationRules = append([]model.ModerationRule{}, in.ModerationRules...)
+	in.Penalties = model.ClonePenalties(in.Penalties)
+	return in
+}
+
+// UpdateGlobalDefaults runs fn on the saved defaults (an empty value when none
+// are saved) while holding the store lock and stores what fn returns. When fn
+// returns an error nothing is stored, so a check inside fn and the write
+// cannot be separated by another writer.
+func (s *Store) UpdateGlobalDefaults(fn func(cur model.GlobalDefaults) (model.GlobalDefaults, error)) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	prev := s.st.GlobalDefaults
+	cur := model.GlobalDefaults{}
+	if prev != nil {
+		cur = *prev
+	}
+	next, err := fn(cloneGlobalDefaults(cur))
+	if err != nil {
+		return err
+	}
+	cp := cloneGlobalDefaults(next)
+	s.st.GlobalDefaults = &cp
+	if err := s.persist(); err != nil {
+		s.st.GlobalDefaults = prev
+		return err
+	}
+	return nil
+}
+
+// PutGlobalDefaults persists global default rules atomically
+func (s *Store) PutGlobalDefaults(defaults *model.GlobalDefaults) error {
+	return s.Update(func(st *State) error {
+		if defaults == nil {
+			st.GlobalDefaults = nil
+		} else {
+			cp := *defaults
+			cp.QAAnswers = append([]string(nil), cp.QAAnswers...)
+			cp.Keywords = append([]string(nil), cp.Keywords...)
+			cp.ModerationRules = append([]model.ModerationRule{}, cp.ModerationRules...)
+			st.GlobalDefaults = &cp
+		}
+		return nil
+	})
+}
+
+// JEVConfig retrieves JEV configuration
+func (s *Store) JEVConfig() *model.JEVConfig {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.st.JEVConfig == nil {
+		return nil
+	}
+	cp := *s.st.JEVConfig
+	return &cp
+}
+
+// PutJEVConfig persists JEV configuration atomically
+func (s *Store) PutJEVConfig(jev *model.JEVConfig) error {
+	return s.Update(func(st *State) error {
+		if jev == nil {
+			st.JEVConfig = nil
+		} else {
+			cp := *jev
+			st.JEVConfig = &cp
+		}
+		return nil
+	})
 }

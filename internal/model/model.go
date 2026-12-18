@@ -114,60 +114,178 @@ func (a Admin) IsManager() bool {
 	return a.Status == "administrator" || a.Status == "creator"
 }
 
+type ModerationRule struct {
+	OwnAction bool   `json:"own_action,omitempty"` // 旧规则沿用模块处罚，新规则独立指定动作。
+	Disabled  bool   `json:"disabled,omitempty"`   // 旧数据省略时规则生效
+	ID        string `json:"id"`
+	Kind      string `json:"kind"`    // 关键词、域名或 AI 提示词
+	Pattern   string `json:"pattern"` // text pattern or domain name
+	Scope     string `json:"scope"`   // 单项、以逗号组合的范围，或 all
+	Mode      string `json:"mode"`    // "direct" or "review"
+	Action    string `json:"action"`  // 提示词命中按本条动作执行，旧模型复核规则留空
+}
+
+// Penalty kinds: the detector whose verdict a Penalty answers. verify_failure
+// covers both a verification timeout and exhausted wrong answers.
+const (
+	PenaltyVerifyFailure = "verify_failure"
+	PenaltyKeyword       = "keyword"
+	PenaltyAd            = "ad"
+	PenaltyNickname      = "nickname"
+	PenaltyBio           = "bio"
+	PenaltyMessage       = "message"
+)
+
+// PenaltyKinds lists every valid key of a penalties map.
+var PenaltyKinds = []string{PenaltyVerifyFailure, PenaltyKeyword, PenaltyAd, PenaltyNickname, PenaltyBio, PenaltyMessage}
+
+// Penalty actions. "kick" removes the member but allows re-entry; "ban" does not.
+const (
+	PenaltyMute = "mute"
+	PenaltyKick = "kick"
+	PenaltyBan  = "ban"
+)
+
+// MaxMuteMinutes is the longest mute a Penalty may ask for.
+const MaxMuteMinutes = 40000
+
+// Penalty is what the bot does when one detector flags a member. A key missing
+// from a penalties map means "not set": the earlier behaviour stays in force.
+// MuteMinutes is only meaningful (and required, 1..MaxMuteMinutes) for "mute";
+// it is stored as 0 for kick and ban.
+type Penalty struct {
+	Action      string `json:"action"`
+	MuteMinutes int    `json:"mute_minutes"`
+}
+
+// IsZero reports the empty value, which a write treats as "clear this key".
+func (p Penalty) IsZero() bool { return p.Action == "" && p.MuteMinutes == 0 }
+
+// ValidPenaltyKind reports whether k is a known penalties key.
+func ValidPenaltyKind(k string) bool {
+	for _, v := range PenaltyKinds {
+		if v == k {
+			return true
+		}
+	}
+	return false
+}
+
+// ClonePenalties returns an independent copy; a nil map becomes an empty one.
+func ClonePenalties(in map[string]Penalty) map[string]Penalty {
+	out := make(map[string]Penalty, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
+}
+
+// JoinRequestScreening is the per-group switch for judging chat_join_request
+// updates. It is off by default; an undecided request always stays with the
+// human admins.
+type JoinRequestScreening struct {
+	ProfileReview
+	Enabled       bool `json:"enabled"`
+	CheckNickname bool `json:"check_nickname"`
+	CheckBio      bool `json:"check_bio"`
+}
+
 type Settings struct {
-	ChatID              int64       `json:"chat_id"`
-	WelcomeEnabled      bool        `json:"welcome_enabled"`
-	WelcomeText         string      `json:"welcome_text"`
-	VerifyEnabled       bool        `json:"verify_enabled"`
-	VerifyType          string      `json:"verify_type"`
-	VerifyTimeoutSec    int         `json:"verify_timeout_sec"`
-	VerifyFailAction    string      `json:"verify_fail_action"`
-	QAQuestion          string      `json:"qa_question"`
-	QAAnswers           []string    `json:"qa_answers"`
-	KeywordEnabled      bool        `json:"keyword_enabled"`
-	Keywords            []string    `json:"keywords"`
-	AdEnabled           bool        `json:"ad_enabled"`
-	NicknameEnabled     bool        `json:"nickname_enabled"`
-	BioEnabled          bool        `json:"bio_enabled"`
-	MessageCheckEnabled bool        `json:"message_check_enabled"`
-	GroupClosed         bool        `json:"group_closed"`
-	MemberPerms         Permissions `json:"member_perms"`
-	UpdatedAt           time.Time   `json:"updated_at"`
+	TemplateRevision uint64  `json:"template_revision,omitempty"`
+	Cleanup          Cleanup `json:"cleanup,omitzero"`
+	AdminApproval    bool    `json:"admin_approval,omitempty"`
+	RevivalEnabled   bool    `json:"revival_enabled,omitempty"`
+	ProfileReview
+	NewMemberRestriction    *NewMemberRestriction `json:"new_member_restriction"`
+	AntiSpam                AntiSpam              `json:"anti_spam"`
+	RateLimit               RateLimit             `json:"rate_limit"`
+	SpeechChecks            SpeechChecks          `json:"speech_checks"`
+	NightMode               NightMode             `json:"night_mode"`
+	MemberStatisticsEnabled bool                  `json:"member_statistics_enabled"`
+	StatisticsEnabled       bool                  `json:"statistics_enabled"`
+	ControlAccess           string                `json:"control_access"`
+	JEVModel                string                `json:"jev_model,omitempty"`
+	ChatID                  int64                 `json:"chat_id"`
+	WelcomeEnabled          bool                  `json:"welcome_enabled"`
+	WelcomeText             string                `json:"welcome_text"`
+	VerifyEnabled           bool                  `json:"verify_enabled"`
+	VerifyType              string                `json:"verify_type"`
+	VerifyTimeoutSec        int                   `json:"verify_timeout_sec"`
+	VerifyFailAction        string                `json:"verify_fail_action"`
+	QAQuestion              string                `json:"qa_question"`
+	QAAnswers               []string              `json:"qa_answers"`
+	KeywordEnabled          bool                  `json:"keyword_enabled"`
+	Keywords                []string              `json:"keywords"`
+	AdEnabled               bool                  `json:"ad_enabled"`
+	// 这两个旧字段只控制进群时的资料检查，与答题开关独立。
+	NicknameEnabled     bool             `json:"nickname_enabled"`
+	BioEnabled          bool             `json:"bio_enabled"`
+	RequireAvatar       bool             `json:"require_avatar"`
+	RequireUsername     bool             `json:"require_username"`
+	MessageCheckEnabled bool             `json:"message_check_enabled"`
+	ModerationRules     []ModerationRule `json:"moderation_rules"`
+	// Penalties holds only the explicitly set kinds. Old state files have none.
+	Penalties            map[string]Penalty   `json:"penalties"`
+	JoinRequestScreening JoinRequestScreening `json:"join_request_screening"`
+	GroupClosed          bool                 `json:"group_closed"`
+	MemberPerms          Permissions          `json:"member_perms"`
+	UpdatedAt            time.Time            `json:"updated_at"`
 }
 
 func DefaultSettings(chatID int64) Settings {
 	return Settings{
-		ChatID:           chatID,
-		VerifyType:       "math",
-		VerifyTimeoutSec: 60,
-		VerifyFailAction: "kick",
-		WelcomeText:      "欢迎加入。请先看群规；若开启了入群验证，通过之前不能发言。",
-		QAAnswers:        []string{},
-		Keywords:         []string{},
-		MemberPerms:      FullPermissions(),
+		AntiSpam:             DefaultAntiSpam(),
+		RateLimit:            DefaultRateLimit(),
+		NightMode:            DefaultNightMode(),
+		NewMemberRestriction: &NewMemberRestriction{Minutes: 1},
+		ChatID:               chatID,
+		VerifyType:           "math",
+		VerifyTimeoutSec:     60,
+		VerifyFailAction:     "kick",
+		WelcomeText:          "欢迎加入。请先看群规；若开启了入群验证，通过之前不能发言。",
+		QAAnswers:            []string{},
+		Keywords:             []string{},
+		ModerationRules:      []ModerationRule{},
+		Penalties:            map[string]Penalty{},
+		MemberPerms:          FullPermissions(),
 	}
 }
 
 type MuteLock struct {
+	NewMember       bool        `json:"new_member,omitempty"`
 	AppliedUntil    int64       `json:"applied_until"`
+	Permanent       bool        `json:"permanent,omitempty"`
 	PriorPerms      Permissions `json:"prior_perms"`
 	PriorRestricted bool        `json:"prior_restricted"`
 	PriorUntil      int64       `json:"prior_until"`
 }
 
 type Verification struct {
-	ID               string      `json:"id"`
-	ChatID           int64       `json:"chat_id"`
-	UserID           int64       `json:"user_id"`
-	Type             string      `json:"type"`
-	Answer           string      `json:"answer"`
-	Prompt           string      `json:"prompt"`
-	Attempts         int         `json:"attempts"`
-	MaxAttempts      int         `json:"max_attempts"`
-	ExpiresAt        time.Time   `json:"expires_at"`
-	Status           string      `json:"status"`
-	MessageID        int         `json:"message_id"`
-	FailAction       string      `json:"fail_action"`
+	RecoveryConfirmed bool      `json:"recovery_confirmed,omitempty"`
+	RecoveryBlocked   bool      `json:"recovery_blocked,omitempty"`
+	RecoveryKind      string    `json:"recovery_kind,omitempty"`
+	RecoveryUntil     int64     `json:"recovery_until,omitempty"`
+	RecoveryExpires   int64     `json:"recovery_expires,omitempty"`
+	RecoveryTries     int       `json:"recovery_tries,omitempty"`
+	RecoveryLast      int64     `json:"recovery_last,omitempty"`
+	RecoveryBot       int64     `json:"recovery_bot,omitempty"`
+	NewMemberMuted    bool      `json:"new_member_muted,omitempty"`
+	ID                string    `json:"id"`
+	ChatID            int64     `json:"chat_id"`
+	UserID            int64     `json:"user_id"`
+	Type              string    `json:"type"`
+	Answer            string    `json:"answer"`
+	Prompt            string    `json:"prompt"`
+	Attempts          int       `json:"attempts"`
+	MaxAttempts       int       `json:"max_attempts"`
+	ExpiresAt         time.Time `json:"expires_at"`
+	Status            string    `json:"status"`
+	MessageID         int       `json:"message_id"`
+	FailAction        string    `json:"fail_action"`
+	// FailPenalty is the explicit verify_failure penalty captured when this
+	// verification started. Nil (every verification saved by an older build) means
+	// FailAction alone decides, so a session in flight keeps the rule it began with.
+	FailPenalty      *Penalty    `json:"fail_penalty,omitempty"`
 	PriorPerms       Permissions `json:"prior_perms"`
 	PriorUntil       int64       `json:"prior_until"`
 	PriorKnown       bool        `json:"prior_known"`
@@ -177,11 +295,15 @@ type Verification struct {
 }
 
 type WebSession struct {
+	AuthBot   int64     `json:"auth_bot,omitempty"`
+	Method    string    `json:"method,omitempty"`
+	CreatedAt time.Time `json:"created_at,omitempty"`
 	Token     string    `json:"token"`
 	UserID    int64     `json:"user_id"`
 	FirstName string    `json:"first_name"`
 	Username  string    `json:"username"`
 	ExpiresAt time.Time `json:"expires_at"`
+	IsOwner   bool      `json:"is_owner"` // True for password-authenticated owner
 }
 
 type Audit struct {
@@ -203,10 +325,82 @@ type ModLog struct {
 	At      time.Time `json:"at"`
 }
 
+// 列表定位独立于规则草稿，取消或保存后仍可回到原入口。
+type RuleListView struct {
+	Origin string `json:"origin,omitempty"`
+	Scope  string `json:"scope,omitempty"`
+	Page   int    `json:"page,omitempty"`
+}
+
 type Panel struct {
-	PrivateChatID int64 `json:"private_chat_id"`
-	MessageID     int   `json:"message_id"`
-	SelectedChat  int64 `json:"selected_chat"`
+	RuleList      RuleListView `json:"rule_list,omitzero"`
+	PenaltyOrigin string       `json:"penalty_origin,omitempty"`
+	ToolKind      string       `json:"tool_kind,omitempty"`
+	ToolChat      int64        `json:"tool_chat,omitempty"`
+	ToolPromptID  int          `json:"tool_prompt_id,omitempty"`
+	ToolExpected  string       `json:"tool_expected,omitempty"`
+	ToolExpiresAt time.Time    `json:"tool_expires_at,omitempty"`
+	PrivateChatID int64        `json:"private_chat_id"`
+	MessageID     int          `json:"message_id"`
+	SelectedChat  int64        `json:"selected_chat"`
+
+	// Rule editing state. The panel is keyed by the private-chat user, so the
+	// actor is always that user. RuleSession changes on every start/cancel/leave,
+	// so buttons of an older wizard no longer match.
+	RuleOp      string `json:"rule_op,omitempty"`      // "add" | "edit" | "delete"
+	RuleChat    int64  `json:"rule_chat,omitempty"`    // group the wizard belongs to
+	RuleSession string `json:"rule_session,omitempty"` // random token carried by wizard buttons
+	// RulePromptID is the one message whose reply is taken as the rule text. It is
+	// a fresh message for every wizard, set only while the pattern step waits, and
+	// cleared as soon as the text is taken or the wizard ends.
+	RulePromptID  int             `json:"rule_prompt_id,omitempty"`
+	RuleID        string          `json:"rule_id,omitempty"`    // stable rule ID for edit/delete
+	RuleStep      string          `json:"rule_step,omitempty"`  // 输入内容、编辑、确认保存或确认删除
+	RuleExpiresAt time.Time       `json:"rule_expires_at"`      // inactivity deadline for the draft
+	RuleDraft     *ModerationRule `json:"rule_draft,omitempty"` // in-progress rule
+	RuleOrig      *ModerationRule `json:"rule_orig,omitempty"`  // rule as it was when edit/delete started
+}
+
+// GlobalDefaults holds default rules for new groups joining for the first time
+type GlobalDefaults struct {
+	Revision        uint64 `json:"revision"`
+	AdminApproval   bool   `json:"admin_approval"`
+	RevivalEnabled  bool   `json:"revival_enabled"`
+	ReminderSeconds int    `json:"reminder_seconds"`
+	SpamFilter      bool   `json:"spam_filter"`
+	ProfileReview
+	SpeechChecks        SpeechContent    `json:"speech_checks"`
+	WelcomeEnabled      bool             `json:"welcome_enabled"`
+	WelcomeText         string           `json:"welcome_text"`
+	VerifyEnabled       bool             `json:"verify_enabled"`
+	VerifyType          string           `json:"verify_type"`
+	VerifyTimeoutSec    int              `json:"verify_timeout_sec"`
+	VerifyFailAction    string           `json:"verify_fail_action"`
+	QAQuestion          string           `json:"qa_question"`
+	QAAnswers           []string         `json:"qa_answers"`
+	KeywordEnabled      bool             `json:"keyword_enabled"`
+	Keywords            []string         `json:"keywords"`
+	AdEnabled           bool             `json:"ad_enabled"`
+	RateLimit           RateLimit        `json:"rate_limit"`
+	NicknameEnabled     bool             `json:"nickname_enabled"`
+	BioEnabled          bool             `json:"bio_enabled"`
+	RequireAvatar       bool             `json:"require_avatar"`
+	RequireUsername     bool             `json:"require_username"`
+	MessageCheckEnabled bool             `json:"message_check_enabled"`
+	ModerationRules     []ModerationRule `json:"moderation_rules"`
+	// Penalties and JoinRequestScreening are copied into a group the first time
+	// it is seen, like the other defaults, and never back-filled afterwards.
+	Penalties            map[string]Penalty   `json:"penalties"`
+	JoinRequestScreening JoinRequestScreening `json:"join_request_screening"`
+}
+
+// JEVConfig holds JEV endpoint configuration
+type JEVConfig struct {
+	BaseURL    string `json:"base_url"`
+	Key        string `json:"key"` // Stored, never sent back to client
+	Model      string `json:"model"`
+	Timeout    int    `json:"timeout_ms"`
+	Configured bool   `json:"configured"` // True when BaseURL and Key are set
 }
 
 func IsGroupType(t string) bool { return t == "group" || t == "supergroup" }

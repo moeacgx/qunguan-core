@@ -2,11 +2,14 @@ package config
 
 import (
 	"fmt"
+	"log/slog"
 	"net/url"
 	"os"
 	"strconv"
 	"strings"
 	"time"
+
+	"qunguan/internal/jev"
 )
 
 type Fixture struct {
@@ -25,6 +28,7 @@ type Config struct {
 	DataFile      string
 	OwnerID       int64
 	PublicBase    string
+	MiniBase      string
 	LocalFixture  bool
 	SimSignURL    string
 	SimSignSecret string
@@ -37,12 +41,13 @@ func Load() (Config, error) {
 		APIBase:       strings.TrimRight(os.Getenv("QG_BOT_API_BASE"), "/"),
 		JEVBase:       strings.TrimRight(os.Getenv("QG_JEV_BASE"), "/"),
 		JEVKey:        os.Getenv("QG_JEV_KEY"),
-		JEVModel:      env("QG_JEV_MODEL", "jev-guard"),
-		JEVTimeout:    1500 * time.Millisecond,
+		JEVModel:      env("QG_JEV_MODEL", jev.DefaultModel),
+		JEVTimeout:    jev.DefaultTimeoutMS * time.Millisecond,
 		HTTPAddr:      env("QG_HTTP_ADDR", "127.0.0.1:18110"),
 		DataFile:      env("QG_DATA_FILE", "data/state.json"),
 		OwnerID:       0,
 		PublicBase:    strings.TrimRight(os.Getenv("QG_PUBLIC_BASE"), "/"),
+		MiniBase:      strings.TrimSpace(os.Getenv("QG_MINI_BASE")),
 		LocalFixture:  os.Getenv("QG_LOCAL_FIXTURE") == "1",
 		SimSignURL:    os.Getenv("QG_SIM_SIGN_URL"),
 		SimSignSecret: os.Getenv("QG_SIM_SIGN_SECRET"),
@@ -54,8 +59,9 @@ func Load() (Config, error) {
 		}
 		cfg.OwnerID = id
 	}
+	// Allow startup without token (will be set via web UI)
 	if cfg.Token == "" {
-		return cfg, fmt.Errorf("缺少 QG_BOT_TOKEN")
+		slog.Warn("QG_BOT_TOKEN 未设置，Bot 功能将在设置 Token 后可用")
 	}
 	if cfg.APIBase == "" {
 		return cfg, fmt.Errorf("QG_BOT_API_BASE is required")
