@@ -107,7 +107,7 @@ func renderMemberStatistics(head, id string, st model.Settings) (string, *tg.Inl
 	prefix := "mc:" + id + ":toggle:"
 	suffix := ":" + boolBit(st.MemberStatisticsEnabled)
 	return body, keyboard(switchRow(id, "状态", st.MemberStatisticsEnabled, prefix+"1"+suffix, prefix+"0"+suffix),
-		memberPeriods(id, 0), row(btn("🔙 返回", "home:"+id)))
+		memberPeriods(id, 0), row(btn("🔙 返回", "nav:"+id+":members")))
 }
 
 func memberPeriods(id string, days int) []tg.InlineButton {
@@ -134,7 +134,7 @@ func (s *Service) cbMemberStatistics(ctx context.Context, q *tg.CallbackQuery, p
 		if _, err := s.PatchSettings(ctx, q.From.ID, chatID, SettingsPatch{MemberStatisticsEnabled: &value, ExpectedMemberStatisticsEnabled: &expected}); err != nil {
 			return err
 		}
-		return s.showScreen(ctx, q.From.ID, privateID, mid, chatID, "members")
+		return s.showScreen(ctx, q.From.ID, privateID, mid, chatID, "member-stats")
 	}
 	if p[1] != "view" {
 		return bad("人数统计按钮无效")
@@ -158,7 +158,7 @@ func (s *Service) cbMemberStatistics(ctx context.Context, q *tg.CallbackQuery, p
 			}
 		}
 	}
-	s.present(ctx, q.From.ID, privateID, mid, body, keyboard(memberPeriods(p[0], days), row(btn("🔙 返回", "nav:"+p[0]+":members"))), chatID)
+	s.present(ctx, q.From.ID, privateID, mid, body, keyboard(memberPeriods(p[0], days), row(btn("🔙 返回", "nav:"+p[0]+":member-stats"))), chatID)
 	return nil
 }
 

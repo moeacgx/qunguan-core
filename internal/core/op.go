@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"qunguan/internal/config"
+	"qunguan/internal/deleted"
 	"qunguan/internal/jev"
 	"qunguan/internal/owner"
 	"qunguan/internal/store"
@@ -52,6 +53,11 @@ func rulesConflict() error {
 }
 
 type Service struct {
+	cloneMu        sync.Mutex
+	cloneDrafts    map[cloneOwner]*cloneDraft
+	deletedReader  *deleted.Reader
+	reviewMu       sync.Mutex
+	memberReviews  map[string]memberReview
 	securityMu     sync.Mutex
 	challenges     map[string]platformChallenge
 	factorAttempts map[string]factorAttempt
@@ -112,16 +118,18 @@ type Service struct {
 }
 
 type Options struct {
-	Token         string
-	OwnerID       int64
-	PublicBase    string
-	MiniBase      string
-	LocalFixture  bool
-	SimSignURL    string
-	SimSignSecret string
-	Fixtures      []config.Fixture
-	APIBase       string          // For token validation
-	AppContext    context.Context // Application lifecycle context
+	TelegramAPIID   int
+	TelegramAPIHash string
+	Token           string
+	OwnerID         int64
+	PublicBase      string
+	MiniBase        string
+	LocalFixture    bool
+	SimSignURL      string
+	SimSignSecret   string
+	Fixtures        []config.Fixture
+	APIBase         string          // For token validation
+	AppContext      context.Context // Application lifecycle context
 
 	TurnstileMasterKey string
 }
@@ -207,7 +215,9 @@ func newWithBot(st *store.Store, api tg.API, judge jev.Judge, me tg.User, opt Op
 	}
 
 	svc := &Service{
-		store: st, tg: api, jev: judge, owner: opt.OwnerID, bot: me,
+		deletedReader: deleted.New(opt.TelegramAPIID, opt.TelegramAPIHash),
+		memberReviews: make(map[string]memberReview),
+		store:         st, tg: api, jev: judge, owner: opt.OwnerID, bot: me,
 		publicBase: opt.PublicBase, miniBase: opt.MiniBase, token: opt.Token, localFixture: opt.LocalFixture,
 		turnstile:  newTurnstile(opt.TurnstileMasterKey),
 		simSignURL: opt.SimSignURL, simSignSecret: opt.SimSignSecret, fixtures: opt.Fixtures,

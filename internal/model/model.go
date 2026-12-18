@@ -277,6 +277,7 @@ type MuteLock struct {
 const MaxRevivalTries = 3
 
 type Verification struct {
+	VerifyGames   []string                `json:"verify_games,omitempty"`
 	PrivateOnly   bool                    `json:"private_only,omitempty"`
 	VerifyOptions []string                `json:"verify_options,omitempty"`
 	VerifyBot     int64                   `json:"verify_bot,omitempty"`

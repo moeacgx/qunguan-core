@@ -35,7 +35,7 @@ func renderNewMemberRestriction(head, id string, value model.NewMemberRestrictio
 			btn(checkboxLabel(!value.Enabled, "关闭"), prefix+"off"+suffix),
 		),
 		row(btn("⚙️ 设置禁言时长", prefix+"edit"+suffix)),
-		row(btn("🏠 返回首页", "home:"+id)),
+		row(btn("🔙 返回成员管理", "nav:"+id+":members")),
 	)
 }
 

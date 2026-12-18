@@ -70,10 +70,6 @@ func (s *Service) cbPenalty(ctx context.Context, q *tg.CallbackQuery, privateID 
 	if err := s.policyTarget(q, privateID, mid, chatID); err != nil {
 		return err
 	}
-	quick := strings.HasPrefix(q.Data, "vp:")
-	if quick && (kind != model.PenaltyVerifyFailure || (f[2] != "m10" && f[2] != "k")) {
-		return bad("按钮无效")
-	}
 	if f[2] == "v" {
 		return s.drawPenaltyKind(ctx, q.From.ID, privateID, mid, chatID, kind)
 	}
@@ -89,12 +85,7 @@ func (s *Service) cbPenalty(ctx context.Context, q *tg.CallbackQuery, privateID 
 		Penalties:         map[string]*model.Penalty{kind: next},
 		ExpectedPenalties: map[string]*model.Penalty{kind: want},
 	})
-	var redrawErr error
-	if quick {
-		redrawErr = s.showScreen(ctx, q.From.ID, privateID, mid, chatID, "verify")
-	} else {
-		redrawErr = s.drawPenaltyKind(ctx, q.From.ID, privateID, mid, chatID, kind)
-	}
+	redrawErr := s.drawPenaltyKind(ctx, q.From.ID, privateID, mid, chatID, kind)
 	if werr != nil {
 		return werr
 	}

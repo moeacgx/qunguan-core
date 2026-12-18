@@ -153,7 +153,7 @@ func (s *Service) ruleMenu(uid, chatID int64, screen, args string, st model.Sett
 		}
 		if screen == "penalties" {
 			if args != "" {
-				if !validRuleChoice(args, "speech", "verify", "legacy") {
+				if !validRuleChoice(args, "speech", "profile", "legacy") {
 					return bad("处罚按钮无效")
 				}
 				p.PenaltyOrigin = args
@@ -166,7 +166,7 @@ func (s *Service) ruleMenu(uid, chatID int64, screen, args string, st model.Sett
 		view = p.RuleList
 		if args != "" {
 			f := strings.Split(args, ":")
-			if len(f) != 3 || !validRuleChoice(f[0], "home", "speech", "joinreq", "verify") || !validRuleChoice(f[1], "all", "message", "nickname", "bio") {
+			if len(f) != 3 || !validRuleChoice(f[0], "home", "speech", "joinreq", "profile") || !validRuleChoice(f[1], "all", "message", "nickname", "bio") {
 				return bad("规则按钮无效")
 			}
 			page, err := strconv.Atoi(f[2])

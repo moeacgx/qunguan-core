@@ -62,3 +62,35 @@ func (s *Store) RemoveMessageDeletion(task model.MessageDeletion) error {
 	}
 	return nil
 }
+
+// SavePrivatePrompt 同时保存私聊题目和群提醒清理任务。
+func (s *Store) SavePrivatePrompt(expected model.Verification, messageID int, now time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v := s.st.Verify[expected.ID]
+	if v == nil || !SameVerification(*v, expected) || !v.RecheckAt.IsZero() || v.Status != "pending" || v.RecoveryBlocked || !now.Before(v.ExpiresAt) || messageID <= 0 {
+		return fmt.Errorf("私聊验证已失效")
+	}
+	previous := v.PrivateMessageID
+	task := model.MessageDeletion{ChatID: v.ChatID, MessageID: v.MessageID, DueAt: now}
+	if previous > 0 {
+		if previous == messageID {
+			return nil
+		}
+		task.ChatID, task.MessageID = v.UserID, previous
+	}
+	key := deletionKey(task.ChatID, task.MessageID)
+	old, exists := s.st.MessageDeletions[key]
+	v.PrivateMessageID = messageID
+	s.st.MessageDeletions[key] = task
+	if err := s.persist(); err != nil {
+		v.PrivateMessageID = previous
+		if exists {
+			s.st.MessageDeletions[key] = old
+		} else {
+			delete(s.st.MessageDeletions, key)
+		}
+		return err
+	}
+	return nil
+}

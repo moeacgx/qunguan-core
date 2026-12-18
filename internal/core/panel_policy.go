@@ -162,20 +162,15 @@ func penaltyButton(id, kind string) tg.InlineButton {
 	return btn("⚖️ 设置处罚", "pa:"+id+":"+kind+":v:v")
 }
 
-func verifyPenaltyRow(id string, st model.Settings) []tg.InlineButton {
-	kind := model.PenaltyVerifyFailure
-	current := penaltyCode(penaltyOf(st, kind))
-	prefix := "vp:" + id + ":" + kind + ":"
-	mute := btn("禁言10分钟", prefix+"m10:"+current)
-	if strings.HasPrefix(current, "m") || current == "n" && st.VerifyFailAction == "restrict" {
-		mute = btn("✅ 禁言", "pa:"+id+":"+kind+":v:v")
+func kicksAfterVerification(st model.Settings) bool {
+	if p := penaltyOf(st, model.PenaltyVerifyFailure); p != nil {
+		return p.Action == model.PenaltyKick
 	}
-	kick := current == "k" || current == "n" && st.VerifyFailAction != "restrict"
-	kickButton := btn(mark(kick, "踢出"), prefix+"k:"+current)
-	if kick {
-		kickButton.CallbackData = "label:" + id
-	}
-	return row(rowLabel(id, "超时处理"), mute, kickButton)
+	return st.VerifyFailAction != "restrict"
+}
+
+func verifyPenaltyButton(id string) tg.InlineButton {
+	return btn("⏱ 超时处理", "pa:"+id+":"+model.PenaltyVerifyFailure+":v:v")
 }
 
 func renderPenaltyKind(head, id, kind string, st model.Settings) (string, *tg.InlineKeyboard) {
@@ -185,8 +180,11 @@ func renderPenaltyKind(head, id, kind string, st model.Settings) (string, *tg.In
 		return btn(mark(exp == code, label), "pa:"+id+":"+kind+":"+code+":"+exp)
 	}
 	text := head + "\n\n选择禁言时长，或直接踢出、封禁。\n\n<b>当前处罚：</b>" + penaltyText(cur)
-	if kind == model.PenaltyVerifyFailure && cur == nil {
-		text += "\n<b>超时处理：</b>" + verifyPenaltyText(st)
+	if kind == model.PenaltyVerifyFailure {
+		text = head + "\n\n超时或答错次数用尽时执行。\n<b>当前处理：</b>" + verifyPenaltyText(st)
+		if st.RevivalEnabled && kicksAfterVerification(st) {
+			text += "\n⚠️ 踢出后可重新加入，不触发复活。"
+		}
 	}
 	kb := keyboard(
 		row(rowLabel(id, "禁言"), mk("10分", "m10"), mk("30分", "m30"), mk("1小时", "m60"), mk("1天", "m1440")),

@@ -70,6 +70,9 @@ func New(svc *core.Service, local bool, owner int64) http.Handler {
 	mux.HandleFunc("GET /api/chats/{id}/audits", s.audits)
 	mux.HandleFunc("GET /api/chats/{id}/statistics", s.statistics)
 	mux.HandleFunc("GET /api/chats/{id}/member-statistics", s.memberStatistics)
+	mux.HandleFunc("POST /api/chats/{id}/clone", s.cloneSettings)
+	mux.HandleFunc("POST /api/chats/{id}/deleted-members/scan", s.scanDeletedMembers)
+	mux.HandleFunc("POST /api/chats/{id}/deleted-members/remove", s.removeDeletedMember)
 	sub, err := fs.Sub(dist, "dist")
 	if err != nil {
 		panic(err)

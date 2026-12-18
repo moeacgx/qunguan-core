@@ -173,7 +173,7 @@ func (s *Service) showScreen(ctx context.Context, userID, privateChat int64, mes
 	screen, args, _ := strings.Cut(screen, ":")
 	if screen == "penalty-back" {
 		p, _ := s.store.Panel(userID)
-		if p.SelectedChat != chatID || !validRuleChoice(p.PenaltyOrigin, "speech", "verify", "legacy") {
+		if p.SelectedChat != chatID || !validRuleChoice(p.PenaltyOrigin, "speech", "profile", "legacy") {
 			return bad("该按钮已失效，请重新打开群设置")
 		}
 		screen = p.PenaltyOrigin
@@ -187,8 +187,11 @@ func (s *Service) showScreen(ctx context.Context, userID, privateChat int64, mes
 	if acc.Chat.IsChannel() && groupOnly(screen) {
 		return denied("频道没有这项群功能")
 	}
+	if acc.Chat.Type != "supergroup" && (screen == "revival" || screen == "joinreq" || screen == "reviews") {
+		return denied("这项功能仅适用于超级群")
+	}
 	settings := s.store.Settings(chatID)
-	if screen == "verify" {
+	if screen == "verify" || screen == "quiz" {
 		settings = s.publicSettings(settings)
 	}
 	version := settings.UpdatedAt
@@ -216,10 +219,16 @@ func (s *Service) showScreen(ctx context.Context, userID, privateChat int64, mes
 			kb.InlineKeyboard = append(kb.InlineKeyboard, row(s.miniButton(chatID)))
 		}
 	}
-	if screen == "verify" && acc.Chat.Type == "supergroup" && s.store.Policy().PauseRevival {
-		text += "\n平台已暂停小游戏复活。"
-	} else if screen == "verify" && settings.RevivalEnabled && s.revivalURL() == "" {
-		text += "\n请先为小程序配置 HTTPS 入口。"
+	if (screen == "verify" || screen == "revival") && settings.RevivalEnabled && acc.Chat.Type == "supergroup" {
+		if s.store.Policy().PauseRevival {
+			text += "\n平台已暂停小游戏复活。"
+		} else if s.revivalURL() == "" {
+			text += "\n请先为小程序配置 HTTPS 入口。"
+		} else if !settings.VerifyEnabled {
+			text += "\n答题验证已关，当前不会产生新的复活资格。"
+		} else if kicksAfterVerification(settings) {
+			text += "\n⚠️ 踢出后可重新加入，不触发复活。"
+		}
 	}
 	text += s.modelSummary(settings, screen)
 	if acc.ReadOnly {
@@ -234,7 +243,7 @@ func (s *Service) showScreen(ctx context.Context, userID, privateChat int64, mes
 
 func groupOnly(screen string) bool {
 	switch screen {
-	case "system-cleanup", "schedule", "reply", "lottery", "verify", "welcome", "speech", "rate-limit", "rules", "legacy", "penalties", "joinreq", "reviews", "control", "statistics", "members", "night", "spam-penalty", "new-member":
+	case "system-cleanup", "schedule", "reply", "lottery", "verify", "profile", "quiz", "revival", "welcome", "speech", "rate-limit", "rules", "legacy", "penalties", "joinreq", "reviews", "control", "statistics", "members", "member-stats", "night", "spam-penalty", "new-member":
 		return true
 	default:
 		return false
@@ -246,16 +255,17 @@ var panelScreens = map[string]string{
 	"system-cleanup": "🧹 群系统消息",
 	"schedule":       "⏰ 定时消息", "reply": "💬 自动回复", "lottery": "🎁 抽奖",
 	"home": "", "verify": "🤖 进群验证", "welcome": "🎉 进群欢迎",
+	"profile": "👤 资料检查", "quiz": "🧩 答题验证", "revival": "🎮 小游戏复活",
 	"keyword": "🔇 违禁词", "rules": "🔇 违禁词规则",
 	"speech": "🔦 发言检查", "rate-limit": "⏱ 发言限速", "joinreq": "📨 入群申请审核", "reviews": "📋 最近审核记录",
-	"statistics": "📊 群组统计", "members": "📈 人数统计", "control": "⚙️ 控制权限",
+	"statistics": "📊 群组统计", "members": "👥 成员管理", "member-stats": "📈 人数统计", "control": "⚙️ 控制权限",
 	"night": "🌙 夜间模式", "spam": "📨 反垃圾", "spam-penalty": "🚷 反垃圾惩罚", "new-member": "🔒 新成员限制",
 	"legacy": "📁 词表与处罚", "penalties": "⚖️ 本群处罚",
 }
 
 func (s *Service) renderScreen(acc Access, screen string, st model.Settings) (string, *tg.InlineKeyboard) {
 	if screen == "home" {
-		return panelHome(acc)
+		return panelHome(acc, controlAllowed(acc.Member, st.ControlAccess))
 	}
 	head := "<b>" + panelScreens[screen] + "</b>"
 	id := itoa(acc.Chat.ID)
@@ -270,6 +280,17 @@ func (s *Service) renderScreen(acc Access, screen string, st model.Settings) (st
 	case "statistics":
 		return s.renderStatistics(head, id, st)
 	case "members":
+		rows := [][]tg.InlineButton{row(btn("📈 人数统计", "nav:"+id+":member-stats"))}
+		if acc.Chat.Type == "supergroup" {
+			rows = append(rows, row(btn("🔒 新成员限制", "nav:"+id+":new-member")))
+		}
+		if address := s.MiniAppURL(); address != "" {
+			rows = append(rows, row(tg.InlineButton{Text: "🧹 清理死号", WebApp: &tg.WebAppInfo{URL: address + "?chat=" + id + "&tool=deleted-members"}}))
+		} else {
+			head += "\n清理死号需要先配置小程序 HTTPS 地址。"
+		}
+		return head, keyboard(append(rows, row(btn("🔙 返回", "home:"+id)))...)
+	case "member-stats":
 		return renderMemberStatistics(head, id, st)
 	case "spam", "spam-penalty":
 		if acc.Chat.IsChannel() {
@@ -283,6 +304,17 @@ func (s *Service) renderScreen(acc Access, screen string, st model.Settings) (st
 		return renderNight(head, id, st)
 	case "verify":
 		return renderVerify(head, id, st, acc.Chat.Type == "supergroup", back)
+	case "profile":
+		return head + "\n\n入群后检查昵称和个人简介。", keyboard(
+			modeRow(id, "昵称", profileMode(st.NicknameEnabled, st.NicknameDirectOnly), "tg:"+id+":nick:", ""),
+			modeRow(id, "简介", profileMode(st.BioEnabled, st.BioDirectOnly), "tg:"+id+":bio:", ""),
+			row(rulesButton(id, "profile"), penaltiesButton(id, "profile")),
+			row(verifyBack(id)),
+		)
+	case "quiz":
+		return renderQuiz(head, id, st, acc.Chat.Type == "supergroup")
+	case "revival":
+		return s.renderRevival(head, id, st)
 	case "welcome":
 		body := menuBody(head, "新成员进群后，自动发送欢迎消息。", st.WelcomeEnabled)
 		body += "\n\n<b>消息预览</b>\n" + esc(clip(st.WelcomeText, 120))
@@ -301,71 +333,119 @@ func (s *Service) renderScreen(acc Access, screen string, st model.Settings) (st
 	case "legacy":
 		return renderLegacy(head, id, st)
 	case "joinreq":
-		return renderJoinReqScreen(head, id, st, btn("🔙 返回进群验证", "nav:"+id+":verify"))
+		return renderJoinReqScreen(head, id, st, verifyBack(id))
 	case "reviews":
 		return head + s.recentJoinReviews(acc.Chat.ID), two(btn("🔄 刷新记录", "nav:"+id+":reviews"), btn("🔙 返回申请审核", "nav:"+id+":joinreq"))
 	default:
-		return panelHome(acc)
+		return panelHome(acc, controlAllowed(acc.Member, st.ControlAccess))
 	}
 }
 
+func verifyBack(id string) tg.InlineButton {
+	return btn("🔙 返回进群验证", "nav:"+id+":verify")
+}
+
+var quizModes = []struct{ key, label string }{{"math", "算术"}, {"image", "图片"}, {"grid", "网格"}, {"qa", "问答"}, {"arcade", "小游戏"}}
+
 func renderVerify(head, id string, st model.Settings, supergroup bool, back tg.InlineButton) (string, *tg.InlineKeyboard) {
-	body := head + "\n\n进群后先查资料，再私聊验证。"
-	rows := [][]tg.InlineButton{}
-	if supergroup {
-		body = head + "\n\n进群前审核申请，进群后检查资料并私聊验证。"
-		rows = append(rows, row(
-			btn("📨 入群申请审核 · "+onOff(st.JoinRequestScreening.Enabled), "nav:"+id+":joinreq"),
-			btn("📋 审核记录", "nav:"+id+":reviews"),
-		))
+	quiz := "关"
+	if st.VerifyEnabled {
+		quiz = "待设置"
+		if st.VerifyType == "turnstile" {
+			quiz = "人机验证 · " + durationText(st.VerifyTimeoutSec)
+		}
+		for _, mode := range quizModes {
+			if st.VerifyType == mode.key {
+				quiz = mode.label + " · " + durationText(st.VerifyTimeoutSec)
+			}
+		}
+		if st.AdminApproval {
+			quiz += " · 可放行"
+		}
 	}
-	body += "\n\n<b>私聊验证：</b>" + onOff(st.VerifyEnabled)
-	body += "\n<b>验证时长：</b>" + durationText(st.VerifyTimeoutSec)
-	body += "\n<b>超时处理：</b>" + verifyPenaltyText(st)
+	body := head + "\n\n<b>答题验证：</b>" + quiz + "\n<b>超时处理：</b>" + verifyPenaltyText(st)
+	profile := btn("👤 资料检查 · "+onOff(st.NicknameEnabled || st.BioEnabled), "nav:"+id+":profile")
+	first := row(profile)
+	if supergroup {
+		first = row(btn("📨 申请审核 · "+onOff(st.JoinRequestScreening.Enabled), "nav:"+id+":joinreq"), profile)
+	}
+	rows := [][]tg.InlineButton{first, row(btn("🧩 答题验证 · "+onOff(st.VerifyEnabled), "nav:"+id+":quiz"), verifyPenaltyButton(id))}
+	if supergroup {
+		label := "关"
+		if st.RevivalEnabled {
+			pool := revivalPool(st)
+			label = fmt.Sprintf("随机 %d 款", len(pool))
+			if st.RevivalMode == "choice" {
+				label = "自选"
+			}
+			if len(pool) == 1 {
+				label = arcadeNames[pool[0]]
+			}
+		}
+		rows = append(rows, row(btn("🎮 小游戏复活 · "+label, "nav:"+id+":revival")))
+	}
+	return body, keyboard(append(rows, row(back))...)
+}
+
+func renderQuiz(head, id string, st model.Settings, supergroup bool) (string, *tg.InlineKeyboard) {
+	body := head + "\n\n<b>验证时长：</b>" + durationText(st.VerifyTimeoutSec) + "\n入群后去私聊验证，发题成功即清理群内提醒。"
 	if st.VerifyType == "qa" && (trim(st.QAQuestion) == "" || len(st.QAAnswers) == 0) {
 		body += "\n\n⚠️ 请先在小程序填写问题和答案。"
 	}
-	if !supergroup {
-		body += "\n\nTurnstile 需要限制新成员发言，仅支持超级群。"
-	} else if st.VerifyType == "turnstile" && st.TurnstileStatus != nil && st.TurnstileStatus.Problem != "" {
-		body += "\n\n" + esc(st.TurnstileStatus.Problem) + "，请在群管小程序配置。"
-		if st.VerifyEnabled {
-			body += "验证已暂停计时，修复后自动复查。"
-		}
-	}
-	modes := row(rowLabel(id, "模式"))
-	for _, mode := range []struct{ key, label string }{{"math", "算术"}, {"image", "图片"}, {"grid", "网格"}, {"qa", "问答"}} {
+	var modes []tg.InlineButton
+	for _, mode := range quizModes {
 		modes = append(modes, btn(mark(st.VerifyType == mode.key, mode.label), "vt:"+id+":"+mode.key))
 	}
 	if supergroup {
 		modes = append(modes, btn(mark(st.VerifyType == "turnstile", "人机"), "vt:"+id+":turnstile"))
+		if st.VerifyType == "turnstile" && st.TurnstileStatus != nil && st.TurnstileStatus.Problem != "" {
+			body += "\n" + esc(st.TurnstileStatus.Problem) + "，请在小程序配置。"
+		}
 	}
 	times := row(rowLabel(id, "验证时长"))
 	for _, minutes := range []int{1, 5, 10} {
 		seconds := minutes * 60
 		times = append(times, btn(mark(st.VerifyTimeoutSec == seconds, strconv.Itoa(minutes)+"分钟"), "to:"+id+":"+strconv.Itoa(seconds)))
 	}
-	rows = append(rows,
-		modeRow(id, "昵称", profileMode(st.NicknameEnabled, st.NicknameDirectOnly), "tg:"+id+":nick:", ""),
-		modeRow(id, "个人简介", profileMode(st.BioEnabled, st.BioDirectOnly), "tg:"+id+":bio:", ""),
-		row(rulesButton(id, "verify"), penaltiesButton(id, "verify")),
-		toggleRow(id, "私聊验证", "verify", st.VerifyEnabled),
+	return body, keyboard(
+		toggleRow(id, "答题验证", "verify", st.VerifyEnabled),
 		modes,
 		times,
 		optionRow(id, "管理员放行", "approval-toggle", st.AdminApproval),
-		verifyPenaltyRow(id, st),
 		row(cleanupButton(id, "wrong", st), cleanupButton(id, "result", st)),
+		row(verifyBack(id)),
 	)
-	more := row(btn("⚖️ 更多超时处罚", "pa:"+id+":"+model.PenaltyVerifyFailure+":v:v"))
-	if supergroup {
-		rows = append(rows, optionRow(id, "小游戏复活", "revive", st.RevivalEnabled))
-		more = append(more, cleanupButton(id, "revival", st))
-	}
-	rows = append(rows, more, row(back))
-	return body, keyboard(rows...)
 }
 
-func panelHome(acc Access) (string, *tg.InlineKeyboard) {
+func (s *Service) renderRevival(head, id string, st model.Settings) (string, *tg.InlineKeyboard) {
+	names := []string{}
+	for _, kind := range revivalPool(st) {
+		names = append(names, arcadeNames[kind])
+	}
+	body := head + "\n\n本群游戏 · " + strings.Join(names, "、")
+	body += "\n仅解除本次验证造成的禁言。封禁需由管理员处理。每次验证失败最多挑战 3 次。"
+	if st.RevivalMode == "choice" {
+		body += "\n由成员自选游戏。"
+	} else if len(names) > 1 {
+		body += "\n随机分配，重试优先换一款。"
+	}
+	rows := [][]tg.InlineButton{optionRow(id, "小游戏复活", "revive", st.RevivalEnabled)}
+	if address := s.MiniAppURL(); address != "" {
+		rows = append(rows, row(tg.InlineButton{Text: "📱 选择与试玩", WebApp: &tg.WebAppInfo{URL: address + "?tool=verify&chat=" + id}}))
+	} else if !st.RevivalEnabled {
+		if s.store.Policy().PauseRevival {
+			body += "\n平台已暂停小游戏复活。"
+		} else {
+			body += "\n请先为小程序配置 HTTPS 入口。"
+		}
+	}
+	if st.RevivalEnabled && kicksAfterVerification(st) {
+		rows = append(rows, row(verifyPenaltyButton(id)))
+	}
+	return body, keyboard(append(rows, row(cleanupButton(id, "revival", st)), row(verifyBack(id)))...)
+}
+
+func panelHome(acc Access, canClone bool) (string, *tg.InlineKeyboard) {
 	id := itoa(acc.Chat.ID)
 	title := strings.Join(strings.Fields(acc.Chat.Title), " ")
 	if title == "" {
@@ -399,8 +479,8 @@ func panelHome(acc Access) (string, *tg.InlineKeyboard) {
 		rulesButton(id, "home"),
 		btn(panelScreens["lottery"], "nav:"+id+":lottery"),
 	}
-	if acc.Chat.Type == "supergroup" {
-		items = append(items, btn(panelScreens["new-member"], "nav:"+id+":new-member"))
+	if canClone && !acc.ReadOnly && acc.Bot.IsManager() && acc.Member.IsManager() {
+		items = append(items, btn("📋 克隆配置", "cl:"+id+":open"))
 	}
 	return text, two(append(items, btn("🔃 切换群", "list"))...)
 }

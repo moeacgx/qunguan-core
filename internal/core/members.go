@@ -217,7 +217,7 @@ func (s *Service) onJoinAt(ctx context.Context, chat tg.Chat, user tg.User, join
 		s.applyNewMemberRestriction(ctx, stored.ID, user.ID, joined, *st.NewMemberRestriction)
 	}
 	if st.VerifyEnabled && !(st.AdminApproval && skipQuiz) {
-		s.startVerify(ctx, stored, user, st)
+		s.startVerify(ctx, stored, user, st, time.Unix(joined, 0))
 		return
 	}
 	s.sendWelcome(ctx, stored, user, st)

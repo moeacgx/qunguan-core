@@ -29,7 +29,7 @@ type challenge struct {
 }
 
 // 已启用的验证遇到配置故障时保留验证锁，暂停计时，待配置修复后重新发送入口。
-func (s *Service) startVerify(ctx context.Context, chat model.Chat, user tg.User, st model.Settings) {
+func (s *Service) startVerify(ctx context.Context, chat model.Chat, user tg.User, st model.Settings, joined time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !chat.IsGroup() {
@@ -48,6 +48,11 @@ func (s *Service) startVerify(ctx context.Context, chat model.Chat, user tg.User
 	}
 	if st.VerifyTimeoutSec < 1 {
 		st.VerifyTimeoutSec = 60
+	}
+	deadline := joined.Add(time.Duration(st.VerifyTimeoutSec) * time.Second)
+	if !time.Now().Before(deadline) {
+		manual("入群事件延迟，验证期限已过，请管理员核对。")
+		return
 	}
 	identity := s.botIdentity()
 	bot, err := s.tg.GetChatMember(ctx, chat.ID, identity.ID)
@@ -116,7 +121,9 @@ func (s *Service) startVerify(ctx context.Context, chat model.Chat, user tg.User
 	if problem != "" {
 		v.RecheckAt = time.Now().Add(15 * time.Second)
 	} else {
-		msg, sendErr := s.sendVerifyEntry(ctx, v, user, st)
+		entry := v
+		entry.TimeoutSec = max(1, int(time.Until(deadline).Seconds()))
+		msg, sendErr := s.sendVerifyEntry(ctx, entry, user, st)
 		if sendErr != nil || msg.MessageID <= 0 {
 			if v.Type != "turnstile" {
 				s.rollbackVerify(ctx, chat.ID, user.ID, snap, until)
@@ -127,7 +134,13 @@ func (s *Service) startVerify(ctx context.Context, chat model.Chat, user tg.User
 			v.RecheckAt = time.Now().Add(15 * time.Second)
 		} else {
 			v.MessageID = msg.MessageID
-			v.ExpiresAt = time.Now().Add(time.Duration(v.TimeoutSec) * time.Second)
+			// 入口送达时已经超时，先暂停并交给复查流程重新发题，避免误处罚。
+			if !time.Now().Before(deadline) {
+				problem = "验证入口发送延迟，等待重新计时。"
+				v.RecheckAt = time.Now().Add(15 * time.Second)
+			} else {
+				v.ExpiresAt = deadline
+			}
 		}
 	}
 	if err := s.store.PutVerify(v); err != nil {
@@ -206,6 +219,8 @@ func (s *Service) buildChallenge(st model.Settings) (challenge, error) {
 			prompt: st.QAQuestion,
 			answer: strings.Join(st.QAAnswers, "\n"),
 		}, nil
+	case "arcade":
+		return challenge{prompt: "请在私聊里完成小游戏。"}, nil
 	case "turnstile":
 		return challenge{prompt: "请打开小程序完成 Cloudflare 人机验证。"}, nil
 	default:
@@ -359,7 +374,7 @@ func (s *Service) activeVerify(actor int64, id string) (model.Verification, erro
 }
 
 func (s *Service) submitVerifyAnswer(ctx context.Context, v model.Verification, text string) error {
-	if v.Type == "turnstile" {
+	if v.Type == "turnstile" || v.Type == "arcade" {
 		return bad("请通过私聊小程序完成人机验证。")
 	}
 	if !time.Now().Before(v.ExpiresAt) {

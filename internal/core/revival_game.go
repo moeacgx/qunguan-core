@@ -18,6 +18,7 @@ const (
 	arcadeCountdown = 1450 * time.Millisecond
 )
 
+var arcadeNames = map[string]string{gameRace: "落日飞驰", gameFlight: "云海穿梭", gameOrbit: "星环对拍"}
 var arcadeKinds = []string{gameRace, gameFlight, gameOrbit}
 
 // 旧群没有选择记录，默认在全部已支持的游戏中分配。
@@ -57,7 +58,10 @@ func drawRevivalGame(st model.Settings, v model.Verification, choice string) str
 		}
 		return ""
 	}
-	history := v.RecoveryGames[:v.RecoveryTries]
+	return drawGame(pool, v.RecoveryGames[:v.RecoveryTries])
+}
+
+func drawGame(pool, history []string) string {
 	var candidates []string
 	for _, kind := range pool {
 		if !slices.Contains(history, kind) {
@@ -82,13 +86,14 @@ type arcadeStep struct {
 }
 
 type revivalGame struct {
-	owner        int64
-	verification string
-	started      time.Time
-	deadline     time.Time
-	kind         string
-	steps        []arcadeStep
-	state        arcadeState
+	joinVerification bool
+	owner            int64
+	verification     string
+	started          time.Time
+	deadline         time.Time
+	kind             string
+	steps            []arcadeStep
+	state            arcadeState
 }
 
 func newArcadeSteps(kind string) []arcadeStep {

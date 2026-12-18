@@ -74,6 +74,7 @@ func main() {
 			TurnstileMasterKey: cfg.TurnstileMasterKey,
 			LocalFixture:       cfg.LocalFixture, SimSignURL: cfg.SimSignURL, SimSignSecret: cfg.SimSignSecret,
 			Fixtures: cfg.Fixtures, APIBase: cfg.APIBase, AppContext: ctx,
+			TelegramAPIID: cfg.TelegramAPIID, TelegramAPIHash: cfg.TelegramAPIHash,
 		})
 		if svcErr != nil {
 			category, status := tg.ClassifyError(svcErr)
@@ -89,6 +90,7 @@ func main() {
 			TurnstileMasterKey: cfg.TurnstileMasterKey,
 			LocalFixture:       cfg.LocalFixture, SimSignURL: cfg.SimSignURL, SimSignSecret: cfg.SimSignSecret,
 			Fixtures: cfg.Fixtures, APIBase: cfg.APIBase, AppContext: ctx,
+			TelegramAPIID: cfg.TelegramAPIID, TelegramAPIHash: cfg.TelegramAPIHash,
 		})
 		if svcErr != nil {
 			slog.Error("startup failed", "phase", "init")

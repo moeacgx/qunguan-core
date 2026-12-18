@@ -23,7 +23,7 @@ var cleanupNames = map[string]string{
 // 预设时长、自定义秒数和返回按钮均回到这条提醒所属的功能。
 var reminderScreens = map[string]string{
 	"speech": "speech", "rate": "rate-limit", "spam": "spam", "rules": "rules",
-	"welcome": "welcome", "wrong": "verify", "result": "verify", "revival": "verify",
+	"welcome": "welcome", "wrong": "quiz", "result": "quiz", "revival": "revival",
 	"admin": "control", "approval": "joinreq", "night": "night",
 }
 
@@ -174,13 +174,15 @@ func (s *Service) cbCleanup(ctx context.Context, q *tg.CallbackQuery, privateID 
 		return bad("请重新打开设置")
 	}
 	on := val == "1"
-	screen := "verify"
+	var screen string
 	var patch SettingsPatch
 	switch key {
 	case "approval-toggle":
 		patch.AdminApproval = &on
+		screen = "quiz"
 	case "revive":
 		patch.RevivalEnabled = &on
+		screen = "revival"
 	default:
 		if systemField(&st.Cleanup, key) == nil {
 			return bad("消息类型无效")
@@ -223,7 +225,9 @@ func (s *Service) scheduleCleanup(id int64, mid, seconds int) {
 }
 
 func (s *Service) clearVerificationPrompt(v model.Verification) {
-	s.scheduleCleanup(v.ChatID, v.MessageID, 0)
+	if !v.PrivateOnly || v.PrivateMessageID == 0 {
+		s.scheduleCleanup(v.ChatID, v.MessageID, 0)
+	}
 	if v.PrivateMessageID > 0 {
 		s.scheduleCleanup(v.UserID, v.PrivateMessageID, 0)
 	}

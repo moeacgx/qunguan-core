@@ -59,7 +59,7 @@ func (s *Service) modelSummary(st model.Settings, screen string) string {
 		enabled = speechAI
 	case "joinreq":
 		enabled = requestAI
-	case "verify":
+	case "profile":
 		enabled = joinAI
 	case "spam":
 		enabled = st.AntiSpam.Filters["ai"] || st.AdEnabled

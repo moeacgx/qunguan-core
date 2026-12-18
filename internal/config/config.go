@@ -18,21 +18,23 @@ type Fixture struct {
 }
 
 type Config struct {
-	Token         string
-	APIBase       string
-	JEVBase       string
-	JEVKey        string
-	JEVModel      string
-	JEVTimeout    time.Duration
-	HTTPAddr      string
-	DataFile      string
-	OwnerID       int64
-	PublicBase    string
-	MiniBase      string
-	LocalFixture  bool
-	SimSignURL    string
-	SimSignSecret string
-	Fixtures      []Fixture
+	TelegramAPIID   int
+	TelegramAPIHash string
+	Token           string
+	APIBase         string
+	JEVBase         string
+	JEVKey          string
+	JEVModel        string
+	JEVTimeout      time.Duration
+	HTTPAddr        string
+	DataFile        string
+	OwnerID         int64
+	PublicBase      string
+	MiniBase        string
+	LocalFixture    bool
+	SimSignURL      string
+	SimSignSecret   string
+	Fixtures        []Fixture
 
 	TurnstileMasterKey string
 }
@@ -55,6 +57,14 @@ func Load() (Config, error) {
 		SimSignSecret: os.Getenv("QG_SIM_SIGN_SECRET"),
 
 		TurnstileMasterKey: strings.TrimSpace(os.Getenv("QG_TURNSTILE_MASTER_KEY")),
+	}
+	// 成员筛查只连接正式 Telegram，模拟模式不加载应用凭据。
+	if !cfg.LocalFixture && os.Getenv("QG_ALLOW_REAL_API") == "1" && cfg.APIBase == "https://api.telegram.org" {
+		id, err := strconv.ParseInt(strings.TrimSpace(os.Getenv("QG_TELEGRAM_API_ID")), 10, 32)
+		if err == nil && id > 0 {
+			cfg.TelegramAPIID = int(id)
+			cfg.TelegramAPIHash = strings.TrimSpace(os.Getenv("QG_TELEGRAM_API_HASH"))
+		}
 	}
 	if v := os.Getenv("QG_OWNER_ID"); v != "" {
 		id, err := strconv.ParseInt(v, 10, 64)

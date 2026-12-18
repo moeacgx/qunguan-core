@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"qunguan/internal/model"
@@ -202,16 +203,114 @@ func (s *Service) checkRecovery(ctx context.Context, id string, user int64) (mod
 	return v, nil
 }
 
+func (s *Service) verifyURL() string { return s.miniURL("/verify-game") }
+
+func (s *Service) expireGames(now time.Time) {
+	for id, game := range s.games {
+		if !now.Before(game.deadline) {
+			delete(s.games, id)
+		}
+	}
+}
+
+func (s *Service) verifyArcade(ctx context.Context, user int64, in RevivalInput) (any, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.revivalMu.Lock()
+	defer s.revivalMu.Unlock()
+	now := time.Now()
+	s.expireGames(now)
+	if in.Protocol != 2 {
+		return nil, bad("请从私聊重新打开验证小程序。")
+	}
+	switch in.Action {
+	case "verify-start":
+		v, err := s.activeVerify(user, in.ID)
+		if err != nil {
+			return nil, err
+		}
+		if v.Type != "arcade" || v.PrivateMessageID <= 0 {
+			return nil, bad("请从本次私聊验证按钮进入。")
+		}
+		seconds := int(time.Until(v.ExpiresAt).Seconds())
+		if seconds < 1 {
+			return nil, bad("验证已超时。")
+		}
+		// 重新打开小程序时替换旧局，截止时间仍为入群时确定的时间。
+		for id, game := range s.games {
+			if game.joinVerification && game.verification == v.ID {
+				if now.Sub(game.started) < 2*time.Second {
+					return nil, bad("游戏正在启动，请稍后重试。")
+				}
+				delete(s.games, id)
+			}
+		}
+		pool := revivalPool(s.store.Settings(v.ChatID))
+		kind := drawGame(pool, v.VerifyGames)
+		if _, ok := arcadeNames[kind]; !ok {
+			return nil, bad("游戏设置无效，请联系管理员。")
+		}
+		before := v
+		if len(v.VerifyGames) >= len(pool) {
+			v.VerifyGames = nil
+		}
+		v.VerifyGames = append(slices.Clone(v.VerifyGames), kind)
+		if err := s.store.ChangeCurrentVerification(before, func(current *model.Verification) error { current.VerifyGames = slices.Clone(v.VerifyGames); return nil }); err != nil {
+			return nil, bad("无法保存验证进度，请重试。")
+		}
+		game := &revivalGame{joinVerification: true, owner: user, verification: v.ID, started: time.Now(), deadline: v.ExpiresAt, kind: kind, steps: newArcadeSteps(kind), state: arcadeState{height: 211}}
+		if s.games == nil {
+			s.games = make(map[string]*revivalGame)
+		}
+		gameID := rand.Text()
+		s.games[gameID] = game
+		return map[string]any{"id": gameID, "kind": kind, "steps": game.steps[:4], "seconds": seconds}, nil
+	case "verify-abandon", "verify-checkpoint", "verify-finish":
+		game := s.games[in.ID]
+		if game == nil || !game.joinVerification || game.owner != user {
+			return nil, bad("本局已结束，请重新打开私聊验证。")
+		}
+		if in.Action == "verify-abandon" {
+			delete(s.games, in.ID)
+			return map[string]bool{"ended": true}, nil
+		}
+		v, err := s.activeVerify(user, game.verification)
+		if err != nil || v.Type != "arcade" || v.PrivateMessageID <= 0 {
+			delete(s.games, in.ID)
+			return nil, bad("验证已结束，请返回群组。")
+		}
+		checkpoint := in.Action == "verify-checkpoint"
+		if !game.advance(now, in.Frame, in.Moves, checkpoint) {
+			delete(s.games, in.ID)
+			return nil, bad("本局操作或时间校验未通过，请重新打开验证。")
+		}
+		if checkpoint {
+			return map[string]any{"steps": game.steps[4:]}, nil
+		}
+		delete(s.games, in.ID)
+		if err := s.passVerifyLocked(ctx, v); err != nil {
+			return nil, err
+		}
+		return map[string]string{"result": "验证通过，请返回群组。"}, nil
+	default:
+		return nil, bad("无效的验证操作。")
+	}
+}
+
 func (s *Service) Revival(ctx context.Context, in RevivalInput) (any, error) {
 	token := s.tokenManager.GetCurrentToken()
 	uid, ok := tglogin.MiniAppUser(token, in.InitData, time.Now())
-	if !ok || s.revivalURL() == "" {
+	isJoin := strings.HasPrefix(in.Action, "verify-")
+	if !ok || isJoin && s.verifyURL() == "" || !isJoin && s.revivalURL() == "" {
 		return nil, unauth("请从机器人私聊中重新打开小游戏。")
 	}
 	s.tokenMu.Lock()
 	defer s.tokenMu.Unlock()
 	if token != s.tokenManager.GetCurrentToken() {
 		return nil, unauth("请重新打开小游戏。")
+	}
+	if isJoin {
+		return s.verifyArcade(ctx, uid, in)
 	}
 	if in.Action == "list" {
 		return map[string]any{"groups": s.recoveryChoices(uid)}, nil
@@ -247,7 +346,7 @@ func (s *Service) Revival(ctx context.Context, in RevivalInput) (any, error) {
 			return nil, err
 		}
 		for _, g := range s.games {
-			if g.verification == v.ID {
+			if !g.joinVerification && g.verification == v.ID {
 				return nil, bad("当前挑战进行中，请在本局结束后重试。")
 			}
 		}
@@ -277,7 +376,7 @@ func (s *Service) Revival(ctx context.Context, in RevivalInput) (any, error) {
 		return map[string]any{"id": id, "kind": kind, "steps": game.steps[:4], "seconds": int(revivalLife.Seconds()), "remaining": model.MaxRevivalTries - v.RecoveryTries - 1}, nil
 	case "checkpoint", "finish", "abandon":
 		game := s.games[in.ID]
-		if game == nil || game.owner != uid {
+		if game == nil || game.joinVerification || game.owner != uid {
 			return nil, bad("本局已结束，请重新挑战。")
 		}
 		if in.Action == "abandon" {
