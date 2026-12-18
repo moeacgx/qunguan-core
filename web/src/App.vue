@@ -1,7 +1,8 @@
 <script setup>
-import { computed, onMounted, reactive, ref } from "vue";
+import { computed, defineAsyncComponent, onMounted, reactive, ref, watch } from "vue";
 
 import MiniWorkspace from "./MiniWorkspace.vue";
+import { games } from "./arcade.js";
 import "./mini.css";
 import { copyRules, rulePatch } from "./rule-baseline.js";
 import CheckRules from "./CheckRules.vue";
@@ -21,6 +22,56 @@ const config = ref({});
 const me = ref(null);
 const chats = ref([]);
 const current = ref(null);
+const ArcadeGame = defineAsyncComponent(() => import("./ArcadeGame.vue"));
+const preview = ref("");
+const secret = ref("");
+const turnstile = computed(() => current.value?.settings.turnstile_status || {});
+const canSetKeys = computed(() => !readOnly.value && current.value?.can_set_turnstile);
+const hasSecret = computed(() => turnstile.value.secret_set && form.turnstile_site_key === current.value?.settings.turnstile_site_key);
+const turnstileProblem = computed(() => {
+  if (current.value?.chat.type !== "supergroup") return "Turnstile 需要限制新成员发言，仅支持超级群。";
+  const saved = current.value.settings;
+  if (saved.turnstile_site_key === form.turnstile_site_key && !secret.value.trim() && turnstile.value.problem) {
+    return turnstile.value.problem;
+  }
+  const missing = [];
+  if (!turnstile.value.hostname) missing.push("小程序 HTTPS 域名");
+  if (!turnstile.value.master_ready) missing.push("服务端主密钥");
+  if (!form.turnstile_site_key) missing.push("Site Key");
+  if (!hasSecret.value && !secret.value.trim()) missing.push("本群 Secret");
+  if (missing.length) return `缺少${missing.join("、")}`;
+  return "";
+});
+watch(() => current.value?.chat.id, () => {
+  secret.value = "";
+  preview.value = "";
+});
+
+function selectVerification(mode) {
+  if (form.verify_type === mode) return;
+  form.verify_type = mode;
+  if (mode !== "turnstile") {
+    secret.value = "";
+    form.turnstile_site_key = current.value.settings.turnstile_site_key || "";
+  }
+}
+
+function setGameMode(mode) {
+  form.revival_mode = mode;
+  if (mode === "fixed") form.revival_games = [form.revival_games[0] || "race"];
+}
+
+function toggleGame(key) {
+  if (form.revival_mode === "fixed") {
+    form.revival_games = [key];
+    return;
+  }
+  if (form.revival_games.includes(key)) {
+    form.revival_games = form.revival_games.filter(value => value !== key);
+  } else {
+    form.revival_games.push(key);
+  }
+}
 const logs = ref([]);
 const joinReviews = computed(() => logs.value.filter(log => log.kind === "join_request"));
 const moderationLogs = computed(() => logs.value.filter(log => log.kind !== "join_request"));
@@ -61,7 +112,7 @@ const savedDraft = ref("");
 function snapshotDraft() {
   return JSON.stringify([form, penalties, joinScreening, nicknameWords.value, keywordText.value, answerText.value]);
 }
-const dirty = computed(() => !!current.value && savedDraft.value !== snapshotDraft());
+const dirty = computed(() => !!current.value && (!!secret.value.trim() || savedDraft.value !== snapshotDraft()));
 function clearFeedback() {
   error.value = "";
   notice.value = "";
@@ -243,6 +294,11 @@ function openTelegram() {
 }
 
 function fillForm(s) {
+  secret.value = "";
+  preview.value = "";
+  form.turnstile_site_key = s.turnstile_site_key || "";
+  form.revival_mode = s.revival_mode || "random";
+  form.revival_games = [...(s.revival_games || Object.keys(games))];
   form.admin_approval = !!s.admin_approval;
   form.revival_enabled = !!s.revival_enabled;
   form.welcome_enabled = !!s.welcome_enabled;
@@ -352,7 +408,22 @@ function settingsBody(page) {
   switch (page) {
     case "verify":
       toggles("admin_approval", "revival_enabled", "verify_enabled", "nickname_enabled", "bio_enabled", "nickname_direct_only", "bio_direct_only");
-      body.verify_type = form.verify_type;
+      if (form.revival_enabled && (form.revival_mode !== (original.revival_mode || "random") ||
+          JSON.stringify(form.revival_games) !== JSON.stringify(original.revival_games || Object.keys(games)))) {
+        if (!form.revival_games.length) throw new Error("请至少选择一款复活游戏。");
+        body.revival_mode = form.revival_mode;
+        body.revival_games = form.revival_games;
+      }
+      if (form.verify_type === "turnstile") {
+        if (form.turnstile_site_key !== (original.turnstile_site_key || "")) body.turnstile_site_key = form.turnstile_site_key;
+        if (secret.value.trim()) body.turnstile_secret = secret.value.trim();
+        const activating = !original.verify_enabled || original.verify_type !== "turnstile";
+        const changingKeys = Object.hasOwn(body, "turnstile_site_key") || !!body.turnstile_secret;
+        if (form.verify_enabled && (activating || changingKeys) && turnstileProblem.value) {
+          throw new Error(`${turnstileProblem.value}，请补齐配置后再保存。`);
+        }
+      }
+      if (form.verify_type !== original.verify_type) body.verify_type = form.verify_type;
       body.verify_timeout_sec = Number(form.verify_timeout_sec);
       if (form.verify_type === "qa") {
         body.qa_question = form.qa_question;
@@ -581,7 +652,7 @@ function goList() {
       <button type="button" class="btn-secondary" :disabled="loadingChats" @click="refreshChats">刷新列表</button>
     </section>
     <MiniWorkspace v-else :key="current.chat.id" :view="current" :form="form" :screening="joinScreening" :dirty="dirty"
-      :busy="chatSaving || chatLoading || acting" :read-only="readOnly" @switch="goList" @logout="logout" @discard="discard" @navigate="clearFeedback">
+      :busy="chatSaving || chatLoading || acting" :read-only="readOnly" @switch="goList" @logout="logout" @discard="discard" @navigate="clearFeedback(); preview = ''">
       <template #feedback>
         <p v-if="logoutError || chatError" class="error" role="alert">{{ logoutError || chatError }}</p>
       </template>
@@ -598,16 +669,33 @@ function goList() {
           <fieldset v-if="page === 'verify'">
             <legend>进群后 · 资料与验证</legend>
             <label><input type="checkbox" v-model="form.admin_approval" :disabled="readOnly" /> 管理员一次放行</label>
-            <label v-if="current.chat.type==='supergroup'"><input type="checkbox" v-model="form.revival_enabled" :disabled="readOnly || !current.can_set_new_member_restriction" /> 验证失败小游戏复活</label>
             <CheckModes scene="verify" :draft="form" :disabled="readOnly" />
             <JevStatus :status="current.jev" :model="form.jev_model" :enabled="joinAI">
-              进群时独立检查资料，简介缺失或模型不可用时跳过该项。答题和超时由本地处理。
+              进群时独立检查资料，简介缺失或模型不可用时跳过该项。
             </JevStatus>
             <button type="button" class="mini-rule-link" @click="go('rules')">管理违禁词规则　›</button>
-            <label><input type="checkbox" v-model="form.verify_enabled" :disabled="readOnly" /> 答题验证</label>
-            <div class="choices" role="group" aria-label="验证方式">
-              <button v-for="[mode, label] in [['math','算术题'],['image','图片'],['grid','网格'],['qa','问答']]" :key="mode" type="button" :disabled="readOnly" :aria-pressed="form.verify_type === mode" @click="form.verify_type = mode">{{ label }}</button>
+            <label><input type="checkbox" v-model="form.verify_enabled" :disabled="readOnly || (form.verify_type === 'turnstile' && !form.verify_enabled && !!turnstileProblem)" /> 入群后私聊验证</label>
+            <div class="choices verification-modes" role="group" aria-label="验证方式">
+              <button v-for="[mode, label] in [['math','算术题'],['image','图片'],['grid','网格'],['qa','问答'],['turnstile','Cloudflare Turnstile']]" :key="mode" type="button" :disabled="readOnly || (mode === 'turnstile' && current.chat.type !== 'supergroup')" :aria-pressed="form.verify_type === mode" @click="selectVerification(mode)">{{ label }}</button>
             </div>
+            <p v-if="current.chat.type !== 'supergroup'" class="hint">Turnstile 需要限制新成员发言，仅支持超级群。</p>
+            <template v-else-if="form.verify_type === 'turnstile'">
+              <p v-if="turnstile.hostname" class="hint">小组件需允许域名 {{ turnstile.hostname }}</p>
+              <label>Site Key
+                <input v-model.trim="form.turnstile_site_key" :disabled="!canSetKeys" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="本群小组件的公开密钥" />
+              </label>
+              <label>Secret · {{ hasSecret ? '已加密保存' : '待配置' }}
+                <input type="password" v-model="secret" :disabled="!canSetKeys || !turnstile.master_ready" autocomplete="new-password" :placeholder="hasSecret ? '留空保留原密钥' : '输入对应的 Secret'" />
+              </label>
+              <small v-if="!canSetKeys">需要限制成员权限才能管理密钥。</small>
+              <small v-if="current.settings.turnstile_site_key && form.turnstile_site_key !== current.settings.turnstile_site_key">更换 Site Key 会清除旧 Secret，请一并填写新密钥。</small>
+              <p v-if="turnstileProblem" class="hint" role="status">
+                {{ turnstileProblem }}。
+                <template v-if="current.settings.verify_type === 'turnstile' && current.settings.verify_enabled && turnstile.problem">验证策略已开启，故障期间暂停计时。修复后自动复查。</template>
+                <template v-else>请补齐配置后再启用。</template>
+              </p>
+              <p v-else class="hint" role="status">{{ secret.trim() ? '保存后生效，密钥仅供服务端使用。' : '密钥已配置，验证结果以 Cloudflare 返回为准。' }}</p>
+            </template>
             <label>验证时长（秒）
               <input type="number" min="1" max="900" required v-model.number="form.verify_timeout_sec" :disabled="readOnly" />
             </label>
@@ -625,6 +713,33 @@ function goList() {
             </div>
             </template>
             <ModulePenalties :modules="['verify_failure']" :draft="penalties" :baseline="chatPenaltyBaseline" :form="form" :errors="penaltyFieldErrors" :disabled="readOnly" :bot-can-restrict="current.bot_can_restrict" />
+          </fieldset>
+
+          <fieldset v-if="page === 'verify' && current.chat.type === 'supergroup'">
+            <legend>验证失败 · 小游戏复活</legend>
+            <label><input type="checkbox" v-model="form.revival_enabled" :disabled="readOnly || !current.can_set_new_member_restriction" /> 允许成员私聊 /revive 复活</label>
+            <small>每次失败最多 3 局，仅解除该次验证禁言。所有封禁、违禁词处罚和额外禁言均不可复活。</small>
+            <template v-if="form.revival_enabled">
+              <p v-if="current.revival_problem" class="hint">{{ current.revival_problem }}</p>
+              <p v-else-if="!form.verify_enabled" class="hint">入群验证已关闭，暂无新复活资格。</p>
+              <p v-else-if="(penalties.verify_failure.action || form.verify_fail_action) === 'kick'" class="hint">当前处置为踢出，成员可重新入群，无需复活。</p>
+              <p v-else-if="penalties.verify_failure.action === 'ban'" class="hint">当前处置为封禁，解封请联系管理员。</p>
+              <div class="choices" role="group" aria-label="分配方式">
+                <button v-for="[mode, label] in [['fixed','固定'],['random','随机分配'],['choice','成员自选']]" :key="mode" type="button" :disabled="readOnly || !current.can_set_new_member_restriction" :aria-pressed="form.revival_mode === mode" @click="setGameMode(mode)">{{ label }}</button>
+              </div>
+              <div class="choices" role="group" aria-label="参与复活的游戏">
+                <button v-for="(game, key) in games" :key="key" type="button" :disabled="readOnly || !current.can_set_new_member_restriction" :aria-pressed="form.revival_games.includes(key)" @click="toggleGame(key)">{{ game.name }}</button>
+              </div>
+              <small v-if="!form.revival_games.length">请至少选择一款游戏。</small>
+              <small v-else-if="form.revival_mode === 'random' && form.revival_games.length > 1">重试优先分配没玩过的游戏。</small>
+            </template>
+            <button class="mini-rule-link" type="button" :aria-expanded="!!preview" @click="preview = preview ? '' : 'race'">{{ preview ? '收起游戏库' : '试玩游戏 · 不消耗次数' }}</button>
+            <template v-if="preview">
+              <div class="choices" role="group" aria-label="选择试玩游戏">
+                <button v-for="(game, key) in games" :key="key" type="button" :aria-pressed="preview === key" @click="preview = key">{{ game.name }}</button>
+              </div>
+              <ArcadeGame :key="preview" :kind="preview" />
+            </template>
           </fieldset>
 
           <fieldset v-if="page === 'welcome'">

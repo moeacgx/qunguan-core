@@ -89,6 +89,8 @@ body { margin: 0; background: #edf1f7; color: #142232; font: 14px/1.55 Inter, 'M
 .mini-detail .hint,.mini-detail details,.mini-detail .row { margin: 9px 0; }
 .mini-detail summary { color: var(--blue); cursor: pointer; }
 .mini-root .choices { margin: 10px 0; gap: 6px; }
+.mini-root .verification-modes { flex-wrap: wrap; }
+.mini-root .verification-modes button:last-child { flex-basis: 100%; }
 .mini-root .choices button { flex: 1; font-size: 13px; padding: 8px 4px; min-width: 0; background: var(--surface); color: inherit; border: 1px solid transparent; }
 .mini-root .choices button[aria-pressed=true] { background: #e7f2ff; border-color: #318fff; color: #1263bc; }
 .mini-root .mini-rule-link { width: 100%; margin: 8px 0; }

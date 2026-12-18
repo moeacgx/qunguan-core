@@ -15,6 +15,14 @@ func (s *Service) onMyChatMember(ctx context.Context, ev *tg.ChatMemberUpdated) 
 		return
 	}
 	removed := ev.NewChatMember.Status == "left" || ev.NewChatMember.Status == "kicked"
+	if ev.Chat.Type == "supergroup" && (removed || !ev.NewChatMember.IsManager() || !ev.NewChatMember.Flags().CanRestrictMembers) {
+		s.revivalMu.Lock()
+		err := s.store.SuspendChatVerifications(ev.Chat.ID)
+		s.revivalMu.Unlock()
+		if err != nil {
+			s.modlog(ev.Chat.ID, 0, "revive", "save_failed", "机器人权限变化，旧复活资格失效标记保存失败")
+		}
+	}
 	ch := model.Chat{
 		ID: ev.Chat.ID, Type: ev.Chat.Type, Title: ev.Chat.Title, Username: ev.Chat.Username,
 		BotStatus: ev.NewChatMember.Status, BotPerms: ev.NewChatMember.Flags(), Removed: removed,
@@ -209,9 +217,8 @@ func (s *Service) onJoinAt(ctx context.Context, chat tg.Chat, user tg.User, join
 		s.applyNewMemberRestriction(ctx, stored.ID, user.ID, joined, *st.NewMemberRestriction)
 	}
 	if st.VerifyEnabled && !(st.AdminApproval && skipQuiz) {
-		if s.startVerify(ctx, stored, user, st) {
-			return
-		}
+		s.startVerify(ctx, stored, user, st)
+		return
 	}
 	s.sendWelcome(ctx, stored, user, st)
 }

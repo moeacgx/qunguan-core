@@ -47,7 +47,7 @@ func main() {
 	token := env("SIM_BOT_TOKEN", "900000001:LOCAL_SIMULATOR_TOKEN")
 	s := &sim{
 		token: token, secret: env("SIM_SIGN_SECRET", "local-sign-secret"),
-		bot:    tg.User{ID: 900000001, IsBot: true, FirstName: "群管"},
+		bot:    tg.User{ID: 900000001, IsBot: true, FirstName: "群管", Username: "qunguan_sim_bot"},
 		chats:  map[int64]*chatState{},
 		bios:   map[int64]string{},
 		nextUp: 1,
@@ -407,7 +407,10 @@ func (s *sim) restrict(payload map[string]any) {
 	defer s.mu.Unlock()
 	ch := s.ensure(chatID)
 	m := ch.Members[userID]
-	m.Status = "restricted"
+	present := true
+	m = tg.ChatMember{User: m.User, Status: "restricted", IsMember: &present, UntilDate: int64Num(payload["until_date"])}
+	permissions, _ := json.Marshal(payload["permissions"])
+	_ = json.Unmarshal(permissions, &m)
 	if m.User.ID == 0 {
 		m.User.ID = userID
 	}

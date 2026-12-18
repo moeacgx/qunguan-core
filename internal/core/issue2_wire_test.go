@@ -161,16 +161,16 @@ func TestIssue2WirePrivateWhileMuted(t *testing.T) {
 			svc, st, f := issue2Wire(t)
 			seedIssue2(t, st, f, v2G1, "supergroup", "甲群", widePerms(), kind)
 			prior := model.Permissions{CanSendMessages: true, CanInviteUsers: true}
-			joinIssue2(t, svc, f, v2G1, v2Joiner(), "restricted", prior, v2Until)
+			joinIssue2Group(t, svc, f, v2G1, v2Joiner(), "restricted", prior, v2Until)
 			m, _ := f.GetChatMember(context.Background(), v2G1, v2User)
 			if m.CanSendMessages {
 				t.Fatal("test requires a muted member")
 			}
-			prompt, ok := f.challenge(v2G1)
-			if !ok {
+			prompt := f.last(v2G1)
+			if len(prompt.buttons()) == 0 {
 				t.Fatal("no group prompt")
 			}
-			link := regexp.MustCompile(`https://t\.me/issue2_stub_bot\?start=(vf_[0-9a-f]+)`).FindStringSubmatch(prompt.text)
+			link := regexp.MustCompile(`^https://t\.me/issue2_stub_bot\?start=(vf_[0-9a-f]+)$`).FindStringSubmatch(prompt.buttons()[0].URL)
 			if len(link) != 2 {
 				t.Fatalf("missing private deep link in %q", prompt.text)
 			}
@@ -215,7 +215,11 @@ func TestIssue2WirePrivateWhileMuted(t *testing.T) {
 
 func issue2ClickAt(t *testing.T, svc *core.Service, actor, chat int64, mid int, data string) {
 	t.Helper()
-	issue2Dispatch(t, svc, tg.Update{CallbackQuery: &tg.CallbackQuery{ID: "wire-cb", From: tg.User{ID: actor}, Data: data, Message: &tg.Message{MessageID: mid, Chat: tg.Chat{ID: chat, Type: "supergroup"}}}})
+	kind := "supergroup"
+	if chat > 0 {
+		kind = "private"
+	}
+	issue2Dispatch(t, svc, tg.Update{CallbackQuery: &tg.CallbackQuery{ID: "wire-cb", From: tg.User{ID: actor}, Data: data, Message: &tg.Message{MessageID: mid, Chat: tg.Chat{ID: chat, Type: kind}}}})
 }
 
 func TestIssue2WireCallbackBindingAndExpiry(t *testing.T) {
@@ -246,20 +250,21 @@ func TestIssue2WireCallbackBindingAndExpiry(t *testing.T) {
 					t.Fatal("missing answer buttons")
 				}
 				issue2ClickAt(t, svc, v2User, v2G2, msg.id, right)
-				issue2ClickAt(t, svc, v2User, v2G1, msg.id+1, right)
-				issue2ClickAt(t, svc, v2Other, v2G1, msg.id, right)
+				issue2ClickAt(t, svc, v2User, v2User, msg.id+1, right)
+				issue2ClickAt(t, svc, v2User, v2G1, msg.id, right)
+				issue2ClickAt(t, svc, v2Other, v2Other, msg.id, right)
 				if v, ok := st.PendingVerify(v2G1, v2User); !ok || v.Attempts != 0 {
 					t.Fatalf("unbound callback changed verification %+v", v)
 				}
-				issue2ClickAt(t, svc, v2User, v2G1, msg.id, wrong)
+				issue2ClickAt(t, svc, v2User, v2User, msg.id, wrong)
 				if v, ok := st.PendingVerify(v2G1, v2User); !ok || v.Attempts != 1 {
 					t.Fatalf("wrong button %+v", v)
 				}
 				if expired {
 					expirePending(t, st, v2G1, v2User)
 				}
-				issue2ClickAt(t, svc, v2User, v2G1, msg.id, right)
-				issue2ClickAt(t, svc, v2User, v2G1, msg.id, right)
+				issue2ClickAt(t, svc, v2User, v2User, msg.id, right)
+				issue2ClickAt(t, svc, v2User, v2User, msg.id, right)
 				if expired {
 					if len(f.bans) != 0 || len(f.restricts) != 1 || f.count(v2G1, v2Welcome) != 0 {
 						t.Fatal("expired callbacks had side effects")
@@ -348,7 +353,7 @@ func TestIssue2WireNearExpiryDoesNotBecomePermanent(t *testing.T) {
 	answer := mathAnswer(t, f, v2G1)
 	for _, b := range msg.buttons() {
 		if b.Text == answer {
-			issue2ClickAt(t, svc, v2User, v2G1, msg.id, b.CallbackData)
+			issue2ClickAt(t, svc, v2User, v2User, msg.id, b.CallbackData)
 		}
 	}
 	if len(f.restricts) != 1 || f.count(v2G1, v2Welcome) != 0 {
@@ -395,7 +400,7 @@ func TestIssue2WirePreserveNewAdminRestriction(t *testing.T) {
 	answer := mathAnswer(t, f, v2G1)
 	for _, b := range msg.buttons() {
 		if b.Text == answer {
-			issue2ClickAt(t, svc, v2User, v2G1, msg.id, b.CallbackData)
+			issue2ClickAt(t, svc, v2User, v2User, msg.id, b.CallbackData)
 		}
 	}
 	if len(f.restricts) != 1 {

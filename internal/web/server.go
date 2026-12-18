@@ -37,6 +37,7 @@ func New(svc *core.Service, local bool, owner int64) http.Handler {
 	mux.HandleFunc("POST /api/owner/security", s.security)
 	mux.HandleFunc("POST /api/owner/register/{id}", s.registerKey)
 	mux.HandleFunc("POST /api/revive", s.revive)
+	mux.HandleFunc("POST /api/verify/turnstile", s.turnstile)
 	mux.HandleFunc("GET /api/auth/config", s.config)
 	mux.HandleFunc("GET /api/auth/owner-status", s.ownerStatus)
 	mux.HandleFunc("POST /api/auth/initial-setup", s.initialSetup)
@@ -458,6 +459,8 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		AdminApproval        *bool               `json:"admin_approval"`
 		RevivalEnabled       *bool               `json:"revival_enabled"`
+		RevivalMode          *string             `json:"revival_mode"`
+		RevivalGames         *[]string           `json:"revival_games"`
 		ExpectedUpdatedAt    *time.Time          `json:"expected_updated_at"`
 		NicknameDirectOnly   *bool               `json:"nickname_direct_only"`
 		BioDirectOnly        *bool               `json:"bio_direct_only"`
@@ -484,6 +487,8 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		WelcomeText                     *string                     `json:"welcome_text"`
 		VerifyEnabled                   *bool                       `json:"verify_enabled"`
 		VerifyType                      *string                     `json:"verify_type"`
+		TurnstileSiteKey                *string                     `json:"turnstile_site_key"`
+		TurnstileSecret                 *string                     `json:"turnstile_secret"`
 		VerifyTimeoutSec                *int                        `json:"verify_timeout_sec"`
 		VerifyFailAction                *string                     `json:"verify_fail_action"`
 		QAQuestion                      *string                     `json:"qa_question"`
@@ -526,6 +531,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	st, err := s.svc.PatchSettings(r.Context(), u.ID, id, core.SettingsPatch{
 		AdminApproval: body.AdminApproval, RevivalEnabled: body.RevivalEnabled,
+		RevivalMode: body.RevivalMode, RevivalGames: body.RevivalGames,
 		ExpectedUpdatedAt:  body.ExpectedUpdatedAt,
 		NicknameDirectOnly: body.NicknameDirectOnly, BioDirectOnly: body.BioDirectOnly,
 		RateLimit: body.RateLimit, ExpectedRateLimit: body.ExpectedRateLimit,
@@ -538,6 +544,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		ControlAccess: body.ControlAccess, ExpectedControlAccess: body.ExpectedControlAccess,
 		WelcomeEnabled: body.WelcomeEnabled, WelcomeText: body.WelcomeText,
 		VerifyEnabled: body.VerifyEnabled, VerifyType: body.VerifyType,
+		TurnstileSiteKey: body.TurnstileSiteKey, TurnstileSecret: body.TurnstileSecret,
 		VerifyTimeoutSec: body.VerifyTimeoutSec, VerifyFailAction: body.VerifyFailAction,
 		QAQuestion: body.QAQuestion, QAAnswers: body.QAAnswers,
 		KeywordEnabled: body.KeywordEnabled, Keywords: body.Keywords,
@@ -741,6 +748,20 @@ func getClientIP(r *http.Request) string {
 		return r.RemoteAddr
 	}
 	return host
+}
+
+func (s *Server) turnstile(w http.ResponseWriter, r *http.Request) {
+	var input core.TurnstileInput
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 24576)).Decode(&input) != nil {
+		writeErr(w, coreBad("无效的验证请求"))
+		return
+	}
+	result, err := s.svc.Turnstile(r.Context(), input)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
 }
 
 func (s *Server) revive(w http.ResponseWriter, r *http.Request) {

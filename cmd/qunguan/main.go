@@ -71,7 +71,8 @@ func main() {
 		var svcErr error
 		svc, svcErr = core.New(st, api, judge, core.Options{
 			Token: activeToken, OwnerID: cfg.OwnerID, PublicBase: cfg.PublicBase, MiniBase: cfg.MiniBase,
-			LocalFixture: cfg.LocalFixture, SimSignURL: cfg.SimSignURL, SimSignSecret: cfg.SimSignSecret,
+			TurnstileMasterKey: cfg.TurnstileMasterKey,
+			LocalFixture:       cfg.LocalFixture, SimSignURL: cfg.SimSignURL, SimSignSecret: cfg.SimSignSecret,
 			Fixtures: cfg.Fixtures, APIBase: cfg.APIBase, AppContext: ctx,
 		})
 		if svcErr != nil {
@@ -85,7 +86,8 @@ func main() {
 		var svcErr error
 		svc, svcErr = core.NewNoToken(st, api, judge, core.Options{
 			Token: "", OwnerID: cfg.OwnerID, PublicBase: cfg.PublicBase, MiniBase: cfg.MiniBase,
-			LocalFixture: cfg.LocalFixture, SimSignURL: cfg.SimSignURL, SimSignSecret: cfg.SimSignSecret,
+			TurnstileMasterKey: cfg.TurnstileMasterKey,
+			LocalFixture:       cfg.LocalFixture, SimSignURL: cfg.SimSignURL, SimSignSecret: cfg.SimSignSecret,
 			Fixtures: cfg.Fixtures, APIBase: cfg.APIBase, AppContext: ctx,
 		})
 		if svcErr != nil {

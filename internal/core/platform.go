@@ -78,7 +78,7 @@ func (s *Service) PlatformOverview() map[string]any {
 		if !c.IsGroup() && !c.IsChannel() {
 			continue
 		}
-		st := s.store.Settings(c.ID)
+		st := s.publicSettings(s.store.Settings(c.ID))
 		ai := usesModel(c, st)
 		entries = append(entries, map[string]any{
 			"id": c.ID, "title": c.Title, "type": c.Type, "removed": c.Removed, "bot_status": c.BotStatus,

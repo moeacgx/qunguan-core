@@ -20,6 +20,8 @@ type ChatView struct {
 	JEV                        JEVStatus      `json:"jev"`
 	CanSetNewMemberRestriction bool           `json:"can_set_new_member_restriction"`
 	CanScheduleNight           bool           `json:"can_schedule_night"`
+	CanSetTurnstile            bool           `json:"can_set_turnstile"`
+	RevivalProblem             string         `json:"revival_problem,omitempty"`
 	Chat                       model.Chat     `json:"chat"`
 	Settings                   model.Settings `json:"settings"`
 	ReadOnly                   bool           `json:"read_only"`
@@ -156,6 +158,12 @@ func (s *Service) ChatDetail(ctx context.Context, userID, chatID int64) (ChatVie
 
 func (s *Service) viewOf(acc Access) ChatView {
 	st := s.store.Settings(acc.Chat.ID)
+	var revivalProblem string
+	if s.store.Policy().PauseRevival {
+		revivalProblem = "平台已暂停小游戏复活。"
+	} else if s.revivalURL() == "" {
+		revivalProblem = "小游戏复活缺少小程序 HTTPS 入口。"
+	}
 	role := acc.Member.Status
 	if acc.ReadOnly {
 		role = "owner_view"
@@ -164,8 +172,10 @@ func (s *Service) viewOf(acc Access) ChatView {
 		JEV:                        s.judgmentStatus(st),
 		CanSetNewMemberRestriction: acc.Chat.Type == "supergroup" && !acc.ReadOnly && acc.Member.Flags().CanRestrictMembers && controlAllowed(acc.Member, st.ControlAccess) && acc.Bot.IsManager(),
 		CanScheduleNight:           !acc.ReadOnly && acc.Member.Flags().CanRestrictMembers,
+		CanSetTurnstile:            acc.Chat.Type == "supergroup" && !acc.ReadOnly && acc.Member.Flags().CanRestrictMembers && controlAllowed(acc.Member, st.ControlAccess) && acc.Bot.IsManager(),
+		RevivalProblem:             revivalProblem,
 		Chat:                       acc.Chat,
-		Settings:                   st,
+		Settings:                   s.publicSettings(st),
 		ReadOnly:                   acc.ReadOnly,
 		CanManage:                  !acc.ReadOnly && controlAllowed(acc.Member, st.ControlAccess) && acc.Bot.IsManager(),
 		CanControlAccess:           !acc.ReadOnly && acc.Member.Status == "creator" && acc.Bot.IsManager(),

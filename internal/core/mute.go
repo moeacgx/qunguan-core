@@ -29,7 +29,7 @@ func (s *Service) applyMemberMute(ctx context.Context, chatID, target, until int
 	if !newMember && m.Status == "restricted" && m.UntilDate > 0 {
 		if v, ok := s.store.VerificationLock(chatID, target, m.UntilDate); ok && stillOurLock(v, m) {
 			until = mergePriorMute(v, until)
-			return s.replaceVerificationMute(ctx, v, until)
+			return s.replaceVerificationMute(ctx, v, until, "")
 		}
 	}
 	previous, known := s.store.MuteLock(chatID, target)
@@ -51,6 +51,7 @@ func (s *Service) applyMemberMute(ctx context.Context, chatID, target, until int
 		return nil
 	}
 	lock.AppliedUntil = until
+	lock.VerificationID = ""
 	lock.Permanent = until == 0
 	lock.NewMember = newMember
 	// Persist before calling Telegram: a lost response must not discard the snapshot.
@@ -75,19 +76,22 @@ func (s *Service) applyMemberMute(ctx context.Context, chatID, target, until int
 	return nil
 }
 
-func (s *Service) releaseMute(ctx context.Context, chatID, target int64, configured model.Permissions) error {
+func (s *Service) releaseMute(ctx context.Context, chatID, target int64, configured model.Permissions, verificationID string) error {
 	s.muteMu.Lock()
 	defer s.muteMu.Unlock()
 	m, err := s.tg.GetChatMember(ctx, chatID, target)
 	if err != nil {
 		return denied("无法确认目标成员，未执行")
 	}
-	if m.Status == "member" {
+	if m.Status == "member" && verificationID == "" {
 		return nil
 	}
 	lock, known := s.store.MuteLock(chatID, target)
 	if !known || !ownsMute(lock, m) {
 		return bad("当前限制不是本机器人记录的禁言，不放宽")
+	}
+	if verificationID != "" && (lock.VerificationID != verificationID || lock.NewMember || lock.PriorRestricted || m.User.ID != target) {
+		return denied("验证禁言已被其他限制覆盖。")
 	}
 	chat, err := s.tg.GetChat(ctx, chatID)
 	if err != nil || chat.Permissions == nil {
@@ -123,9 +127,10 @@ func mergePriorMute(v model.Verification, until int64) int64 {
 	return max(until, v.PriorUntil)
 }
 
-func (s *Service) replaceVerificationMute(ctx context.Context, v model.Verification, until int64) error {
+func (s *Service) replaceVerificationMute(ctx context.Context, v model.Verification, until int64, sourceID string) error {
 	previous, _ := s.store.MuteLock(v.ChatID, v.UserID)
 	lock := model.MuteLock{AppliedUntil: until, Permanent: until == 0, PriorRestricted: v.PriorRestricted, PriorPerms: v.PriorPerms, PriorUntil: v.PriorUntil}
+	lock.VerificationID = sourceID
 	if v.NewMemberMuted && previous.NewMember && previous.AppliedUntil == v.PriorUntil {
 		lock.PriorPerms, lock.PriorRestricted, lock.PriorUntil = previous.PriorPerms, previous.PriorRestricted, previous.PriorUntil
 	}

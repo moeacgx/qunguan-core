@@ -33,6 +33,8 @@ type Config struct {
 	SimSignURL    string
 	SimSignSecret string
 	Fixtures      []Fixture
+
+	TurnstileMasterKey string
 }
 
 func Load() (Config, error) {
@@ -51,6 +53,8 @@ func Load() (Config, error) {
 		LocalFixture:  os.Getenv("QG_LOCAL_FIXTURE") == "1",
 		SimSignURL:    os.Getenv("QG_SIM_SIGN_URL"),
 		SimSignSecret: os.Getenv("QG_SIM_SIGN_SECRET"),
+
+		TurnstileMasterKey: strings.TrimSpace(os.Getenv("QG_TURNSTILE_MASTER_KEY")),
 	}
 	if v := os.Getenv("QG_OWNER_ID"); v != "" {
 		id, err := strconv.ParseInt(v, 10, 64)

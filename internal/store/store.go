@@ -27,6 +27,7 @@ type State struct {
 	Chats            map[int64]*model.Chat            `json:"chats"`
 	Admins           map[string]*model.Admin          `json:"admins"`
 	Settings         map[int64]*model.Settings        `json:"settings"`
+	TurnstileSecrets map[int64]string                 `json:"turnstile_secrets,omitempty"`
 	Sessions         map[string]*model.WebSession     `json:"sessions"`
 	Verify           map[string]*model.Verification   `json:"verify"`
 	Mutes            map[string]model.MuteLock        `json:"mutes,omitempty"`
@@ -79,6 +80,9 @@ func (st *State) normalize() {
 	if st.Settings == nil {
 		st.Settings = map[int64]*model.Settings{}
 	}
+	if st.TurnstileSecrets == nil {
+		st.TurnstileSecrets = map[int64]string{}
+	}
 	if st.Sessions == nil {
 		st.Sessions = map[string]*model.WebSession{}
 	}
@@ -130,6 +134,11 @@ func Open(path string) (*Store, error) {
 		return nil, fmt.Errorf("read state: %w", err)
 	}
 	s.st.normalize()
+	for id, sealed := range s.st.TurnstileSecrets {
+		if settings := s.st.Settings[id]; settings != nil {
+			settings.TurnstileSealed = sealed
+		}
+	}
 	return s, nil
 }
 
@@ -335,6 +344,7 @@ func (s *Store) Settings(chatID int64) model.Settings {
 }
 
 func cloneSettings(in model.Settings) model.Settings {
+	in.RevivalGames = append([]string(nil), in.RevivalGames...)
 	if in.RateLimit.WindowSeconds == 0 {
 		in.RateLimit = model.DefaultRateLimit()
 	}
@@ -385,7 +395,26 @@ func (s *Store) UpdateSettings(chatID int64, fn func(*model.Settings) error) (mo
 	cur.UpdatedAt = time.Now().UTC()
 	next := cloneSettings(cur)
 	s.st.Settings[chatID] = &next
+	// 公开设置的 JSON 永远不包含密文。密文和站点配置在同一次持久化中提交。
+	previousSecret, hadSecret := s.st.TurnstileSecrets[chatID]
+	var previousChecks map[*model.Verification]time.Time
+	if previousSecret != next.TurnstileSealed || had && prev.TurnstileSiteKey != next.TurnstileSiteKey {
+		previousChecks = s.suspendTurnstileLocked(chatID, cur.UpdatedAt)
+	}
+	if next.TurnstileSealed != "" {
+		s.st.TurnstileSecrets[chatID] = next.TurnstileSealed
+	} else {
+		delete(s.st.TurnstileSecrets, chatID)
+	}
 	if err := s.persist(); err != nil {
+		for v, recheck := range previousChecks {
+			v.RecheckAt = recheck
+		}
+		if hadSecret {
+			s.st.TurnstileSecrets[chatID] = previousSecret
+		} else {
+			delete(s.st.TurnstileSecrets, chatID)
+		}
 		if had {
 			s.st.Settings[chatID] = prev
 		} else {
@@ -498,6 +527,10 @@ func (s *Store) DeleteSession(token string) error {
 func (s *Store) PutVerify(v model.Verification) error {
 	return s.Update(func(st *State) error {
 		cp := v
+		// 发送入群入口期间也可能收到同群其他成员的密钥拒绝响应。
+		if cfg := st.Settings[v.ChatID]; v.Status == "pending" && v.Type == "turnstile" && cfg != nil && cfg.TurnstileRejected {
+			cp.RecheckAt = time.Now().UTC()
+		}
 		st.Verify[v.ID] = &cp
 		return nil
 	})
@@ -526,11 +559,11 @@ func (s *Store) PendingVerify(chatID, userID int64) (model.Verification, bool) {
 
 // WrongVerify records a wrong answer. failed is true when attempts are exhausted
 // and the session is no longer pending.
-func (s *Store) WrongVerify(id string) (model.Verification, bool, bool) {
+func (s *Store) WrongVerify(expected model.Verification) (model.Verification, bool, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	v, ok := s.st.Verify[id]
-	if !ok || v.Status != "pending" {
+	v, ok := s.st.Verify[expected.ID]
+	if !ok || !SameVerification(*v, expected) || v.Status != "pending" || v.RecoveryBlocked || !v.RecheckAt.IsZero() || !time.Now().Before(v.ExpiresAt) {
 		return model.Verification{}, false, false
 	}
 	v.Attempts++
@@ -548,12 +581,19 @@ func (s *Store) WrongVerify(id string) (model.Verification, bool, bool) {
 	return *v, failed, true
 }
 
-// ClaimVerify moves a pending session to next status. False if it was not pending.
-func (s *Store) ClaimVerify(id, next string) (model.Verification, bool) {
+// 认领与截止时间检查在同一把存储锁内完成，答题和超时只能有一方成功。
+func (s *Store) ClaimVerify(expected model.Verification, next string) (model.Verification, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	v, ok := s.st.Verify[id]
-	if !ok || v.Status != "pending" {
+	v, ok := s.st.Verify[expected.ID]
+	if !ok || !SameVerification(*v, expected) || v.Status != "pending" || v.RecoveryBlocked || !v.RecheckAt.IsZero() {
+		return model.Verification{}, false
+	}
+	expired := !time.Now().Before(v.ExpiresAt)
+	if expired != (next == "timeout") {
+		return model.Verification{}, false
+	}
+	if cfg := s.st.Settings[v.ChatID]; v.Type == "turnstile" && (cfg == nil || cfg.TurnstileRejected) {
 		return model.Verification{}, false
 	}
 	v.Status = next
@@ -569,7 +609,21 @@ func (s *Store) DueVerifications(now time.Time) []model.Verification {
 	defer s.mu.Unlock()
 	var out []model.Verification
 	for _, v := range s.st.Verify {
-		if v.Status == "pending" && !v.ExpiresAt.After(now) {
+		if v.Status != "pending" && v.Status != "passed_waiting_restore" {
+			continue
+		}
+		switch {
+		case v.RecoveryBlocked:
+			out = append(out, *v)
+		case !v.RecheckAt.IsZero():
+			if !v.RecheckAt.After(now) {
+				// 暂停标记已持久化，轮询退避仅更新内存，避免每次复查都写整份状态。
+				v.RecheckAt = now.Add(15 * time.Second)
+				out = append(out, *v)
+			}
+		case v.Status == "passed_waiting_restore" && (v.PriorUntil <= now.Unix() || v.PriorUntil-now.Unix() >= 40):
+			out = append(out, *v)
+		case v.Status == "pending" && !v.ExpiresAt.After(now):
 			out = append(out, *v)
 		}
 	}

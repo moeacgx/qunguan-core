@@ -1,7 +1,7 @@
 import { createApp } from "vue";
 
 const path = location.pathname.replace(/\/$/, "");
-const isMini = path.endsWith("/manage") || path.endsWith("/revive");
+const isMini = path.endsWith("/manage") || path.endsWith("/revive") || path.endsWith("/verify");
 
 // 仅 Telegram 内的小程序加载官方桥接脚本。页面可直接用签名数据登录，避免等待外部脚本。
 function signalReady() {
@@ -18,6 +18,10 @@ function signalReady() {
 }
 
 async function start() {
+  if (path.endsWith("/verify")) {
+    document.title = "NEX · 入群验证";
+    return import("./Turnstile.vue");
+  }
   document.title = path.endsWith("/manage") ? "NEX · 群组与频道" : path.endsWith("/revive") ? "NEX · 验证复活" : "NEX · 平台管理后台";
   if (path.endsWith("/revive")) return import("./Revival.vue");
   if (path.endsWith("/manage")) return import("./App.vue");
