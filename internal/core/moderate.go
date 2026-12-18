@@ -401,8 +401,6 @@ func (s *Service) penalize(ctx context.Context, chat model.Chat, userID int64, m
 		s.modlog(chat.ID, userID, action, "skipped_not_applicable", detail)
 		return ""
 	}
-	s.revivalMu.Lock()
-	defer s.revivalMu.Unlock()
 	if err := s.guardAutoTarget(ctx, chat, userID); err != nil {
 		s.modlog(chat.ID, userID, action, "skipped_unavailable", err.Error())
 		return ""
@@ -413,13 +411,32 @@ func (s *Service) penalize(ctx context.Context, chat model.Chat, userID int64, m
 		s.modlog(chat.ID, userID, action, "skipped_unavailable", "无法确认机器人权限，不处罚。"+detail)
 		return ""
 	}
+	return s.penalizeWithBotResult(ctx, chat, userID, messageID, v, detail, bot).action
+}
+
+type ratePenaltyResult struct {
+	action  string
+	message string
+	partial bool
+}
+
+// 限速已在同一处置中核验过目标与机器人身份，复用机器人权限结果，避免重复查询。
+func (s *Service) penalizeWithBotResult(ctx context.Context, chat model.Chat, userID int64, messageID int, v verdict, detail string, bot tg.ChatMember) ratePenaltyResult {
+	action := v.action
+	if chat.IsChannel() || !chat.IsGroup() {
+		s.modlog(chat.ID, userID, action, "skipped_not_applicable", detail)
+		return ratePenaltyResult{message: "群内限速处罚不适用"}
+	}
 	if !bot.Flags().CanRestrictMembers {
 		s.modlog(chat.ID, userID, action, "skipped_no_bot_permission", detail)
-		return ""
+		return ratePenaltyResult{message: "机器人缺少限制成员权限，附加处罚未执行"}
 	}
+	// 普通审核和限速都通过此处写入处罚，与复活解限互斥。
+	s.revivalMu.Lock()
+	defer s.revivalMu.Unlock()
 	if err := s.invalidateRecovery(chat.ID, userID); err != nil {
 		s.modlog(chat.ID, userID, action, "save_failed", "无法记录处罚来源")
-		return ""
+		return ratePenaltyResult{message: "处罚来源保存失败"}
 	}
 	switch action {
 	case "mute":
@@ -427,40 +444,40 @@ func (s *Service) penalize(ctx context.Context, chat model.Chat, userID int64, m
 		until := time.Now().Add(time.Duration(minutes) * time.Minute).Unix()
 		if err := s.applyMute(ctx, chat.ID, userID, until); err != nil {
 			s.modlog(chat.ID, userID, action, "skipped_api", "禁言接口失败，没有改用其他处罚")
-			return ""
+			return ratePenaltyResult{message: "禁言失败"}
 		}
 		if bot.Flags().CanDeleteMessages && messageID != 0 {
 			_ = s.tg.DeleteMessage(ctx, chat.ID, messageID)
 		}
 		s.modlog(chat.ID, userID, action, "punished_mute", fmt.Sprintf("%d 分钟。%s", minutes, detail))
-		return "mute"
+		return ratePenaltyResult{action: "mute", message: fmt.Sprintf("已禁言 %d 分钟", minutes)}
 	case "kick":
 		if err := s.tg.BanChatMember(ctx, chat.ID, userID); err != nil {
 			s.modlog(chat.ID, userID, action, "skipped_api", "踢出接口失败，没有改用其他处罚")
-			return ""
+			return ratePenaltyResult{message: "踢出失败"}
 		}
 		if err := s.tg.UnbanChatMember(ctx, chat.ID, userID); err != nil {
 			s.modlog(chat.ID, userID, action, "punished_kick", "已封禁但解除封禁失败，对方暂时不能重新加入。"+detail)
-			return "kick"
+			return ratePenaltyResult{action: "kick", message: "已封禁，但解除封禁失败，暂时不能重新加入", partial: true}
 		}
 		if bot.Flags().CanDeleteMessages && messageID != 0 {
 			_ = s.tg.DeleteMessage(ctx, chat.ID, messageID)
 		}
 		s.modlog(chat.ID, userID, action, "punished_kick", detail)
-		return "kick"
+		return ratePenaltyResult{action: "kick", message: "已踢出，可重新加入"}
 	case "ban":
 		// No unban: the member cannot come back until an admin lifts the ban.
 		if err := s.tg.BanChatMember(ctx, chat.ID, userID); err != nil {
 			s.modlog(chat.ID, userID, action, "skipped_api", "封禁接口失败，没有改用其他处罚")
-			return ""
+			return ratePenaltyResult{message: "封禁失败"}
 		}
 		if bot.Flags().CanDeleteMessages && messageID != 0 {
 			_ = s.tg.DeleteMessage(ctx, chat.ID, messageID)
 		}
 		s.modlog(chat.ID, userID, action, "punished_ban", detail)
-		return "ban"
+		return ratePenaltyResult{action: "ban", message: "已封禁"}
 	default:
-		return ""
+		return ratePenaltyResult{message: "限速处置无效"}
 	}
 }
 

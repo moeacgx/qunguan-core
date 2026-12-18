@@ -197,6 +197,7 @@ type Settings struct {
 	ProfileReview
 	NewMemberRestriction    *NewMemberRestriction `json:"new_member_restriction"`
 	AntiSpam                AntiSpam              `json:"anti_spam"`
+	RateLimit               RateLimit             `json:"rate_limit"`
 	SpeechChecks            SpeechChecks          `json:"speech_checks"`
 	NightMode               NightMode             `json:"night_mode"`
 	MemberStatisticsEnabled bool                  `json:"member_statistics_enabled"`
@@ -233,6 +234,7 @@ type Settings struct {
 func DefaultSettings(chatID int64) Settings {
 	return Settings{
 		AntiSpam:             DefaultAntiSpam(),
+		RateLimit:            DefaultRateLimit(),
 		NightMode:            DefaultNightMode(),
 		NewMemberRestriction: &NewMemberRestriction{Minutes: 1},
 		ChatID:               chatID,
@@ -370,6 +372,7 @@ type GlobalDefaults struct {
 	KeywordEnabled      bool             `json:"keyword_enabled"`
 	Keywords            []string         `json:"keywords"`
 	AdEnabled           bool             `json:"ad_enabled"`
+	RateLimit           RateLimit        `json:"rate_limit"`
 	NicknameEnabled     bool             `json:"nickname_enabled"`
 	BioEnabled          bool             `json:"bio_enabled"`
 	RequireAvatar       bool             `json:"require_avatar"`

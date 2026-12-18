@@ -14,16 +14,18 @@ type cleanupChange struct {
 	from, to int
 }
 
-var reminderKeys = []string{"speech", "spam", "rules", "welcome", "wrong", "result", "admin", "approval", "night", "revival"}
+var reminderKeys = []string{"speech", "rate", "spam", "rules", "welcome", "wrong", "result", "admin", "approval", "night", "revival"}
 var systemKeys = []string{"join", "leave", "boost", "pin", "photo", "title"}
 var cleanupNames = map[string]string{
-	"speech": "发言检查", "spam": "反垃圾", "rules": "违禁词与 AI 处罚", "welcome": "进群欢迎", "wrong": "答错提示", "result": "验证结果", "admin": "管理回执", "approval": "审批结果", "night": "夜间通知", "revival": "复活结果",
+	"speech": "发言检查", "rate": "发言限速", "spam": "反垃圾", "rules": "违禁词与 AI 处罚", "welcome": "进群欢迎", "wrong": "答错提示", "result": "验证结果", "admin": "管理回执", "approval": "审批结果", "night": "夜间通知", "revival": "复活结果",
 	"join": "进群", "leave": "退群", "boost": "助推", "pin": "置顶", "photo": "修改头像", "title": "修改群名",
 }
 
 func reminderField(st *model.Settings, key string) *int {
 	c := &st.Cleanup
 	switch key {
+	case "rate":
+		return &st.RateLimit.ReminderDeleteSec
 	case "speech":
 		return &st.SpeechChecks.ReminderDeleteSec
 	case "spam":

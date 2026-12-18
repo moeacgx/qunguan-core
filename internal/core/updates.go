@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"qunguan/internal/model"
 	"qunguan/internal/ruleengine"
@@ -113,6 +114,8 @@ func (s *Service) onGroupMessage(ctx context.Context, m *tg.Message) {
 	if text == "" && !m.HasMedia() && m.RichMessage == nil {
 		return
 	}
+	rateLimitEnabled := st.MessageCheckEnabled && st.RateLimit.Enabled
+	managedCommand := false
 	if name, args, ok := parseCommand(text); ok {
 		if name == "ban" {
 			command, _, _ := strings.Cut(text, " ")
@@ -127,25 +130,17 @@ func (s *Service) onGroupMessage(ctx context.Context, m *tg.Message) {
 			return
 		}
 		if st.AntiSpam.Filters["command"] && len(m.Entities) > 0 && m.Entities[0].Type == "bot_command" && m.Entities[0].Offset == 0 {
-			s.cleanCommand(ctx, m, st)
-			return
+			managedCommand = true
 		}
-		if len(st.AntiSpam.Filters) == 0 {
+		if len(st.AntiSpam.Filters) == 0 && !rateLimitEnabled {
 			return
 		}
 	}
 	if text != "" && s.handleVerifyText(ctx, m, text) {
 		return
 	}
-	// AI 反垃圾和广告识别共用广告模型，显式发言规则先于模型执行。
-	if s.checkSpam(ctx, m, false, st, text, skipSpamAI(st, text)) {
-		return
-	}
 	checkProfile := st.MessageCheckEnabled && (st.RequireAvatar || st.RequireUsername || st.SpeechChecks.CheckNickname || st.SpeechChecks.CheckBio ||
 		st.SpeechChecks.RequireChannel != 0 || len(st.SpeechChecks.NicknameWords) > 0)
-	if text == "" && !checkProfile {
-		return
-	}
 	member, err := s.tg.GetChatMember(ctx, m.Chat.ID, m.From.ID)
 	if err != nil {
 		s.modlog(m.Chat.ID, m.From.ID, "message", "skipped_unavailable", "无法确认成员身份，不处罚")
@@ -153,6 +148,28 @@ func (s *Service) onGroupMessage(ctx context.Context, m *tg.Message) {
 	}
 	if member.IsManager() {
 		s.handleActivities(ctx, m)
+		return
+	}
+	if managedCommand {
+		s.cleanCommandWithMember(ctx, m, st, &member)
+		return
+	}
+	if rateLimitEnabled && memberPresent(member) && rateLimitMessageEligible(m) {
+		decision := s.consumeRateLimit(time.Now(), m.Chat.ID, m.From.ID, m.MessageID, st.RateLimit)
+		if decision.duplicate {
+			return
+		}
+		if decision.exceeded {
+			s.enforceRateLimit(ctx, m, st.RateLimit, decision)
+			return
+		}
+	}
+	// AI 反垃圾和广告识别共用广告模型，显式发言规则先于模型执行。
+	if s.checkSpamWithMember(ctx, m, false, st, text, skipSpamAI(st, text), &member) {
+		return
+	}
+	// 无文字的媒体仍需先经过限速和反垃圾过滤。
+	if text == "" && !checkProfile {
 		return
 	}
 	if checkProfile && s.checkSpeaker(ctx, m, st) {
@@ -164,6 +181,11 @@ func (s *Service) onGroupMessage(ctx context.Context, m *tg.Message) {
 	if s.moderateMessage(ctx, st, m, m.From.ID, text) && text != "" && memberPresent(member) {
 		s.handleActivities(ctx, m)
 	}
+}
+
+func rateLimitMessageEligible(m *tg.Message) bool {
+	return m.MessageID > 0 && m.From != nil && m.From.ID > 0 && !m.From.IsBot && m.SenderChat == nil &&
+		!m.AutomaticForward && len(m.NewChatMembers) == 0
 }
 
 func (s *Service) onChannelPost(ctx context.Context, m *tg.Message) {
@@ -386,6 +408,8 @@ func (s *Service) dispatchCallback(ctx context.Context, q *tg.CallbackQuery) err
 		return s.cbSpam(ctx, q, privateID, mid, strings.TrimPrefix(data, "sp:"))
 	case strings.HasPrefix(data, "sc:"):
 		return s.cbSpeechChecks(ctx, q, privateID, mid, strings.TrimPrefix(data, "sc:"))
+	case strings.HasPrefix(data, "rl:"):
+		return s.cbRateLimit(ctx, q, privateID, mid, strings.TrimPrefix(data, "rl:"))
 	default:
 		return bad("无法识别的按钮")
 	}

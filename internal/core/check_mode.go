@@ -78,6 +78,8 @@ func (s *Service) modelSummary(st model.Settings, screen string) string {
 		fallback = "消息词表开启且非空时独立判断。" + fallback
 	case "rules":
 		enabled = speechAI || requestAI || joinAI
+	case "rate-limit":
+		fallback = "本地滚动计数，不调用 JEV。超额消息只执行限速处置。"
 	default:
 		return ""
 	}

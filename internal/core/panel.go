@@ -224,7 +224,7 @@ func (s *Service) showScreen(ctx context.Context, userID, privateChat int64, mes
 
 func groupOnly(screen string) bool {
 	switch screen {
-	case "cleanup", "system-cleanup", "schedule", "reply", "lottery", "verify", "welcome", "speech", "rules", "legacy", "penalties", "joinreq", "reviews", "control", "statistics", "members", "night", "spam", "spam-penalty", "new-member":
+	case "cleanup", "system-cleanup", "schedule", "reply", "lottery", "verify", "welcome", "speech", "rate-limit", "rules", "legacy", "penalties", "joinreq", "reviews", "control", "statistics", "members", "night", "spam", "spam-penalty", "new-member":
 		return true
 	default:
 		return false
@@ -237,7 +237,7 @@ var panelScreens = map[string]string{
 	"schedule": "⏰ 定时消息", "reply": "💬 自动回复", "lottery": "🎁 抽奖",
 	"home": "", "verify": "🤖 进群验证", "welcome": "🎉 进群欢迎",
 	"keyword": "🔇 违禁词", "ad": "🚫 广告识别", "rules": "🔇 违禁词规则",
-	"speech": "🔦 发言检查", "joinreq": "📨 入群申请审核", "reviews": "📋 最近审核记录",
+	"speech": "🔦 发言检查", "rate-limit": "⏱ 发言限速", "joinreq": "📨 入群申请审核", "reviews": "📋 最近审核记录",
 	"statistics": "📊 群组统计", "members": "📈 人数统计", "control": "⚙️ 控制权限",
 	"night": "🌙 夜间模式", "spam": "📨 反垃圾", "spam-penalty": "🚷 反垃圾惩罚", "new-member": "🔒 新成员限制",
 	"legacy": "📁 原有词表与处罚", "penalties": "⚖️ 本群处罚",
@@ -282,6 +282,8 @@ func (s *Service) renderScreen(acc Access, screen string, st model.Settings) (st
 		return renderCheck(head, id, screen, st, acc.Chat.IsChannel(), back)
 	case "speech":
 		return renderSpeech(head, id, st, back)
+	case "rate-limit":
+		return renderRateLimit(head, id, st.RateLimit, acc.Bot)
 	case "legacy":
 		return renderLegacy(head, id, st)
 	case "joinreq":

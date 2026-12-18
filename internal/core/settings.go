@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"qunguan/internal/model"
+	"qunguan/internal/tg"
 )
 
 type SettingsPatch struct {
@@ -17,6 +18,8 @@ type SettingsPatch struct {
 	ExpectedUpdatedAt               *time.Time
 	NicknameDirectOnly              *bool
 	BioDirectOnly                   *bool
+	RateLimit                       *model.RateLimit
+	ExpectedRateLimit               *model.RateLimit
 	NewMemberRestriction            *model.NewMemberRestriction
 	ExpectedNewMemberRestriction    *model.NewMemberRestriction
 	AntiSpam                        *model.AntiSpam
@@ -75,7 +78,7 @@ func (p SettingsPatch) groupOnly() bool {
 	if p.CleanupChange != nil || p.AdminApproval != nil || p.RevivalEnabled != nil {
 		return true
 	}
-	return p.NicknameDirectOnly != nil || p.BioDirectOnly != nil ||
+	return p.NicknameDirectOnly != nil || p.BioDirectOnly != nil || p.RateLimit != nil ||
 		p.NewMemberRestriction != nil || p.AntiSpam != nil || p.SpeechChecks != nil || p.NightMode != nil ||
 		p.MemberStatisticsEnabled != nil || p.StatisticsEnabled != nil || p.ControlAccess != nil ||
 		p.ModerationRules != nil || p.JEVModel != nil || p.WelcomeEnabled != nil || p.WelcomeText != nil || p.VerifyEnabled != nil ||
@@ -114,6 +117,18 @@ func (s *Service) PatchSettings(ctx context.Context, actor, chatID int64, p Sett
 		if p.NewMemberRestriction.Enabled && !acc.Bot.Flags().CanRestrictMembers {
 			return model.Settings{}, denied("机器人需要限制成员权限才能启用新成员限制")
 		}
+	}
+	settingsBeforeWrite := s.store.Settings(chatID)
+	messageCheckEnabled := settingsBeforeWrite.MessageCheckEnabled
+	if p.MessageCheckEnabled != nil {
+		messageCheckEnabled = *p.MessageCheckEnabled
+	}
+	rateLimit := settingsBeforeWrite.RateLimit
+	if p.RateLimit != nil {
+		rateLimit = *p.RateLimit
+	}
+	if err := validateRateLimitBotPermissions(acc.Bot, messageCheckEnabled, rateLimit); err != nil {
+		return s.store.Settings(chatID), err
 	}
 	if p.NightMode != nil && !acc.Member.Flags().CanRestrictMembers {
 		return model.Settings{}, denied("设置夜间模式需要限制成员权限")
@@ -160,12 +175,36 @@ func (s *Service) PatchSettings(ctx context.Context, actor, chatID int64, p Sett
 		if !controlAllowed(acc.Member, st.ControlAccess) {
 			return denied("当前控制权限不允许你配置机器人")
 		}
+		messageCheckEnabled := st.MessageCheckEnabled
+		if p.MessageCheckEnabled != nil {
+			messageCheckEnabled = *p.MessageCheckEnabled
+		}
+		rateLimit := st.RateLimit
+		if p.RateLimit != nil {
+			rateLimit = *p.RateLimit
+		}
+		if err := validateRateLimitBotPermissions(acc.Bot, messageCheckEnabled, rateLimit); err != nil {
+			return err
+		}
 		return applyPatch(st, p)
 	})
 	if a := actionOf(ctx); a != nil && err == nil {
 		a.saved = true
 	}
 	return result, err
+}
+
+func validateRateLimitBotPermissions(bot tg.ChatMember, messageCheckEnabled bool, rateLimit model.RateLimit) error {
+	if !messageCheckEnabled || !rateLimit.Enabled {
+		return nil
+	}
+	if !bot.Flags().CanDeleteMessages {
+		return denied("机器人需要删除消息权限才能启用发言限速")
+	}
+	if rateLimit.Action != "delete" && !bot.Flags().CanRestrictMembers {
+		return denied("所选限速处置需要机器人限制成员权限")
+	}
+	return nil
 }
 
 // applyPatch validates p and applies it to st. It runs inside the store lock, so
@@ -194,6 +233,15 @@ func applyPatch(st *model.Settings, p SettingsPatch) error {
 		}
 		next := *p.NewMemberRestriction
 		st.NewMemberRestriction = &next
+	}
+	if p.RateLimit != nil {
+		if p.ExpectedRateLimit == nil || *p.ExpectedRateLimit != st.RateLimit {
+			return settingsConflict()
+		}
+		if err := validateRateLimit(*p.RateLimit); err != nil {
+			return err
+		}
+		st.RateLimit = *p.RateLimit
 	}
 	if p.AntiSpam != nil {
 		if p.ExpectedAntiSpam == nil || !sameSpam(*p.ExpectedAntiSpam, st.AntiSpam) {

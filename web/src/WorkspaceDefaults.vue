@@ -5,7 +5,9 @@ import { copyRules, rulePatch } from "./rule-baseline.js";
 import CheckRules from "./CheckRules.vue";
 import CheckModes from "./CheckModes.vue";
 import JevStatus from "./JevStatus.vue";
+import RateLimit from "./RateLimit.vue";
 import { profileUsesJEV, speechContent } from "./check-modes.js";
+import { rateLimitDraft, rateLimitSummary } from "./rate-limit.js";
 import ModulePenalties from "./ModulePenalties.vue";
 import JoinRequestScreening from "./JoinRequestScreening.vue";
 import { copyPenalties, penaltyDraft, penaltyPatch, penaltyErrors, joinDraft, joinPatch, joinError, saveFailure } from "./penalty-baseline.js";
@@ -48,6 +50,7 @@ function snapshot() {
   return {
     ...defaults,
     speech_checks: { ...defaults.speech_checks },
+    rate_limit: { ...defaults.rate_limit },
     verify_timeout_sec: Number(defaults.verify_timeout_sec),
     moderation_rules: copyRules(defaults.moderation_rules),
   };
@@ -81,6 +84,7 @@ function applyDefaults(data) {
     bio_direct_only: !!data.bio_direct_only,
     message_check_enabled: data.message_check_enabled,
     speech_checks: speechContent(data.speech_checks),
+    rate_limit: rateLimitDraft(data.rate_limit),
     require_avatar: !!data.require_avatar,
     require_username: !!data.require_username,
     moderation_rules: copyRules(data.moderation_rules),
@@ -290,6 +294,8 @@ onMounted(loadDefaults);
           <label class="ow-toggle">必须设置头像<input type="checkbox" v-model="defaults.require_avatar" /></label>
           <label class="ow-toggle">必须设置 Telegram 用户名<input type="checkbox" v-model="defaults.require_username" /></label>
           <CheckModes scene="speech" :draft="defaults.speech_checks" :disabled="saving" />
+          <RateLimit :draft="defaults.rate_limit" :disabled="saving" />
+          <small>限速摘要：{{ rateLimitSummary(defaults.rate_limit) }} · 发言检查关闭时暂停</small>
           <small>按所选范围执行。直接规则优先，选「直接＋JEV」时才复核未命中项。头像或用户名缺失时，按发言处置执行，未设处置时仅提示。</small>
           <a href="#default-rules" @click.prevent="ruleSection?.scrollIntoView({ block: 'start' })">违禁词规则</a>
           <ModulePenalties :modules="['message']" :draft="penalties" :baseline="penaltyBaseline" :form="defaults" :errors="penaltyFieldErrors" :disabled="saving" :bot-can-restrict="null" />
