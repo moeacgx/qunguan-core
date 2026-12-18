@@ -325,12 +325,20 @@ func renderVerify(head, id string, st model.Settings, supergroup bool, back tg.I
 	if st.VerifyType == "qa" && (trim(st.QAQuestion) == "" || len(st.QAAnswers) == 0) {
 		body += "\n\n⚠️ 请先在小程序填写问题和答案。"
 	}
-	if st.VerifyType == "turnstile" && st.TurnstileStatus != nil && st.TurnstileStatus.Problem != "" {
+	if !supergroup {
+		body += "\n\nTurnstile 需要限制新成员发言，仅支持超级群。"
+	} else if st.VerifyType == "turnstile" && st.TurnstileStatus != nil && st.TurnstileStatus.Problem != "" {
 		body += "\n\n" + esc(st.TurnstileStatus.Problem) + "，请在群管小程序配置。"
+		if st.VerifyEnabled {
+			body += "验证已暂停计时，修复后自动复查。"
+		}
 	}
 	modes := row(rowLabel(id, "模式"))
-	for _, mode := range []struct{ key, label string }{{"math", "算术"}, {"image", "图片"}, {"grid", "网格"}, {"qa", "问答"}, {"turnstile", "人机"}} {
+	for _, mode := range []struct{ key, label string }{{"math", "算术"}, {"image", "图片"}, {"grid", "网格"}, {"qa", "问答"}} {
 		modes = append(modes, btn(mark(st.VerifyType == mode.key, mode.label), "vt:"+id+":"+mode.key))
+	}
+	if supergroup {
+		modes = append(modes, btn(mark(st.VerifyType == "turnstile", "人机"), "vt:"+id+":turnstile"))
 	}
 	times := row(rowLabel(id, "验证时长"))
 	for _, minutes := range []int{1, 5, 10} {

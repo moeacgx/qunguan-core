@@ -228,7 +228,7 @@ func TestIssue2Challenges(t *testing.T) {
 		prior := model.Permissions{CanSendMessages: true}
 		seedIssue2(t, st, fake, v2G1, "supergroup", "甲群", widePerms(), "image")
 		joinIssue2(t, svc, fake, v2G1, v2Joiner(), "restricted", prior, v2Until)
-		msg, ok := fake.photo(v2G1)
+		msg, ok := fake.photo(v2User)
 		if !ok {
 			t.Fatal("no captcha image")
 		}
@@ -266,7 +266,7 @@ func TestIssue2Challenges(t *testing.T) {
 		if _, ok := st.PendingVerify(v2G1, v2User); !ok {
 			t.Fatal("grid accepted a text answer")
 		}
-		if fake.count(v2G1, "点选") == 0 {
+		if fake.count(v2User, "请点选私聊验证消息里的按钮") == 0 {
 			t.Fatal("grid text was not rejected")
 		}
 		var wrong, right string
@@ -707,6 +707,25 @@ func seedIssue2(t *testing.T, st *store.Store, fake *v2TG, id int64, typ, title 
 
 func joinIssue2(t *testing.T, svc *core.Service, fake *v2TG, chatID int64, user tg.User, status string, perms model.Permissions, until int64) {
 	t.Helper()
+	joinIssue2Group(t, svc, fake, chatID, user, status, perms, until)
+	group := fake.last(chatID)
+	buttons := group.buttons()
+	if len(buttons) == 0 {
+		return
+	}
+	payload, ok := strings.CutPrefix(buttons[0].URL, "https://t.me/issue2_stub_bot?start=vf_")
+	if !ok || payload == "" || len(group.photo) != 0 || strings.Contains(group.text, " = ?") {
+		t.Fatal("群内应只提供私聊验证入口")
+	}
+	issue2Private(t, svc, user.ID, "/start vf_"+payload, 0)
+	if fake.privatePrompts == nil {
+		fake.privatePrompts = make(map[int64]v2Msg)
+	}
+	fake.privatePrompts[chatID] = fake.last(user.ID)
+}
+
+func joinIssue2Group(t *testing.T, svc *core.Service, fake *v2TG, chatID int64, user tg.User, status string, perms model.Permissions, until int64) {
+	t.Helper()
 	member := tg.ChatMember{Status: status, User: user, UntilDate: until}
 	if status == "restricted" {
 		applyPerms(&member, perms, until)
@@ -725,10 +744,10 @@ func joinIssue2(t *testing.T, svc *core.Service, fake *v2TG, chatID int64, user 
 
 func replyIssue2(svc *core.Service, fake *v2TG, chatID, userID int64, text string) {
 	prompt, _ := fake.challenge(chatID)
-	chat := tg.Chat{ID: chatID, Type: "supergroup"}
+	chat := tg.Chat{ID: userID, Type: "private"}
 	svc.HandleUpdate(context.Background(), tg.Update{Message: &tg.Message{
 		MessageID: 1, From: &tg.User{ID: userID, FirstName: "成员"}, Chat: chat, Text: text,
-		ReplyToMessage: &tg.Message{MessageID: prompt.id, Chat: chat},
+		ReplyToMessage: &tg.Message{MessageID: prompt.id, Chat: chat, From: &tg.User{ID: fake.botID, IsBot: true}},
 	}})
 }
 
@@ -736,7 +755,7 @@ func clickIssue2(svc *core.Service, fake *v2TG, userID int64, data string) {
 	prompt, _ := fake.challenge(v2G1)
 	svc.HandleUpdate(context.Background(), tg.Update{CallbackQuery: &tg.CallbackQuery{
 		ID: "cb", From: tg.User{ID: userID, FirstName: "成员"}, Data: data,
-		Message: &tg.Message{MessageID: prompt.id, Chat: tg.Chat{ID: v2G1, Type: "supergroup"}},
+		Message: &tg.Message{MessageID: prompt.id, Chat: tg.Chat{ID: userID, Type: "private"}},
 	}})
 }
 
@@ -802,6 +821,7 @@ type v2Answer struct {
 }
 
 type v2TG struct {
+	privatePrompts         map[int64]v2Msg
 	botID                  int64
 	chats                  map[int64]tg.Chat
 	members                map[int64]map[int64]tg.ChatMember
@@ -866,12 +886,8 @@ func (f *v2TG) last(chat int64) v2Msg {
 }
 
 func (f *v2TG) challenge(chat int64) (v2Msg, bool) {
-	for _, m := range f.messages {
-		if m.chat == chat && strings.Contains(m.text, "秒内") {
-			return m, true
-		}
-	}
-	return v2Msg{}, false
+	msg, ok := f.privatePrompts[chat]
+	return msg, ok
 }
 
 func (f *v2TG) photo(chat int64) (v2Msg, bool) {
@@ -890,7 +906,7 @@ func (f *v2TG) addMsg(chat int64, text string, photo []byte, kb *tg.InlineKeyboa
 }
 
 func (f *v2TG) GetMe(context.Context) (tg.User, error) {
-	return tg.User{ID: f.botID, IsBot: true, FirstName: "群管"}, nil
+	return tg.User{ID: f.botID, IsBot: true, FirstName: "群管", Username: "issue2_stub_bot"}, nil
 }
 
 func (f *v2TG) GetChat(_ context.Context, id int64) (tg.Chat, error) {

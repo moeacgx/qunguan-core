@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"qunguan/internal/model"
 	"qunguan/internal/tg"
 )
 
@@ -304,28 +305,28 @@ func verifyAll() {
 	a := login(adminA)
 	setVerify(a, "image", 60, "kick", "", nil)
 	resetCalls()
-	joinMember(3101, "图验")
-	photo := waitCall("sendPhoto", func(m map[string]any) bool { return num(m["chat_id"]) == g1 }, 8*time.Second)
+	image := privateChallenge(3101, "图验")
+	photo := waitCall("sendPhoto", func(m map[string]any) bool { return num(m["chat_id"]) == 3101 }, 8*time.Second)
 	if num(photo["photo_bytes"]) < 50 {
 		fatal("图片验证没有发出图片")
 	}
-	ans := readAnswer(3101)
+	ans := image.Answer
 	if ans == "" || strings.Contains(str(photo["caption"]), ans) {
 		fatal("验证码不应出现在说明里")
 	}
 	resetCalls()
-	inject(groupText(3102, "旁人", ans, 410))
+	inject(textUpdate(3102, 3102, "private", "旁人", "/verify "+image.ID+" "+ans, 410))
 	time.Sleep(400 * time.Millisecond)
 	if callHas("sendMessage", "验证通过") {
 		fatal("别人发出正确答案不应通过验证")
 	}
-	inject(groupText(3101, "图验", "NOPE", 411))
+	inject(textUpdate(3101, 3101, "private", "图验", "/verify "+image.ID+" NOPE", 411))
 	waitCall("sendMessage", func(m map[string]any) bool { return strings.Contains(str(m["text"]), "答案不对") }, 8*time.Second)
 	if callHas("banChatMember", "") {
 		fatal("答错一次不应踢出")
 	}
 	resetCalls()
-	inject(groupText(3101, "图验", ans, 412))
+	inject(textUpdate(3101, 3101, "private", "图验", "/verify "+image.ID+" "+ans, 412))
 	waitCall("sendMessage", func(m map[string]any) bool { return strings.Contains(str(m["text"]), "验证通过") }, 8*time.Second)
 	lift := waitCall("restrictChatMember", func(m map[string]any) bool {
 		return num(m["user_id"]) == 3101 && permBool(m, "can_send_messages")
@@ -335,7 +336,7 @@ func verifyAll() {
 
 	setVerify(a, "grid", 60, "kick", "", nil)
 	resetCalls()
-	joinMember(3103, "格验")
+	grid := privateChallenge(3103, "格验")
 	msg := waitCall("sendMessage", func(m map[string]any) bool {
 		return strings.Contains(str(m["text"]), "请点选")
 	}, 8*time.Second)
@@ -363,13 +364,13 @@ func verifyAll() {
 		fatal("管理员不能替成员通过验证")
 	}
 	resetCalls()
-	inject(cb(3103, "格验", data, 21))
+	inject(cb(3103, "格验", data, grid.PrivateMessageID))
 	waitCall("sendMessage", func(m map[string]any) bool { return strings.Contains(str(m["text"]), "验证通过") }, 8*time.Second)
 	fmt.Println("PASS grid verify")
 
 	setVerify(a, "math", 60, "kick", "", nil)
 	resetCalls()
-	joinMember(3104, "算验")
+	quiz := privateChallenge(3104, "算验")
 	math := waitCall("sendMessage", func(m map[string]any) bool { return strings.Contains(str(m["text"]), "= ?") }, 8*time.Second)
 	parts := regexp.MustCompile(`(\d+)\s*([+\-])\s*(\d+)`).FindStringSubmatch(str(math["text"]))
 	if len(parts) != 4 {
@@ -394,18 +395,18 @@ func verifyAll() {
 		fatal("算术按钮没有正确答案 %d", expect)
 	}
 	resetCalls()
-	inject(groupText(3104, "算验", strconv.Itoa(expect), 420))
+	inject(textUpdate(3104, 3104, "private", "算验", "/verify "+quiz.ID+" "+strconv.Itoa(expect), 420))
 	waitCall("sendMessage", func(m map[string]any) bool { return strings.Contains(str(m["text"]), "验证通过") }, 8*time.Second)
 	fmt.Println("PASS math verify")
 
 	setVerify(a, "qa", 60, "kick", "本群值班台的标记是什么", []string{"灯塔"})
 	resetCalls()
-	joinMember(3105, "问答")
+	qa := privateChallenge(3105, "问答")
 	waitCall("sendMessage", func(m map[string]any) bool { return strings.Contains(str(m["text"]), "值班台") }, 8*time.Second)
 	resetCalls()
-	inject(groupText(3105, "问答", "不知道", 430))
+	inject(textUpdate(3105, 3105, "private", "问答", "/verify "+qa.ID+" 不知道", 430))
 	waitCall("sendMessage", func(m map[string]any) bool { return strings.Contains(str(m["text"]), "答案不对") }, 8*time.Second)
-	inject(groupText(3105, "问答", "灯塔", 431))
+	inject(textUpdate(3105, 3105, "private", "问答", "/verify "+qa.ID+" 灯塔", 431))
 	waitCall("sendMessage", func(m map[string]any) bool { return strings.Contains(str(m["text"]), "验证通过") }, 8*time.Second)
 	fmt.Println("PASS qa verify")
 
@@ -417,7 +418,7 @@ func verifyAll() {
 		fatal("问答没配置却限制了成员")
 	}
 	logs := logsOf(a, g1)
-	if !strings.Contains(logs, "skipped_missing") {
+	if !strings.Contains(logs, "manual_review") {
 		fatal("缺资料应留下跳过记录: %s", logs)
 	}
 	fmt.Println("PASS incomplete qa does not punish")
@@ -425,7 +426,7 @@ func verifyAll() {
 	setVerify(a, "math", 1, "kick", "", nil)
 	resetCalls()
 	joinMember(3107, "超时")
-	waitCall("sendMessage", func(m map[string]any) bool { return strings.Contains(str(m["text"]), "= ?") }, 8*time.Second)
+	waitCall("sendMessage", func(m map[string]any) bool { return strings.Contains(joinButtons(keyboard(m)), "去私聊验证") }, 8*time.Second)
 	waitCall("banChatMember", func(m map[string]any) bool { return num(m["user_id"]) == 3107 }, 8*time.Second)
 	fmt.Println("PASS verify timeout kicks")
 	setVerifyOff(a)
@@ -679,14 +680,13 @@ func setVerifyOff(c *http.Client) {
 }
 
 func joinMember(id int64, name string) {
-	memberSet(g1, id, name, "left", false, false, false, false)
+	memberSet(g1, id, name, "member", false, false, false, false)
 	inject(tg.Update{ChatMember: &tg.ChatMemberUpdated{
 		Chat:          tg.Chat{ID: g1, Type: "supergroup", Title: "南港值班群"},
 		From:          tg.User{ID: id, FirstName: name},
 		OldChatMember: tg.ChatMember{Status: "left", User: tg.User{ID: id, FirstName: name}},
 		NewChatMember: tg.ChatMember{Status: "member", User: tg.User{ID: id, FirstName: name}},
 	}})
-	memberSet(g1, id, name, "member", false, false, false, false)
 }
 
 func textUpdate(user int64, chat int64, typ, name, text string, id int) tg.Update {
@@ -715,6 +715,7 @@ func cb(user int64, name, data string, id int) tg.Update {
 type button struct {
 	Text string `json:"text"`
 	Data string `json:"callback_data"`
+	URL  string `json:"url"`
 }
 
 func keyboard(body map[string]any) [][]button {
@@ -745,30 +746,35 @@ func joinButtons(rows [][]button) string {
 	return b.String()
 }
 
-func readAnswer(user int64) string {
+func privateChallenge(user int64, name string) model.Verification {
+	joinMember(user, name)
+	entry := waitCall("sendMessage", func(m map[string]any) bool {
+		rows := keyboard(m)
+		return num(m["chat_id"]) == g1 && len(rows) > 0 && len(rows[0]) > 0 && rows[0][0].Text == "去私聊验证"
+	}, 8*time.Second)
+	_, payload, ok := strings.Cut(keyboard(entry)[0][0].URL, "?start=")
+	if !ok || !strings.HasPrefix(payload, "vf_") {
+		fatal("缺少私聊验证链接")
+	}
+	inject(textUpdate(user, user, "private", name, "/start "+payload, 1))
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		raw, err := os.ReadFile(data)
 		if err == nil {
 			var st struct {
-				Verify map[string]struct {
-					UserID int64  `json:"user_id"`
-					Answer string `json:"answer"`
-					Status string `json:"status"`
-				} `json:"verify"`
+				Verify map[string]model.Verification `json:"verify"`
 			}
 			if json.Unmarshal(raw, &st) == nil {
-				for _, v := range st.Verify {
-					if v.UserID == user && v.Status == "pending" && v.Answer != "" {
-						return v.Answer
-					}
+				v := st.Verify[strings.TrimPrefix(payload, "vf_")]
+				if v.UserID == user && v.ChatID == g1 && v.Status == "pending" && v.PrivateMessageID > 0 {
+					return v
 				}
 			}
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	fatal("没有读到用户 %d 的验证答案", user)
-	return ""
+	fatal("没有读到用户 %d 的私聊验证记录", user)
+	return model.Verification{}
 }
 
 func logsOf(c *http.Client, chat int64) string {

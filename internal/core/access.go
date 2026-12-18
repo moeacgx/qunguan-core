@@ -172,7 +172,7 @@ func (s *Service) viewOf(acc Access) ChatView {
 		JEV:                        s.judgmentStatus(st),
 		CanSetNewMemberRestriction: acc.Chat.Type == "supergroup" && !acc.ReadOnly && acc.Member.Flags().CanRestrictMembers && controlAllowed(acc.Member, st.ControlAccess) && acc.Bot.IsManager(),
 		CanScheduleNight:           !acc.ReadOnly && acc.Member.Flags().CanRestrictMembers,
-		CanSetTurnstile:            !acc.ReadOnly && acc.Member.Flags().CanRestrictMembers && controlAllowed(acc.Member, st.ControlAccess) && acc.Bot.IsManager(),
+		CanSetTurnstile:            acc.Chat.Type == "supergroup" && !acc.ReadOnly && acc.Member.Flags().CanRestrictMembers && controlAllowed(acc.Member, st.ControlAccess) && acc.Bot.IsManager(),
 		RevivalProblem:             revivalProblem,
 		Chat:                       acc.Chat,
 		Settings:                   s.publicSettings(st),

@@ -100,7 +100,11 @@ func (s *Service) PatchSettings(ctx context.Context, actor, chatID int64, p Sett
 	if acc.Chat.IsChannel() && p.groupOnly() {
 		return s.store.Settings(chatID), denied("频道没有这项群功能")
 	}
-	if (p.TurnstileSiteKey != nil || p.TurnstileSecret != nil) && !acc.Member.Flags().CanRestrictMembers {
+	keysChanged := p.TurnstileSiteKey != nil || p.TurnstileSecret != nil
+	if acc.Chat.Type != "supergroup" && (keysChanged || p.VerifyType != nil && *p.VerifyType == "turnstile") {
+		return model.Settings{}, bad("Turnstile 需要限制新成员发言，仅支持超级群。")
+	}
+	if keysChanged && !acc.Member.Flags().CanRestrictMembers {
 		return model.Settings{}, denied("管理 Turnstile 需要限制成员权限。")
 	}
 	if p.RevivalEnabled != nil || p.RevivalMode != nil || p.RevivalGames != nil {
@@ -175,7 +179,7 @@ func (s *Service) PatchSettings(ctx context.Context, actor, chatID int64, p Sett
 		s.groupPermissionMu.Lock()
 		defer s.groupPermissionMu.Unlock()
 	}
-	verifyChange := p.VerifyEnabled != nil || p.VerifyType != nil || p.TurnstileSiteKey != nil || p.TurnstileSecret != nil
+	verifyChange := p.VerifyEnabled != nil || p.VerifyType != nil || keysChanged
 	if verifyChange || p.RevivalEnabled != nil || p.RevivalMode != nil || p.RevivalGames != nil {
 		s.revivalMu.Lock()
 		defer s.revivalMu.Unlock()
@@ -198,19 +202,20 @@ func (s *Service) PatchSettings(ctx context.Context, actor, chatID int64, p Sett
 		if err := validateRateLimitBotPermissions(acc.Bot, messageCheckEnabled, rateLimit); err != nil {
 			return err
 		}
-		if verifyChange && st.VerifyType == "turnstile" {
-			st.VerifyEnabled = s.publicSettings(*st).VerifyEnabled
-		}
+		wasTurnstile := st.VerifyType == "turnstile" && st.VerifyEnabled
 		if err := applyPatch(st, p); err != nil {
 			return err
 		}
-		if verifyChange {
-			if st.VerifyType == "turnstile" && st.VerifyEnabled && !acc.Bot.Flags().CanRestrictMembers {
-				return denied("机器人需要限制成员权限才能启用 Turnstile。")
-			}
-			return s.configureTurnstile(st, p)
+		if verifyChange && st.VerifyType == "turnstile" && st.VerifyEnabled && acc.Chat.Type != "supergroup" {
+			return bad("Turnstile 需要限制新成员发言，仅支持超级群。")
 		}
-		return nil
+		if !keysChanged && (wasTurnstile || st.VerifyType != "turnstile" || !st.VerifyEnabled) {
+			return nil
+		}
+		if st.VerifyType == "turnstile" && st.VerifyEnabled && !acc.Bot.Flags().CanRestrictMembers {
+			return denied("机器人需要限制成员权限才能启用 Turnstile。")
+		}
+		return s.configureTurnstile(st, p)
 	})
 	if a := actionOf(ctx); a != nil && err == nil {
 		a.saved = true

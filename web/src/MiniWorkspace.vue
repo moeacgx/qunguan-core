@@ -55,8 +55,9 @@ const catalog = computed(() => {
     const admission = [];
     if (supergroup && request.enabled) admission.push("申请审核");
     if (f.nickname_enabled || f.bio_enabled) admission.push("资料检查");
-    if (f.verify_enabled) admission.push((methods[f.verify_type] || "答题") + " · " + duration);
-    if (f.verify_type === "turnstile" && !f.verify_enabled && props.view.settings.turnstile_status?.problem) admission.push("Turnstile 待配置");
+    if (f.verify_type === "turnstile" && (!supergroup || props.view.settings.turnstile_status?.problem)) {
+      admission.push(f.verify_enabled ? "Turnstile 已开启 · 暂停计时" : "Turnstile 待配置");
+    } else if (f.verify_enabled) admission.push((methods[f.verify_type] || "答题") + " · " + duration);
     if (supergroup && f.revival_enabled) admission.push(props.view.revival_problem || "小游戏复活");
     add("verify", "进群验证", "新成员", "defaults", "#39a773", verify, supergroup ? "管理入群申请、资料检查、私聊验证与小游戏复活" : "管理资料检查与私聊验证", admission.join("、") || "新成员可直接进群");
     add("welcome", "进群欢迎", "新成员", "welcome", "#348af3", f.welcome_enabled, "新成员加入时发送欢迎消息", f.welcome_text || "编辑欢迎内容");

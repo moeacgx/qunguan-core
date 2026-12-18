@@ -281,27 +281,28 @@ type Verification struct {
 	VerifyBot     int64                   `json:"verify_bot,omitempty"`
 	RecoveryGames [MaxRevivalTries]string `json:"recovery_games,omitzero"`
 
-	RecoveryConfirmed bool      `json:"recovery_confirmed,omitempty"`
-	RecoveryBlocked   bool      `json:"recovery_blocked,omitempty"`
-	RecoveryKind      string    `json:"recovery_kind,omitempty"`
-	RecoveryUntil     int64     `json:"recovery_until,omitempty"`
-	RecoveryExpires   int64     `json:"recovery_expires,omitempty"`
-	RecoveryTries     int       `json:"recovery_tries,omitempty"`
-	RecoveryLast      int64     `json:"recovery_last,omitempty"`
-	RecoveryBot       int64     `json:"recovery_bot,omitempty"`
-	NewMemberMuted    bool      `json:"new_member_muted,omitempty"`
-	ID                string    `json:"id"`
-	ChatID            int64     `json:"chat_id"`
-	UserID            int64     `json:"user_id"`
-	Type              string    `json:"type"`
-	Answer            string    `json:"answer"`
-	Prompt            string    `json:"prompt"`
-	Attempts          int       `json:"attempts"`
-	MaxAttempts       int       `json:"max_attempts"`
-	ExpiresAt         time.Time `json:"expires_at"`
-	Status            string    `json:"status"`
-	MessageID         int       `json:"message_id"`
-	FailAction        string    `json:"fail_action"`
+	RecheckAt       time.Time `json:"recheck_at,omitzero"`
+	TimeoutSec      int       `json:"timeout_sec,omitempty"`
+	RecoveryBlocked bool      `json:"recovery_blocked,omitempty"`
+	RecoveryKind    string    `json:"recovery_kind,omitempty"`
+	RecoveryUntil   int64     `json:"recovery_until,omitempty"`
+	RecoveryExpires int64     `json:"recovery_expires,omitempty"`
+	RecoveryTries   int       `json:"recovery_tries,omitempty"`
+	RecoveryLast    int64     `json:"recovery_last,omitempty"`
+	RecoveryBot     int64     `json:"recovery_bot,omitempty"`
+	NewMemberMuted  bool      `json:"new_member_muted,omitempty"`
+	ID              string    `json:"id"`
+	ChatID          int64     `json:"chat_id"`
+	UserID          int64     `json:"user_id"`
+	Type            string    `json:"type"`
+	Answer          string    `json:"answer"`
+	Prompt          string    `json:"prompt"`
+	Attempts        int       `json:"attempts"`
+	MaxAttempts     int       `json:"max_attempts"`
+	ExpiresAt       time.Time `json:"expires_at"`
+	Status          string    `json:"status"`
+	MessageID       int       `json:"message_id"`
+	FailAction      string    `json:"fail_action"`
 	// FailPenalty is the explicit verify_failure penalty captured when this
 	// verification started. Nil (every verification saved by an older build) means
 	// FailAction alone decides, so a session in flight keeps the rule it began with.

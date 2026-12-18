@@ -80,7 +80,7 @@ onMounted(() => {
     <section v-if="!initData">
       <h2>从 Telegram 私聊进入</h2>
       <p>向群管机器人发送 <code>/revive</code>，再点「打开复活小游戏」。</p>
-      <p>仅限进群验证失败造成的禁言或封禁。其他处罚请联系群管理员。</p>
+      <p>仅限进群验证失败造成的禁言。封禁和其他处罚请联系群管理员。</p>
     </section>
     <template v-else-if="game">
       <p>{{ current.title }}</p>
@@ -96,7 +96,7 @@ onMounted(() => {
       <p v-else>每局限时 60 秒，每次验证失败最多挑战 3 次，开局即计次。</p>
       <section v-for="group in groups" :key="group.id">
         <h2>{{ group.title }}</h2>
-        <p>{{ group.kind === 'ban' ? '通关后可以重新申请入群。' : '通关后解除本次验证禁言。' }}</p>
+        <p>通关后解除本次验证禁言。</p>
         <template v-if="group.choices && group.remaining">
           <p>自选游戏 · 剩 {{ group.remaining }} 次</p>
           <button v-for="key in group.choices" :key="key" class="primary" :disabled="busy" @click="start(group, key)">{{ games[key].name }}</button>

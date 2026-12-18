@@ -27,9 +27,25 @@ var turnstileSiteKey = regexp.MustCompile(`^0x[A-Za-z0-9_-]{22}$`)
 var turnstileSecret = regexp.MustCompile(`^0x[A-Za-z0-9_-]{30,126}$`)
 
 type turnstileService struct {
-	box  cipher.AEAD
-	mu   sync.Mutex
-	used map[[32]byte]time.Time
+	box      cipher.AEAD
+	mu       sync.Mutex
+	used     map[[32]byte]struct{}
+	queue    []tokenReservation
+	groups   map[int64]*turnstileQuota
+	sessions map[string]*turnstileQuota
+}
+
+type tokenReservation struct {
+	hash    [32]byte
+	chat    int64
+	id      string
+	expires time.Time
+}
+
+type turnstileQuota struct {
+	active int
+	count  int
+	next   time.Time
 }
 
 func newTurnstile(master string) turnstileService {
@@ -45,7 +61,10 @@ func newTurnstile(master string) turnstileService {
 	if err != nil {
 		return turnstileService{}
 	}
-	return turnstileService{box: box, used: make(map[[32]byte]time.Time)}
+	return turnstileService{
+		box: box, used: make(map[[32]byte]struct{}),
+		groups: make(map[int64]*turnstileQuota), sessions: make(map[string]*turnstileQuota),
+	}
 }
 
 func turnstileBinding(st model.Settings) []byte {
@@ -92,9 +111,6 @@ func (s *Service) publicSettings(st model.Settings) model.Settings {
 	status, _ := s.turnstileConfig(st)
 	st.TurnstileStatus = &status
 	st.TurnstileSealed = ""
-	if st.VerifyType == "turnstile" && status.Problem != "" {
-		st.VerifyEnabled = false
-	}
 	return st
 }
 
@@ -140,22 +156,56 @@ type TurnstileInput struct {
 	Token    string `json:"token"`
 }
 
-// 提交前原子占用摘要。网络结果不确定时也要求新令牌，跨进程防重由 Siteverify 保证。
-func (t *turnstileService) reserve(token string) bool {
+// 各群独立限额，摘要全局去重。按到期顺序回收，跨进程单次消费由 Siteverify 保证。
+func (t *turnstileService) reserve(v model.Verification, token string) (func(), error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	now := time.Now()
-	for hash, expiry := range t.used {
-		if !expiry.After(now) {
-			delete(t.used, hash)
+	for len(t.queue) > 0 && !t.queue[0].expires.After(now) {
+		old := t.queue[0]
+		t.queue = t.queue[1:]
+		delete(t.used, old.hash)
+		group, session := t.groups[old.chat], t.sessions[old.id]
+		group.count--
+		session.count--
+		if group.count == 0 && group.active == 0 {
+			delete(t.groups, old.chat)
+		}
+		if session.count == 0 && session.active == 0 {
+			delete(t.sessions, old.id)
 		}
 	}
 	hash := sha256.Sum256([]byte(token))
-	if _, exists := t.used[hash]; exists || len(t.used) >= 8192 {
-		return false
+	if _, exists := t.used[hash]; exists {
+		return nil, bad("令牌已提交，请重新验证。")
 	}
-	t.used[hash] = now.Add(5 * time.Minute)
-	return true
+	group, session := t.groups[v.ChatID], t.sessions[v.ID]
+	if group == nil {
+		group = &turnstileQuota{}
+	}
+	if session == nil {
+		session = &turnstileQuota{}
+	}
+	if session.active > 0 || now.Before(session.next) || session.count >= 20 {
+		return nil, bad("本次验证提交过于频繁，请稍后重试。")
+	}
+	if group.active >= 8 || group.count >= 512 {
+		return nil, bad("本群验证繁忙，请稍后重试。")
+	}
+	t.used[hash] = struct{}{}
+	t.queue = append(t.queue, tokenReservation{hash, v.ChatID, v.ID, now.Add(5 * time.Minute)})
+	group.count++
+	group.active++
+	session.count++
+	session.active++
+	session.next = now.Add(3 * time.Second)
+	t.groups[v.ChatID], t.sessions[v.ID] = group, session
+	return func() {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		group.active--
+		session.active--
+	}, nil
 }
 
 func siteverify(ctx context.Context, secret, token, host, binding string) error {
@@ -201,7 +251,7 @@ func (s *Service) turnstileSession(user int64, id string) (model.Verification, m
 	chat, ok := s.store.Chat(v.ChatID)
 	st := s.store.Settings(v.ChatID)
 	// 验证方式由入群记录固定。切换群模式只影响下一位成员，换密钥时用新配置重新出题。
-	if !ok || chat.Removed || !chat.IsGroup() || v.Type != "turnstile" || !v.PrivateOnly || v.PrivateMessageID <= 0 || v.VerifyBot <= 0 || v.VerifyBot != s.botIdentity().ID {
+	if !ok || chat.Removed || chat.Type != "supergroup" || v.Type != "turnstile" || !v.PrivateOnly || v.PrivateMessageID <= 0 || v.VerifyBot <= 0 || v.VerifyBot != s.botIdentity().ID {
 		return v, st, denied("请通过本次私聊验证按钮进入。")
 	}
 	return v, st, nil
@@ -225,10 +275,16 @@ func (s *Service) Turnstile(ctx context.Context, in TurnstileInput) (any, error)
 	if in.Action == "open" {
 		return map[string]any{"site_key": st.TurnstileSiteKey, "binding": binding, "seconds": max(1, int(time.Until(v.ExpiresAt).Seconds()))}, nil
 	}
-	if in.Action != "submit" || len(in.Token) == 0 || len(in.Token) > 2048 || strings.TrimSpace(in.Token) != in.Token || !s.turnstile.reserve(in.Token) {
+	if in.Action != "submit" || len(in.Token) == 0 || len(in.Token) > 2048 || strings.TrimSpace(in.Token) != in.Token {
 		return nil, bad("请获取新的验证令牌后再提交。")
 	}
-	if err := siteverify(ctx, secret, in.Token, status.Hostname, binding); err != nil {
+	release, err := s.turnstile.reserve(v, in.Token)
+	if err != nil {
+		return nil, err
+	}
+	err = siteverify(ctx, secret, in.Token, status.Hostname, binding)
+	release()
+	if err != nil {
 		return nil, err
 	}
 	// 外部请求期间允许超时、处罚和设置更新。提交前在同一临界区重新核对。

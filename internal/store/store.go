@@ -552,7 +552,7 @@ func (s *Store) WrongVerify(id string) (model.Verification, bool, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	v, ok := s.st.Verify[id]
-	if !ok || v.Status != "pending" {
+	if !ok || v.Status != "pending" || v.RecoveryBlocked || !v.RecheckAt.IsZero() {
 		return model.Verification{}, false, false
 	}
 	v.Attempts++
@@ -575,7 +575,7 @@ func (s *Store) ClaimVerify(id, next string) (model.Verification, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	v, ok := s.st.Verify[id]
-	if !ok || v.Status != "pending" {
+	if !ok || v.Status != "pending" || v.RecoveryBlocked || !v.RecheckAt.IsZero() {
 		return model.Verification{}, false
 	}
 	v.Status = next
@@ -591,7 +591,21 @@ func (s *Store) DueVerifications(now time.Time) []model.Verification {
 	defer s.mu.Unlock()
 	var out []model.Verification
 	for _, v := range s.st.Verify {
-		if v.Status == "pending" && !v.ExpiresAt.After(now) {
+		if v.Status != "pending" && v.Status != "passed_waiting_restore" {
+			continue
+		}
+		switch {
+		case v.RecoveryBlocked:
+			out = append(out, *v)
+		case !v.RecheckAt.IsZero():
+			if !v.RecheckAt.After(now) {
+				out = append(out, *v)
+				// 暂停标记已持久化，轮询退避仅更新内存，避免每次复查都写整份状态。
+				v.RecheckAt = now.Add(15 * time.Second)
+			}
+		case v.Status == "passed_waiting_restore" && (v.PriorUntil <= now.Unix() || v.PriorUntil-now.Unix() >= 40):
+			out = append(out, *v)
+		case v.Status == "pending" && !v.ExpiresAt.After(now):
 			out = append(out, *v)
 		}
 	}

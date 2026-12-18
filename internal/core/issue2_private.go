@@ -120,6 +120,9 @@ func (s *Service) sendPrivateVerifyPrompt(ctx context.Context, v model.Verificat
 		}
 		msg, err = s.tg.SendMessage(ctx, v.UserID, prompt, kb)
 	case "turnstile":
+		if chat.Type != "supergroup" {
+			return bad("Turnstile 仅支持超级群，请联系管理员。")
+		}
 		address := s.miniURL("/verify")
 		status, _ := s.turnstileConfig(s.store.Settings(v.ChatID))
 		if status.Problem != "" {
@@ -138,7 +141,7 @@ func (s *Service) sendPrivateVerifyPrompt(ctx context.Context, v model.Verificat
 	s.revivalMu.Lock()
 	defer s.revivalMu.Unlock()
 	latest, ok := s.store.Verify(v.ID)
-	if !ok || latest.Status != "pending" || latest.RecoveryBlocked || !time.Now().Before(latest.ExpiresAt) {
+	if !ok || latest.Status != "pending" || latest.RecoveryBlocked || !latest.RecheckAt.IsZero() || !time.Now().Before(latest.ExpiresAt) {
 		s.scheduleCleanup(v.UserID, msg.MessageID, 0)
 		return bad("验证已结束，请联系管理员。")
 	}

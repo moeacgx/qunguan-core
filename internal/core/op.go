@@ -205,7 +205,7 @@ func newWithBot(st *store.Store, api tg.API, judge jev.Judge, me tg.User, opt Op
 		}
 	}
 
-	return &Service{
+	svc := &Service{
 		store: st, tg: api, jev: judge, owner: opt.OwnerID, bot: me,
 		publicBase: opt.PublicBase, miniBase: opt.MiniBase, token: opt.Token, localFixture: opt.LocalFixture,
 		turnstile:  newTurnstile(opt.TurnstileMasterKey),
@@ -217,4 +217,6 @@ func newWithBot(st *store.Store, api tg.API, judge jev.Judge, me tg.User, opt Op
 		activation:   activationMgr,
 		appCtx:       appCtx,
 	}
+	svc.pauseUnavailableTurnstile()
+	return svc
 }
