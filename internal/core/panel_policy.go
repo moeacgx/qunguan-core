@@ -197,23 +197,17 @@ func boolBit(v bool) string {
 	return "0"
 }
 
-// joinReqCode is the screening the page showed: enabled, nickname, bio as 0/1.
-func joinReqCode(j model.JoinRequestScreening) string {
-	return boolBit(j.Enabled) + boolBit(j.CheckNickname) + boolBit(j.CheckBio)
-}
-
 func renderJoinReqScreen(head, id string, j model.JoinRequestScreening, back tg.InlineButton) (string, *tg.InlineKeyboard) {
-	exp := ":" + joinReqCode(j)
+	exp := ":" + settingsFingerprint(j)
 	text := menuBody(head, "超级群中仅拒绝明确违规的申请，其余留给管理员审核。", j.Enabled)
 	text += "\n昵称 · " + checkStatus(j.Enabled, j.CheckNickname) + "　个人简介 · " + checkStatus(j.Enabled, j.CheckBio)
 	if !j.Enabled {
 		text += "\n开启前，请授予机器人邀请用户的权限。"
 	}
-	field := func(label, key string, on bool) []tg.InlineButton {
-		prefix := "jr:" + id + ":" + key + ":"
-		return switchRow(id, label, on, prefix+"1"+exp, prefix+"0"+exp)
-	}
-	return text, keyboard(field("状态", "en", j.Enabled), field("检查昵称", "nk", j.CheckNickname), field("检查个人简介", "bio", j.CheckBio),
+	prefix := "jr:" + id + ":"
+	return text, keyboard(switchRow(id, "状态", j.Enabled, prefix+"en:1"+exp, prefix+"en:0"+exp),
+		modeRow(id, "昵称", profileMode(j.CheckNickname, j.NicknameDirectOnly), prefix+"nk:", exp),
+		modeRow(id, "个人简介", profileMode(j.CheckBio, j.BioDirectOnly), prefix+"bio:", exp),
 		row(rulesButton(id, "joinreq")),
 		row(btn("📋 查看审核记录", "nav:"+id+":reviews")), row(back))
 }

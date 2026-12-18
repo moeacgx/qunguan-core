@@ -183,14 +183,17 @@ func ClonePenalties(in map[string]Penalty) map[string]Penalty {
 // updates. It is off by default; an undecided request always stays with the
 // human admins.
 type JoinRequestScreening struct {
+	ProfileReview
 	Enabled       bool `json:"enabled"`
 	CheckNickname bool `json:"check_nickname"`
 	CheckBio      bool `json:"check_bio"`
 }
 
 type Settings struct {
+	ProfileReview
 	NewMemberRestriction    *NewMemberRestriction `json:"new_member_restriction"`
 	AntiSpam                AntiSpam              `json:"anti_spam"`
+	RateLimit               RateLimit             `json:"rate_limit"`
 	SpeechChecks            SpeechChecks          `json:"speech_checks"`
 	NightMode               NightMode             `json:"night_mode"`
 	MemberStatisticsEnabled bool                  `json:"member_statistics_enabled"`
@@ -227,6 +230,7 @@ type Settings struct {
 func DefaultSettings(chatID int64) Settings {
 	return Settings{
 		AntiSpam:             DefaultAntiSpam(),
+		RateLimit:            DefaultRateLimit(),
 		NightMode:            DefaultNightMode(),
 		NewMemberRestriction: &NewMemberRestriction{Minutes: 1},
 		ChatID:               chatID,
@@ -343,7 +347,8 @@ type Panel struct {
 
 // GlobalDefaults holds default rules for new groups joining for the first time
 type GlobalDefaults struct {
-	SpeechChecks        ProfileChecks    `json:"speech_checks"`
+	ProfileReview
+	SpeechChecks        SpeechContent    `json:"speech_checks"`
 	WelcomeEnabled      bool             `json:"welcome_enabled"`
 	WelcomeText         string           `json:"welcome_text"`
 	VerifyEnabled       bool             `json:"verify_enabled"`
@@ -355,6 +360,7 @@ type GlobalDefaults struct {
 	KeywordEnabled      bool             `json:"keyword_enabled"`
 	Keywords            []string         `json:"keywords"`
 	AdEnabled           bool             `json:"ad_enabled"`
+	RateLimit           RateLimit        `json:"rate_limit"`
 	NicknameEnabled     bool             `json:"nickname_enabled"`
 	BioEnabled          bool             `json:"bio_enabled"`
 	RequireAvatar       bool             `json:"require_avatar"`

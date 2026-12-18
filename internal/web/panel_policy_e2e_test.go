@@ -161,7 +161,7 @@ func TestPolicyPanelJoinRequestScreening(t *testing.T) {
 	if !strings.Contains(page.Text, "南港值班群") || !strings.Contains(page.Text, "入群申请审核：关") {
 		t.Fatalf("screening page: %s", page.Text)
 	}
-	if a := w.press(reX, page, "检查昵称"); a != "" {
+	if a := w.press(reX, page, "直接＋JEV"); a != "" {
 		t.Fatalf("nickname: %s", a)
 	}
 
@@ -196,13 +196,13 @@ func TestPolicyPanelJoinRequestScreening(t *testing.T) {
 	if rec.Code != 200 {
 		t.Fatalf("web write: %d %s", rec.Code, rec.Body.String())
 	}
-	if a := w.press(reX, old, "检查昵称"); !strings.Contains(a, "已在别处被修改") {
+	if a := w.press(reX, old, "直接＋JEV"); !strings.Contains(a, "已在别处被修改") {
 		t.Fatalf("stale screening button: %q", a)
 	}
 	if got := w.policyOf(reX, reG1).Join; got != (model.JoinRequestScreening{Enabled: true, CheckNickname: true, CheckBio: true}) {
 		t.Fatalf("conflict overwrote the web value: %+v", got)
 	}
-	if !strings.Contains(w.panel(reX).Text, "检查简介：开") {
+	if !strings.Contains(w.panel(reX).Text, "个人简介 · 生效") {
 		t.Fatalf("redraw after conflict: %s", w.panel(reX).Text)
 	}
 }

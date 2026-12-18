@@ -111,14 +111,14 @@ func (s *Service) screenProfile(ctx context.Context, st model.Settings, chat mod
 	if text == "" {
 		return "资料缺失或 Telegram 未提供，无法判断", false
 	}
-	result := s.evaluateProfile(ctx, st, chat.ID, userID, kind, text)
+	result := s.evaluateProfile(ctx, st, chat.ID, userID, kind, text, st.JoinRequestScreening.DirectOnly(kind))
 	evidence := clip(strings.Join(strings.Fields(result.detail), " "), 220)
 	switch result.action {
 	case "kick", "mute":
 		return "违规 · " + evidence, true
 	case "allow":
 		return "放行 · " + evidence, false
-	case "delete":
+	case "delete", "not_applicable":
 		return "不确定，资料不适用删除消息 · " + evidence, false
 	default:
 		return "不确定 · " + evidence, false

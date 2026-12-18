@@ -237,10 +237,14 @@ func (s *Store) UpsertChat(c model.Chat) error {
 				def.KeywordEnabled = gd.KeywordEnabled
 				def.Keywords = append([]string(nil), gd.Keywords...)
 				def.AdEnabled = gd.AdEnabled
+				if gd.RateLimit.WindowSeconds > 0 {
+					def.RateLimit = gd.RateLimit
+				}
 				def.NicknameEnabled = gd.NicknameEnabled
 				def.BioEnabled = gd.BioEnabled
 				def.MessageCheckEnabled = gd.MessageCheckEnabled
-				def.SpeechChecks.ProfileChecks = gd.SpeechChecks
+				def.SpeechChecks.SpeechContent = gd.SpeechChecks
+				def.ProfileReview = gd.ProfileReview
 				def.RequireAvatar = gd.RequireAvatar
 				def.RequireUsername = gd.RequireUsername
 				def.ModerationRules = append([]model.ModerationRule{}, gd.ModerationRules...)
@@ -317,6 +321,9 @@ func (s *Store) Settings(chatID int64) model.Settings {
 }
 
 func cloneSettings(in model.Settings) model.Settings {
+	if in.RateLimit.WindowSeconds == 0 {
+		in.RateLimit = model.DefaultRateLimit()
+	}
 	// 旧群没有此字段，显式保存的 0 则表示永久，两者需分开处理。
 	restriction := model.NewMemberRestriction{Minutes: 1}
 	if in.NewMemberRestriction != nil {

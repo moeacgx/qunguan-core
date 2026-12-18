@@ -101,20 +101,6 @@ func (s *Service) cbPenalty(ctx context.Context, q *tg.CallbackQuery, privateID 
 	return redrawErr
 }
 
-func parseJoinCode(c string) (model.JoinRequestScreening, bool) {
-	if len(c) != 3 {
-		return model.JoinRequestScreening{}, false
-	}
-	for i := 0; i < 3; i++ {
-		if c[i] != '0' && c[i] != '1' {
-			return model.JoinRequestScreening{}, false
-		}
-	}
-	return model.JoinRequestScreening{Enabled: c[0] == '1', CheckNickname: c[1] == '1', CheckBio: c[2] == '1'}, true
-}
-
-// cbJoinRequest handles jr:<chat>:<field>:<new>:<exp>. The bot never touches an
-// individual request from the panel; this only changes the screening switches.
 func (s *Service) cbJoinRequest(ctx context.Context, q *tg.CallbackQuery, privateID int64, mid int, rest string) error {
 	f := strings.Split(rest, ":")
 	if len(f) != 4 {
@@ -124,34 +110,40 @@ func (s *Service) cbJoinRequest(ctx context.Context, q *tg.CallbackQuery, privat
 	if err != nil {
 		return bad("聊天无效")
 	}
-	if f[2] != "0" && f[2] != "1" {
-		return bad("按钮无效")
-	}
-	want, ok := parseJoinCode(f[3])
-	if !ok {
-		return bad("按钮无效")
-	}
 	if err := s.policyTarget(q, privateID, mid, chatID); err != nil {
 		return err
 	}
-	on := f[2] == "1"
+	want := s.store.Settings(chatID).JoinRequestScreening
+	if settingsFingerprint(want) != f[3] {
+		return joinRequestConflict()
+	}
 	patch := JoinRequestScreeningPatch{}
-	switch f[1] {
-	case "en":
-		patch.Enabled = &on
-	case "nk":
-		patch.CheckNickname = &on
-	case "bio":
-		patch.CheckBio = &on
-	default:
-		return bad("按钮无效")
+	if f[1] == "en" {
+		if f[2] != "0" && f[2] != "1" {
+			return bad("按钮无效")
+		}
+		enabled := f[2] == "1"
+		patch.Enabled = &enabled
+	} else {
+		if !validCheckMode(f[2]) {
+			return bad("检查方式无效")
+		}
+		enabled, directOnly := f[2] != checkOff, f[2] == checkDirect
+		switch f[1] {
+		case "nk":
+			patch.CheckNickname, patch.NicknameDirectOnly = &enabled, &directOnly
+		case "bio":
+			patch.CheckBio, patch.BioDirectOnly = &enabled, &directOnly
+		default:
+			return bad("按钮无效")
+		}
 	}
 	_, werr := s.policyWrite(ctx, q.From.ID, chatID, PolicyPatch{
 		JoinRequestScreening:         &patch,
 		ExpectedJoinRequestScreening: &want,
 	})
-	if derr := s.showScreen(ctx, q.From.ID, privateID, mid, chatID, "joinreq"); werr == nil {
-		return derr
+	if werr != nil {
+		return werr
 	}
-	return werr
+	return s.showScreen(ctx, q.From.ID, privateID, mid, chatID, "joinreq")
 }

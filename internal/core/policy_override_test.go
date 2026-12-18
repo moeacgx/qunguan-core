@@ -239,6 +239,12 @@ func TestOverride_ProfileHardRuleUsesModulePenaltyWithoutAskingJEV(t *testing.T)
 			if w.jevCount() != 0 {
 				t.Fatal("a hard rule hit must not ask the model")
 			}
+			if ruleAction == "delete" {
+				if w.count("restrictChatMember")+w.count("banChatMember") != 0 {
+					t.Fatal("旧资料删除规则不适用于成员处罚")
+				}
+				return
+			}
 			c, ok := w.last("restrictChatMember")
 			if !ok || w.count("restrictChatMember") != 1 || w.count("banChatMember") != 0 {
 				t.Fatalf("calls=%+v", w.calls)

@@ -21,19 +21,20 @@ import (
 // "unconfigured" (nothing set), "running" (active), "unknown" (configured but
 // not confirmed active, e.g. identity known while polling is stopped).
 type SystemStatus struct {
-	BotID          int64  `json:"bot_id"`
-	BotUsername    string `json:"bot_username"`
-	BotConfigured  bool   `json:"bot_configured"`
-	BotState       string `json:"bot_state"`
-	PollingRunning bool   `json:"polling_running"`
-	PollingState   string `json:"polling_state"` // "running" | "stopped"
-	ExpireRunning  bool   `json:"expire_running"`
-	JEVConfigured  bool   `json:"jev_configured"`
-	JEVState       string `json:"jev_state"`              // "unconfigured" | "running" | "unknown"
-	JEVSource      string `json:"jev_source,omitempty"`   // "saved" | "env"
-	JEVBaseURL     string `json:"jev_base_url,omitempty"` // URL only, never the key
-	JEVModel       string `json:"jev_model,omitempty"`
-	JEVTimeoutMS   int    `json:"jev_timeout_ms,omitempty"`
+	BotID           int64  `json:"bot_id"`
+	BotUsername     string `json:"bot_username"`
+	BotConfigured   bool   `json:"bot_configured"`
+	BotState        string `json:"bot_state"`
+	PollingRunning  bool   `json:"polling_running"`
+	PollingState    string `json:"polling_state"` // "running" | "stopped"
+	ExpireRunning   bool   `json:"expire_running"`
+	JEVConfigured   bool   `json:"jev_configured"`
+	JEVState        string `json:"jev_state"`              // "unconfigured" | "running" | "unknown"
+	JEVSource       string `json:"jev_source,omitempty"`   // "saved" | "env"
+	JEVBaseURL      string `json:"jev_base_url,omitempty"` // URL only, never the key
+	JEVModel        string `json:"jev_model,omitempty"`
+	JEVDefaultModel string `json:"jev_default_model"`
+	JEVTimeoutMS    int    `json:"jev_timeout_ms,omitempty"`
 }
 
 // judge returns the active JEV judge under the lock that guards hot swaps.
@@ -68,15 +69,23 @@ func (s *Service) GetSystemStatus() SystemStatus {
 		}
 	}
 
-	_, disabled := s.judge().(jev.Disabled)
+	activeJudge := s.judge()
+	defaultModel, defaultTimeout := judgeDefaults(activeJudge)
+	status.JEVDefaultModel = defaultModel
+	status.JEVTimeoutMS = defaultTimeout
+	_, disabled := activeJudge.(jev.Disabled)
 	jevCfg := s.store.JEVConfig()
 	switch {
 	case jevCfg != nil && jevCfg.Configured:
 		status.JEVConfigured = true
 		status.JEVSource = "saved"
 		status.JEVBaseURL = jevCfg.BaseURL
-		status.JEVModel = jevCfg.Model
-		status.JEVTimeoutMS = jevCfg.Timeout
+		status.JEVModel = defaultModel
+		status.JEVTimeoutMS = defaultTimeout
+		if target, err := normalizeJEVTarget(jevCfg.BaseURL, jevCfg.Model, jevCfg.Timeout); err == nil {
+			status.JEVModel = target.model
+			status.JEVTimeoutMS = target.timeoutMS
+		}
 		// Saved but the active judge is still the disabled stub: cannot confirm it is live.
 		status.JEVState = "running"
 		if disabled {
@@ -85,6 +94,8 @@ func (s *Service) GetSystemStatus() SystemStatus {
 	case !disabled:
 		// Judge supplied by environment at startup, nothing saved.
 		status.JEVConfigured = true
+		status.JEVModel = defaultModel
+		status.JEVTimeoutMS = defaultTimeout
 		status.JEVSource = "env"
 		status.JEVState = "running"
 	}
@@ -205,6 +216,7 @@ func (s *Service) GetGlobalDefaults() *model.GlobalDefaults {
 	if gd == nil {
 		// Return empty defaults if not set
 		return &model.GlobalDefaults{
+			RateLimit:        model.DefaultRateLimit(),
 			VerifyType:       "math",
 			VerifyTimeoutSec: 60,
 			VerifyFailAction: "kick",
@@ -278,6 +290,15 @@ func (s *Service) putGlobalDefaults(defaults model.GlobalDefaults, expected *[]m
 		return bad("问题太长")
 	}
 
+	if !validMessageMode(defaults.SpeechChecks.MessageMode) {
+		return bad("消息检查方式无效")
+	}
+	if defaults.RateLimit.WindowSeconds == 0 {
+		defaults.RateLimit = model.DefaultRateLimit()
+	}
+	if err := validateRateLimit(defaults.RateLimit); err != nil {
+		return err
+	}
 	keepRules := checked && defaults.ModerationRules == nil
 	if !keepRules {
 		var previous []model.ModerationRule
@@ -347,8 +368,8 @@ func (s *Service) GetJEVConfig() *model.JEVConfig {
 	jevCfg := s.store.JEVConfig()
 	if jevCfg == nil {
 		return &model.JEVConfig{
-			Model:   "jev-guard",
-			Timeout: 1500,
+			Model:   jev.DefaultModel,
+			Timeout: jev.DefaultTimeoutMS,
 		}
 	}
 
@@ -359,12 +380,6 @@ func (s *Service) GetJEVConfig() *model.JEVConfig {
 	}
 	return &cfg
 }
-
-const (
-	jevDefaultModel   = "jev-guard"
-	jevDefaultTimeout = 1500
-	jevMaxTimeout     = 10000
-)
 
 // jevTarget is a cleaned JEV endpoint. The connectivity test and the save path
 // both build it with normalizeJEVTarget, so the two cannot disagree on URL
@@ -380,10 +395,10 @@ func normalizeJEVTarget(baseURL, modelStr string, timeout int) (jevTarget, error
 	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	modelStr = strings.TrimSpace(modelStr)
 	if modelStr == "" {
-		modelStr = jevDefaultModel
+		modelStr = jev.DefaultModel
 	}
-	if timeout <= 0 || timeout > jevMaxTimeout {
-		timeout = jevDefaultTimeout
+	if timeout <= 0 || timeout > jev.MaxTimeoutMS {
+		timeout = jev.DefaultTimeoutMS
 	}
 
 	parsedURL, err := url.Parse(baseURL)
@@ -491,16 +506,18 @@ func (s *Service) putJEVConfigInternal(ctx context.Context, baseURL, key, modelS
 		Timeout:    t.timeoutMS,
 		Configured: true,
 	}
+	// 持久化与热切换保持相同顺序。耗时的连通测试在锁外完成。
+	s.jevMu.Lock()
+	defer s.jevMu.Unlock()
 	if err := s.store.PutJEVConfig(cfg); err != nil {
 		slog.Error("failed to save JEV config", "err", err)
 		// Keep old config and running client
 		return unauth("JEV 配置保存失败")
 	}
 
-	// Reinitialize JEV client with new config
-	s.jevMu.Lock()
+	s.jevRevision++
+	s.lastJudgments = nil
 	s.jev = jev.New(t.baseURL, key, t.model, time.Duration(t.timeoutMS)*time.Millisecond)
-	s.jevMu.Unlock()
 
 	slog.Info("JEV client reinitialized", "host", t.host, "model", t.model, "timeout_ms", t.timeoutMS)
 	return nil

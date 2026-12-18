@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"qunguan/internal/jev"
 )
 
 type Fixture struct {
@@ -38,8 +40,8 @@ func Load() (Config, error) {
 		APIBase:       strings.TrimRight(os.Getenv("QG_BOT_API_BASE"), "/"),
 		JEVBase:       strings.TrimRight(os.Getenv("QG_JEV_BASE"), "/"),
 		JEVKey:        os.Getenv("QG_JEV_KEY"),
-		JEVModel:      env("QG_JEV_MODEL", "jev-guard"),
-		JEVTimeout:    1500 * time.Millisecond,
+		JEVModel:      env("QG_JEV_MODEL", jev.DefaultModel),
+		JEVTimeout:    jev.DefaultTimeoutMS * time.Millisecond,
 		HTTPAddr:      env("QG_HTTP_ADDR", "127.0.0.1:18110"),
 		DataFile:      env("QG_DATA_FILE", "data/state.json"),
 		OwnerID:       0,

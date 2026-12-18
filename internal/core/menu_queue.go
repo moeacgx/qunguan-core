@@ -222,7 +222,7 @@ func (m *menuQueue) offer(ctx context.Context, s *Service, u tg.Update) bool {
 		page, _ := raw.(*menuPage)
 		if _, busy := m.pending.LoadOrStore(menuClick{id, q.Data}, true); !busy {
 			select {
-			case m.lanes[uint64(id)%16] <- menuJob{u, page}:
+			case m.lanes[uint64(id)%16] <- menuJob{update: u, page: page}:
 			default:
 				m.pending.Delete(menuClick{q.From.ID, q.Data})
 				text = "操作繁忙，请稍后重试"

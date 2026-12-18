@@ -15,6 +15,12 @@ import (
 	"time"
 )
 
+const (
+	DefaultModel     = "jev-guard"
+	DefaultTimeoutMS = 1500
+	MaxTimeoutMS     = 10000
+)
+
 type Request struct {
 	Kind   string `json:"kind"`
 	Text   string `json:"text"`
@@ -84,13 +90,22 @@ type Client struct {
 }
 
 func New(base, key, model string, timeout time.Duration) *Client {
-	if timeout <= 0 {
-		timeout = 1500 * time.Millisecond
+	model = strings.TrimSpace(model)
+	if model == "" {
+		model = DefaultModel
+	}
+	if timeout <= 0 || timeout > MaxTimeoutMS*time.Millisecond {
+		timeout = DefaultTimeoutMS * time.Millisecond
 	}
 	return &Client{
 		base: strings.TrimRight(base, "/"), key: key, model: model, timeout: timeout,
 		http: &http.Client{Timeout: timeout + 200*time.Millisecond}, now: time.Now,
 	}
+}
+
+// Defaults 只返回判断时可公开的参数，供群管理页显示。
+func (c *Client) Defaults() (string, int) {
+	return c.model, int(c.timeout.Milliseconds())
 }
 
 func (c *Client) Judge(ctx context.Context, in Request) (Result, error) {

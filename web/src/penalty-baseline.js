@@ -98,10 +98,16 @@ export function penaltyErrors(draft, baseline) {
 }
 
 export function joinDraft(value) {
-  return { enabled: value?.enabled === true, check_nickname: value?.check_nickname === true, check_bio: value?.check_bio === true };
+  return {
+    enabled: value?.enabled === true,
+    check_nickname: value?.check_nickname === true,
+    check_bio: value?.check_bio === true,
+    nickname_direct_only: value?.nickname_direct_only === true,
+    bio_direct_only: value?.bio_direct_only === true,
+  };
 }
 
-// 申请审核整组提交，expected_join_request_screening 带读取时完整的三个布尔值。
+// 申请审核整组提交，expected_join_request_screening 带读取时的全部检查项和判断方式。
 export function joinPatch(draft, baseline) {
   const next = joinDraft(draft);
   const base = joinDraft(baseline);

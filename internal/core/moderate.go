@@ -92,10 +92,16 @@ func judgmentError(err error) string {
 	return reason
 }
 
-func (s *Service) evaluateProfile(ctx context.Context, st model.Settings, chatID, userID int64, kind, text string) profileResult {
+func (s *Service) evaluateProfile(ctx context.Context, st model.Settings, chatID, userID int64, kind, text string, directOnly bool) profileResult {
 	match := ruleengine.New(st.ModerationRules).Match(text, kind)
 	if rule := match.Matched; rule != nil {
+		if rule.Action == "delete" {
+			return profileResult{"not_applicable", "旧规则仅删除消息，资料不适用 · rule_id=" + rule.ID}
+		}
 		return profileResult{rule.Action, fmt.Sprintf("命中%s「%s」 rule_id=%s source=direct", ruleKindLabel(rule.Kind), rule.Pattern, rule.ID)}
+	}
+	if directOnly {
+		return profileResult{"allow", "仅直接规则 · 未命中"}
 	}
 	keywords := st.Keywords
 	if len(match.ReviewRules) > 0 {
@@ -104,7 +110,7 @@ func (s *Service) evaluateProfile(ctx context.Context, st model.Settings, chatID
 			keywords = append(keywords, rule.Pattern)
 		}
 	}
-	res, err := s.judge().Judge(ctx, jev.Request{
+	res, err := s.judgeContent(ctx, jev.Request{
 		Kind: kind, Text: text, ChatID: chatID, UserID: userID, Model: st.JEVModel,
 		Policy: jev.Policy{Keywords: keywords},
 	})
@@ -123,7 +129,7 @@ func (s *Service) evaluateProfile(ctx context.Context, st model.Settings, chatID
 }
 
 func (s *Service) applyProfile(ctx context.Context, st model.Settings, chat model.Chat, userID int64, kind, text string) string {
-	v, detail := s.profileVerdict(ctx, st, chat.ID, userID, kind, text)
+	v, detail := s.profileVerdict(ctx, st, chat.ID, userID, kind, text, st.ProfileReview)
 	if v.action == "" {
 		return ""
 	}
@@ -131,13 +137,15 @@ func (s *Service) applyProfile(ctx context.Context, st model.Settings, chat mode
 }
 
 // 进群和发言共享单项判定，资料本身没有可删除的消息。
-func (s *Service) profileVerdict(ctx context.Context, st model.Settings, chatID, userID int64, kind, text string) (verdict, string) {
+func (s *Service) profileVerdict(ctx context.Context, st model.Settings, chatID, userID int64, kind, text string, review model.ProfileReview) (verdict, string) {
 	if text == "" {
 		s.modlog(chatID, userID, kind, "skipped_missing", ruleScopeLabel(kind)+"不可得，跳过该项")
 		return verdict{}, ""
 	}
-	result := s.evaluateProfile(ctx, st, chatID, userID, kind, text)
+	result := s.evaluateProfile(ctx, st, chatID, userID, kind, text, review.DirectOnly(kind))
 	switch result.action {
+	case "not_applicable":
+		s.modlog(chatID, userID, kind, "skipped_not_applicable", result.detail)
 	case "":
 		s.modlog(chatID, userID, kind, "skipped_unavailable", result.detail)
 	case "allow":
@@ -202,7 +210,7 @@ func (s *Service) moderateMessage(ctx context.Context, st model.Settings, m *tg.
 			messageID = 0
 		}
 		check := func(kind, text string) {
-			v, reason := s.profileVerdict(ctx, st, stored.ID, userID, kind, text)
+			v, reason := s.profileVerdict(ctx, st, stored.ID, userID, kind, text, st.SpeechChecks.ProfileReview)
 			if v.stricter(best) {
 				best, detail = v, reason
 			}
@@ -228,7 +236,7 @@ func (s *Service) moderateMessage(ctx context.Context, st model.Settings, m *tg.
 
 func (s *Service) messageVerdict(ctx context.Context, st model.Settings, chat model.Chat, userID int64, text string) (verdict, string) {
 	var result ruleengine.MatchResult
-	if st.MessageCheckEnabled || chat.IsChannel() {
+	if st.MessageCheckEnabled && messageMode(st) != checkOff || chat.IsChannel() {
 		result = ruleengine.New(st.ModerationRules).Match(text, "message")
 	}
 	if result.Matched != nil {
@@ -260,7 +268,7 @@ func (s *Service) messageVerdict(ctx context.Context, st model.Settings, chat mo
 	if st.AdEnabled {
 		jobs = append(jobs, job{kind: "ad"})
 	}
-	if st.MessageCheckEnabled && chat.IsGroup() || result.NeedsReview {
+	if st.MessageCheckEnabled && chat.IsGroup() && messageMode(st) == checkJEV || chat.IsChannel() && result.NeedsReview {
 		var policy jev.Policy
 		for _, rule := range result.ReviewRules {
 			policy.Keywords = append(policy.Keywords, rule.Pattern)
@@ -271,7 +279,7 @@ func (s *Service) messageVerdict(ctx context.Context, st model.Settings, chat mo
 	var best verdict
 	bestDetail := ""
 	for _, j := range jobs {
-		res, err := s.judge().Judge(ctx, jev.Request{
+		res, err := s.judgeContent(ctx, jev.Request{
 			Kind: j.kind, Text: text, ChatID: chat.ID, UserID: userID, Model: st.JEVModel, Policy: j.policy,
 		})
 		if err != nil {
@@ -341,9 +349,25 @@ func (s *Service) penalize(ctx context.Context, chat model.Chat, userID int64, m
 		s.modlog(chat.ID, userID, action, "skipped_unavailable", "无法确认机器人权限，不处罚。"+detail)
 		return ""
 	}
+	return s.penalizeWithBotResult(ctx, chat, userID, messageID, v, detail, bot).action
+}
+
+type ratePenaltyResult struct {
+	action  string
+	message string
+	partial bool
+}
+
+// 限速已在同一处置中核验过目标与机器人身份，复用机器人权限结果，避免重复查询。
+func (s *Service) penalizeWithBotResult(ctx context.Context, chat model.Chat, userID int64, messageID int, v verdict, detail string, bot tg.ChatMember) ratePenaltyResult {
+	action := v.action
+	if chat.IsChannel() || !chat.IsGroup() {
+		s.modlog(chat.ID, userID, action, "skipped_not_applicable", detail)
+		return ratePenaltyResult{message: "群内限速处罚不适用"}
+	}
 	if !bot.Flags().CanRestrictMembers {
 		s.modlog(chat.ID, userID, action, "skipped_no_bot_permission", detail)
-		return ""
+		return ratePenaltyResult{message: "机器人缺少限制成员权限，附加处罚未执行"}
 	}
 	switch action {
 	case "mute":
@@ -351,40 +375,40 @@ func (s *Service) penalize(ctx context.Context, chat model.Chat, userID int64, m
 		until := time.Now().Add(time.Duration(minutes) * time.Minute).Unix()
 		if err := s.applyMute(ctx, chat.ID, userID, until); err != nil {
 			s.modlog(chat.ID, userID, action, "skipped_api", "禁言接口失败，没有改用其他处罚")
-			return ""
+			return ratePenaltyResult{message: "禁言失败"}
 		}
 		if bot.Flags().CanDeleteMessages && messageID != 0 {
 			_ = s.tg.DeleteMessage(ctx, chat.ID, messageID)
 		}
 		s.modlog(chat.ID, userID, action, "punished_mute", fmt.Sprintf("%d 分钟。%s", minutes, detail))
-		return "mute"
+		return ratePenaltyResult{action: "mute", message: fmt.Sprintf("已禁言 %d 分钟", minutes)}
 	case "kick":
 		if err := s.tg.BanChatMember(ctx, chat.ID, userID); err != nil {
 			s.modlog(chat.ID, userID, action, "skipped_api", "踢出接口失败，没有改用其他处罚")
-			return ""
+			return ratePenaltyResult{message: "踢出失败"}
 		}
 		if err := s.tg.UnbanChatMember(ctx, chat.ID, userID); err != nil {
 			s.modlog(chat.ID, userID, action, "punished_kick", "已封禁但解除封禁失败，对方暂时不能重新加入。"+detail)
-			return "kick"
+			return ratePenaltyResult{action: "kick", message: "已封禁，但解除封禁失败，暂时不能重新加入", partial: true}
 		}
 		if bot.Flags().CanDeleteMessages && messageID != 0 {
 			_ = s.tg.DeleteMessage(ctx, chat.ID, messageID)
 		}
 		s.modlog(chat.ID, userID, action, "punished_kick", detail)
-		return "kick"
+		return ratePenaltyResult{action: "kick", message: "已踢出，可重新加入"}
 	case "ban":
 		// No unban: the member cannot come back until an admin lifts the ban.
 		if err := s.tg.BanChatMember(ctx, chat.ID, userID); err != nil {
 			s.modlog(chat.ID, userID, action, "skipped_api", "封禁接口失败，没有改用其他处罚")
-			return ""
+			return ratePenaltyResult{message: "封禁失败"}
 		}
 		if bot.Flags().CanDeleteMessages && messageID != 0 {
 			_ = s.tg.DeleteMessage(ctx, chat.ID, messageID)
 		}
 		s.modlog(chat.ID, userID, action, "punished_ban", detail)
-		return "ban"
+		return ratePenaltyResult{action: "ban", message: "已封禁"}
 	default:
-		return ""
+		return ratePenaltyResult{message: "限速处置无效"}
 	}
 }
 

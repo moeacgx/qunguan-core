@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"qunguan/internal/core"
 	"qunguan/internal/model"
@@ -433,6 +434,11 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
+		ExpectedUpdatedAt    *time.Time          `json:"expected_updated_at"`
+		NicknameDirectOnly   *bool               `json:"nickname_direct_only"`
+		BioDirectOnly        *bool               `json:"bio_direct_only"`
+		RateLimit            *model.RateLimit    `json:"rate_limit"`
+		ExpectedRateLimit    *model.RateLimit    `json:"expected_rate_limit"`
 		WelcomeEnabled       *bool               `json:"welcome_enabled"`
 		SpeechChecks         *model.SpeechChecks `json:"speech_checks"`
 		ExpectedSpeechChecks *model.SpeechChecks `json:"expected_speech_checks"`
@@ -495,6 +501,9 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		restriction = &model.NewMemberRestriction{Enabled: *value.Enabled, Minutes: *value.Minutes}
 	}
 	st, err := s.svc.PatchSettings(r.Context(), u.ID, id, core.SettingsPatch{
+		ExpectedUpdatedAt:  body.ExpectedUpdatedAt,
+		NicknameDirectOnly: body.NicknameDirectOnly, BioDirectOnly: body.BioDirectOnly,
+		RateLimit: body.RateLimit, ExpectedRateLimit: body.ExpectedRateLimit,
 		AntiSpam: body.AntiSpam, ExpectedAntiSpam: body.ExpectedAntiSpam,
 		NewMemberRestriction: restriction, ExpectedNewMemberRestriction: body.ExpectedNewMemberRestriction,
 		SpeechChecks: body.SpeechChecks, ExpectedSpeechChecks: body.ExpectedSpeechChecks,
