@@ -14,11 +14,17 @@ type cleanupChange struct {
 	from, to int
 }
 
-var reminderKeys = []string{"speech", "rate", "spam", "rules", "welcome", "wrong", "result", "admin", "approval", "night", "revival"}
 var systemKeys = []string{"join", "leave", "boost", "pin", "photo", "title"}
 var cleanupNames = map[string]string{
-	"speech": "发言检查", "rate": "发言限速", "spam": "反垃圾", "rules": "违禁词与 AI 处罚", "welcome": "进群欢迎", "wrong": "答错提示", "result": "验证结果", "admin": "管理回执", "approval": "审批结果", "night": "夜间通知", "revival": "复活结果",
+	"speech": "违规提醒", "rate": "限速提醒", "spam": "警告提醒", "rules": "处罚提醒", "welcome": "欢迎消息", "wrong": "答错提示", "result": "验证结果", "admin": "管理回执", "approval": "审批结果", "night": "夜间通知", "revival": "复活结果",
 	"join": "进群", "leave": "退群", "boost": "助推", "pin": "置顶", "photo": "修改头像", "title": "修改群名",
+}
+
+// 预设时长、自定义秒数和返回按钮均回到这条提醒所属的功能。
+var reminderScreens = map[string]string{
+	"speech": "speech", "rate": "rate-limit", "spam": "spam", "rules": "rules",
+	"welcome": "welcome", "wrong": "verify", "result": "verify", "revival": "verify",
+	"admin": "control", "approval": "joinreq", "night": "night",
 }
 
 func reminderField(st *model.Settings, key string) *int {
@@ -100,21 +106,14 @@ func cleanupButton(id, key string, st model.Settings) tg.InlineButton {
 	return btn("♻️ "+cleanupNames[key]+" · "+duration, "clean:"+id+":"+key+":edit")
 }
 
-func renderCleanup(head, id, screen string, st model.Settings, back tg.InlineButton) (string, *tg.InlineKeyboard) {
-	kb := keyboard(row(btn(mark(screen == "cleanup", "机器人提醒"), "nav:"+id+":cleanup"), btn(mark(screen == "system-cleanup", "群系统消息"), "nav:"+id+":system-cleanup")))
-	if screen == "system-cleanup" {
-		head += "\n\n自动删除已开启的群系统消息。"
-		for _, key := range systemKeys {
-			kb.InlineKeyboard = append(kb.InlineKeyboard, optionRow(id, cleanupNames[key], key, *systemField(&st.Cleanup, key)))
-		}
-	} else {
-		head += "\n\n点选提醒设置删除时间。0 秒表示保留。验证题在验证结束后清理。"
-		for _, key := range reminderKeys {
-			kb.InlineKeyboard = append(kb.InlineKeyboard, row(cleanupButton(id, key, st)))
-		}
+func renderSystemCleanup(head, id string, st model.Settings) (string, *tg.InlineKeyboard) {
+	var buttons []tg.InlineButton
+	for _, key := range systemKeys {
+		on := *systemField(&st.Cleanup, key)
+		buttons = append(buttons, btn(checkboxLabel(on, cleanupNames[key]), "clean:"+id+":"+key+":"+boolBit(!on)))
 	}
-	kb.InlineKeyboard = append(kb.InlineKeyboard, row(back))
-	return head, kb
+	buttons = append(buttons, btn("🔙 返回反垃圾", "nav:"+id+":spam"))
+	return head + "\n\n自动删除勾选的群系统消息。", two(buttons...)
 }
 
 func (s *Service) cbCleanup(ctx context.Context, q *tg.CallbackQuery, privateID int64, mid int, rest string) error {
@@ -139,8 +138,19 @@ func (s *Service) cbCleanup(ctx context.Context, q *tg.CallbackQuery, privateID 
 			return err
 		}
 		prefix := "clean:" + itoa(chatID) + ":" + key + ":"
-		kb := keyboard(row(btn("保留", prefix+"0"), btn("10 秒", prefix+"10"), btn("30 秒", prefix+"30")), row(btn("1 分钟", prefix+"60"), btn("5 分钟", prefix+"300"), btn("10 分钟", prefix+"600")), row(btn("自定义秒数", prefix+"custom")), row(btn("🔙 返回", "nav:"+itoa(chatID)+":cleanup")))
-		s.present(ctx, q.From.ID, privateID, mid, "<b>♻️ "+cleanupNames[key]+"</b>\n\n当前 · "+reminderText(*n), kb, chatID)
+		choice := func(seconds int) tg.InlineButton {
+			label := "保留"
+			if seconds > 0 {
+				label = durationText(seconds)
+			}
+			return btn(mark(*n == seconds, label), prefix+strconv.Itoa(seconds))
+		}
+		kb := keyboard(
+			row(choice(0), choice(10), choice(30)),
+			row(choice(60), choice(300), choice(600)),
+			row(btn("自定义秒数", prefix+"custom"), btn("🔙 返回", "nav:"+itoa(chatID)+":"+reminderScreens[key])),
+		)
+		s.present(ctx, q.From.ID, privateID, mid, "<b>♻️ "+cleanupNames[key]+"</b>\n\n当前设置 · "+reminderText(*n), kb, chatID)
 		return nil
 	}
 	if n := reminderField(&st, key); n != nil {
@@ -158,7 +168,7 @@ func (s *Service) cbCleanup(ctx context.Context, q *tg.CallbackQuery, privateID 
 		if _, err = s.PatchSettings(ctx, q.From.ID, chatID, patch); err != nil {
 			return err
 		}
-		return s.showScreen(ctx, q.From.ID, privateID, mid, chatID, "cleanup")
+		return s.showScreen(ctx, q.From.ID, privateID, mid, chatID, reminderScreens[key])
 	}
 	if val != "1" && val != "0" {
 		return bad("请重新打开设置")

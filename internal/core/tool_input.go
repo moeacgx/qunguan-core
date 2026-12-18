@@ -56,6 +56,9 @@ func (s *Service) promptToolInput(ctx context.Context, userID, privateID, chatID
 		keyboard = two(btn("🔒 永久", prefix+"forever"+suffix), btn("❌ 取消", prefix+"cancel"+suffix))
 	} else {
 		prompt = "<b>请回复这条消息</b>\n\n" + prompt
+		if key, ok := strings.CutPrefix(kind, "cleanup-"); ok {
+			keyboard = oneEach(btn("❌ 取消", "nav:"+itoa(chatID)+":"+reminderScreens[key]))
+		}
 		if kind == "spam-allow" || kind == "spam-delete" {
 			var cfg model.AntiSpam
 			if json.Unmarshal([]byte(expected), &cfg) != nil {
@@ -79,7 +82,7 @@ func (s *Service) promptToolInput(ctx context.Context, userID, privateID, chatID
 	}
 	s.publishMenu(userID, msg.MessageID, page)
 	return s.store.UpdatePanel(userID, func(p *model.Panel) error {
-		if kind == "new-member-minutes" {
+		if keyboard != nil {
 			if p.SelectedChat != chatID || msg.MessageID <= 0 {
 				return bad("请重新选择群组")
 			}
@@ -132,7 +135,7 @@ func toolPatch(p model.Panel, input string) (string, SettingsPatch, error) {
 			return "", SettingsPatch{}, bad("请输入 0 至 86400 的整数秒")
 		}
 		change := cleanupChange{key: strings.TrimPrefix(p.ToolKind, "cleanup-"), from: prev, to: n}
-		return "cleanup", SettingsPatch{CleanupChange: &change}, nil
+		return reminderScreens[change.key], SettingsPatch{CleanupChange: &change}, nil
 	}
 	if strings.HasPrefix(p.ToolKind, "spam-") {
 		return spamInput(p, input)

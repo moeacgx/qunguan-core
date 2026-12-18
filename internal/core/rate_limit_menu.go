@@ -42,13 +42,13 @@ func rateLimitSummary(value model.RateLimit) string {
 	return state + " · 每人 " + rateWindowText(value.WindowSeconds) + " " + itoa(int64(value.MaxMessages)) + " 条 · " + rateLimitActionLabel(value.Action, value.MuteMinutes)
 }
 
-func renderRateLimit(head, id string, value model.RateLimit, bot tg.ChatMember) (string, *tg.InlineKeyboard) {
+func renderRateLimit(head, id string, st model.Settings, bot tg.ChatMember) (string, *tg.InlineKeyboard) {
+	value := st.RateLimit
 	hash := rateLimitToken(value)
 	prefix := "rl:" + id + ":"
 	expected := ":" + hash
-	text := menuBody(head, "超限只处理当前消息，不再执行反垃圾、资料或 JEV 检查。按群和普通成员分别统计滚动时段。", value.Enabled)
+	text := menuBody(head, "按每位成员的发言频率处理超限消息。", value.Enabled)
 	text += "\n<b>当前设置：</b>" + esc(rateLimitSummary(value))
-	text += "\n<b>限速提醒：</b>" + onOff(value.Notify) + " · " + reminderText(value.ReminderDeleteSec)
 	if value.Enabled && !bot.Flags().CanDeleteMessages {
 		text += "\n⚠️ 机器人缺少删除消息权限，不能启用限速。"
 	}
@@ -75,8 +75,7 @@ func renderRateLimit(head, id string, value model.RateLimit, bot tg.ChatMember) 
 	}
 	rows = append(rows,
 		switchRow(id, "超限提醒", value.Notify, prefix+"notify:1"+expected, prefix+"notify:0"+expected),
-		row(field("提醒删除时间", "reminder", reminderText(value.ReminderDeleteSec))),
-		row(btn("🔙 返回发言检查", "nav:"+id+":speech")),
+		row(cleanupButton(id, "rate", st), btn("🔙 返回发言检查", "nav:"+id+":speech")),
 	)
 	return text, keyboard(rows...)
 }

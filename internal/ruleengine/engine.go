@@ -81,49 +81,26 @@ func matches(kind, pattern, text string) bool {
 	}
 }
 
-// matchesDomain checks if domain appears in text with proper boundaries.
-// Matches: http://evil.com, https://evil.com/path, evil.com/path
-// Does not match: notevil.com, evil.com.fake.site
+// 网址只匹配主机名及其子域名，避免把其他网站的路径或查询参数当成域名。
 func matchesDomain(domain, text string) bool {
 	domain = strings.ToLower(strings.TrimSpace(domain))
-	text = strings.ToLower(text)
-
-	// Extract all URLs from text
-	words := strings.Fields(text)
-	for _, word := range words {
-		// Try parsing as URL
-		if strings.Contains(word, "://") {
-			parsed, err := url.Parse(word)
-			if err == nil && parsed.Host != "" {
-				host := parsed.Host
-				// Remove port if present
-				if idx := strings.Index(host, ":"); idx > 0 {
-					host = host[:idx]
-				}
-				if host == domain || strings.HasSuffix(host, "."+domain) {
-					return true
-				}
-			}
+	if domain == "" {
+		return false
+	}
+	for _, word := range strings.Fields(text) {
+		if !strings.Contains(strings.ToLower(word), domain) {
+			continue
 		}
-		// Check bare domain with boundary
-		if strings.Contains(word, domain) {
-			// Find position of domain in word
-			idx := strings.Index(word, domain)
-			// Check left boundary
-			if idx > 0 {
-				left := word[idx-1]
-				if left != '/' && left != '.' && left != '@' {
-					continue
-				}
-			}
-			// Check right boundary
-			end := idx + len(domain)
-			if end < len(word) {
-				right := word[end]
-				if right != '/' && right != '?' && right != '#' && right != ':' && right != ' ' {
-					continue
-				}
-			}
+		word = strings.Trim(word, "（）()[]【】<>《》“”\"'，。！？,;!")
+		if !strings.Contains(word, "://") {
+			word = "https://" + strings.TrimPrefix(word, "//")
+		}
+		parsed, err := url.Parse(word)
+		if err != nil {
+			continue
+		}
+		host := strings.TrimSuffix(strings.ToLower(parsed.Hostname()), ".")
+		if host == domain || strings.HasSuffix(host, "."+domain) {
 			return true
 		}
 	}

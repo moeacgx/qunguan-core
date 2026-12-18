@@ -115,7 +115,7 @@ func renderSpeech(head, id string, st model.Settings, back tg.InlineButton) (str
 	checks := st.SpeechChecks
 	suffix := ":" + speechFingerprint(checks)
 	prefix := "sc:" + id + ":"
-	body := menuBody(head, "直接规则优先。选「直接＋JEV」时，无直接命中再交给模型。简介缺失时跳过。", st.MessageCheckEnabled)
+	body := menuBody(head, "先查直接规则，选「直接＋AI」后再由模型复核。", st.MessageCheckEnabled)
 	var active []string
 	for _, item := range []struct {
 		enabled bool
@@ -132,14 +132,11 @@ func renderSpeech(head, id string, st model.Settings, back tg.InlineButton) (str
 			active = append(active, "未选常规检查项")
 		}
 		body += "\n<b>生效项：</b>" + strings.Join(active, "、")
-	} else {
-		body += "\n本页已暂停，保留下方选择。"
 	}
 	if len(checks.NicknameWords) > 0 {
 		body += fmt.Sprintf("\n原昵称禁用词 · %d 条，随发言检查生效", len(checks.NicknameWords))
 	}
-	body += "\n<b>发言处罚：</b>" + penaltyText(penaltyOf(st, model.PenaltyMessage))
-	body += "\n<b>违规提醒：</b>" + reminderText(checks.ReminderDeleteSec)
+	body += "\n<b>发言处罚：</b>" + shortPenalty(penaltyOf(st, model.PenaltyMessage))
 	body += "\n<b>发言限速：</b>" + rateLimitSummary(st.RateLimit)
 	if checks.RequireChannel != 0 {
 		body += "\n<b>须订阅频道：</b>" + itoa(checks.RequireChannel)
@@ -152,8 +149,7 @@ func renderSpeech(head, id string, st model.Settings, back tg.InlineButton) (str
 		toggleRow(id, "必须有用户名", "username", st.RequireUsername),
 		row(btn(mark(checks.RequireChannel != 0, "📢 订阅频道"), prefix+"channel:input"+suffix), rulesButton(id, "speech")),
 		row(btn("⏱ 发言限速", "nav:"+id+":rate-limit"), penaltiesButton(id, "speech")),
-		row(btn("♻️ 删除提醒", prefix+"delete:input"+suffix)),
-		row(back),
+		row(cleanupButton(id, "speech", st), back),
 	)
 }
 

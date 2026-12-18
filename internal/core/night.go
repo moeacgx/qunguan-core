@@ -240,7 +240,7 @@ func renderNight(head, id string, st model.Settings) (string, *tg.InlineKeyboard
 		row(rowLabel(id, "模式"), btn(mark(n.Mode == "mute", "全员禁言"), prefix+"mode:mute"+suffix), btn(mark(n.Mode == "media", "禁止媒体"), prefix+"mode:media"+suffix)),
 		row(btn("⏱️ 设置时段", prefix+"time:input"+suffix), btn("🌐 设置时区", prefix+"zone:input"+suffix)),
 		switchRow(id, "起止通知", n.Notify, prefix+"notify:1"+suffix, prefix+"notify:0"+suffix),
-		row(btn("🔙 返回", "home:"+id)))
+		row(cleanupButton(id, "night", st), btn("🏠 返回首页", "home:"+id)))
 }
 
 func (s *Service) cbNight(ctx context.Context, q *tg.CallbackQuery, privateID int64, mid int, rest string) error {

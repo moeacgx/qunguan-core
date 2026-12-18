@@ -34,7 +34,8 @@ func TestPolicyScreensStayWithinCallbackLimit(t *testing.T) {
 	back := btn("返回", "home:"+id)
 	list := two(penaltyButton(id, model.PenaltyVerifyFailure), back)
 	_, page := renderPenaltyKind("H", id, model.PenaltyVerifyFailure, st)
-	_, jr := renderJoinReqScreen("H", id, model.JoinRequestScreening{Enabled: true, CheckNickname: true, CheckBio: true}, back)
+	st.JoinRequestScreening = model.JoinRequestScreening{Enabled: true, CheckNickname: true, CheckBio: true}
+	_, jr := renderJoinReqScreen("H", id, st, back)
 	for _, kb := range []*tg.InlineKeyboard{list, page, jr} {
 		for _, row := range kb.InlineKeyboard {
 			for _, b := range row {

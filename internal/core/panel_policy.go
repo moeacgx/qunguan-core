@@ -102,7 +102,7 @@ var penaltyPages = map[string]string{
 	model.PenaltyBio:           "penalties",
 	model.PenaltyMessage:       "penalties",
 	model.PenaltyKeyword:       "penalties",
-	model.PenaltyAd:            "ad",
+	model.PenaltyAd:            "spam",
 }
 
 func checkStatus(enabled, checked bool) string {
@@ -120,23 +120,32 @@ func penaltiesButton(id, origin string) tg.InlineButton {
 }
 
 func renderGroupPenalties(head, id string, st model.Settings) (string, *tg.InlineKeyboard) {
-	body := head + "\n\n发言和进群共用昵称与个人简介处罚。申请审核仅决定是否拒绝本次申请。"
-	var rows [][]tg.InlineButton
+	body := head + "\n\n进群和发言共用资料处罚。违规申请只会被拒绝。"
+	var items []tg.InlineButton
 	for _, kind := range []string{model.PenaltyMessage, model.PenaltyNickname, model.PenaltyBio, model.PenaltyKeyword} {
 		b := penaltyButton(id, kind)
-		b.Text = penaltyLabels[kind] + " · " + penaltyText(penaltyOf(st, kind))
-		rows = append(rows, row(b))
+		b.Text = penaltyLabels[kind] + " · " + shortPenalty(penaltyOf(st, kind))
+		items = append(items, b)
 	}
-	rows = append(rows, row(btn("🔙 返回", "nav:"+id+":penalty-back")))
-	return body, keyboard(rows...)
+	return body, two(append(items, btn("🔙 返回", "nav:"+id+":penalty-back"))...)
+}
+
+func shortPenalty(p *model.Penalty) string {
+	if p == nil {
+		return "默认"
+	}
+	if p.Action == model.PenaltyKick {
+		return "踢出"
+	}
+	return penaltyText(p)
 }
 
 func renderLegacy(head, id string, st model.Settings) (string, *tg.InlineKeyboard) {
 	checks := st.SpeechChecks
-	body := fmt.Sprintf("%s\n\n消息词表 · %s · %d 个词\n在网页编辑，交给模型判断。\n\n发言昵称禁用词 · %d 个词 · %s\n按发言要求单独提醒和处罚。", head, onOff(st.KeywordEnabled), len(st.Keywords), len(checks.NicknameWords), checkStatus(st.MessageCheckEnabled, len(checks.NicknameWords) > 0))
+	body := fmt.Sprintf("%s\n\n消息词表 · %d 项，交给 AI 判断。\n昵称禁用词 · %d 项 · %s", head, len(st.Keywords), len(checks.NicknameWords), checkStatus(st.MessageCheckEnabled, len(checks.NicknameWords) > 0))
 	return body, keyboard(toggleRow(id, "消息词表", "keyword", st.KeywordEnabled),
-		row(btn("✏️ 发言昵称禁用词", "sc:"+id+":words:input:"+speechFingerprint(checks))),
-		row(penaltiesButton(id, "legacy")), row(btn("🔙 返回规则列表", "nav:"+id+":rules")))
+		row(btn("✏️ 昵称禁用词", "sc:"+id+":words:input:"+speechFingerprint(checks)), penaltiesButton(id, "legacy")),
+		row(btn("🔙 返回规则列表", "nav:"+id+":rules")))
 }
 
 func verifyPenaltyText(st model.Settings) string {
@@ -197,10 +206,10 @@ func boolBit(v bool) string {
 	return "0"
 }
 
-func renderJoinReqScreen(head, id string, j model.JoinRequestScreening, back tg.InlineButton) (string, *tg.InlineKeyboard) {
+func renderJoinReqScreen(head, id string, st model.Settings, back tg.InlineButton) (string, *tg.InlineKeyboard) {
+	j := st.JoinRequestScreening
 	exp := ":" + settingsFingerprint(j)
-	text := menuBody(head, "超级群中仅拒绝明确违规的申请，其余留给管理员审核。", j.Enabled)
-	text += "\n昵称 · " + checkStatus(j.Enabled, j.CheckNickname) + "　个人简介 · " + checkStatus(j.Enabled, j.CheckBio)
+	text := menuBody(head, "进群前拒绝违规申请，其余交给管理员。", j.Enabled)
 	if !j.Enabled {
 		text += "\n开启前，请授予机器人邀请用户的权限。"
 	}
@@ -208,8 +217,8 @@ func renderJoinReqScreen(head, id string, j model.JoinRequestScreening, back tg.
 	return text, keyboard(switchRow(id, "状态", j.Enabled, prefix+"en:1"+exp, prefix+"en:0"+exp),
 		modeRow(id, "昵称", profileMode(j.CheckNickname, j.NicknameDirectOnly), prefix+"nk:", exp),
 		modeRow(id, "个人简介", profileMode(j.CheckBio, j.BioDirectOnly), prefix+"bio:", exp),
-		row(rulesButton(id, "joinreq")),
-		row(btn("📋 查看审核记录", "nav:"+id+":reviews")), row(back))
+		row(rulesButton(id, "joinreq"), btn("📋 审核记录", "nav:"+id+":reviews")),
+		row(cleanupButton(id, "approval", st), back))
 }
 
 func (s *Service) recentJoinReviews(chatID int64) string {

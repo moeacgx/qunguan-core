@@ -17,21 +17,24 @@ func TestPrivatePanelOutgoingMenusUseConsistentEmoji(t *testing.T) {
 		t.Fatalf("first screen did not send a message: %s", first.Method)
 	}
 	assertMenuRows(t, first.Markup, [][]string{
+		{"📱 群管小程序 · 待接入"},
 		{"👥 添加到群组", "📢 添加到频道"},
 		{"🔄 刷新列表"},
 	})
-	assertMenuCallbacks(t, first.Markup, [][]string{{"", ""}, {"list"}})
+	assertMenuCallbacks(t, first.Markup, [][]string{{"mini:0"}, {"", ""}, {"list"}})
 	assertAddLinks(t, first.Markup)
 
 	world.join(i5G1, "supergroup", "南港值班群", i5A)
 	world.join(i5Ch, "channel", "港务广播", i5A)
 	groupList := world.panel(i5A)
 	assertMenuRows(t, groupList.Markup, [][]string{
+		{"📱 群管小程序 · 待接入"},
 		{"📢 频道 港务广播", "👥 群 南港值班群"},
 		{"👥 添加到群组", "📢 添加到频道"},
 		{"🔄 刷新列表"},
 	})
 	assertMenuCallbacks(t, groupList.Markup, [][]string{
+		{"mini:0"},
 		{"sel:-1005003", "sel:-1005001"},
 		{"", ""},
 		{"list"},
@@ -42,24 +45,22 @@ func TestPrivatePanelOutgoingMenusUseConsistentEmoji(t *testing.T) {
 	assertMenuRows(t, home.Markup, [][]string{
 		{"⏰ 定时消息", "💬 自动回复"},
 		{"🤖 进群验证", "🎉 进群欢迎"},
-		{"⚙️ 控制权限", "📨 入群申请审核"},
 		{"📊 群组统计", "📈 人数统计"},
-		{"🌙 夜间模式", "🔦 发言检查"},
-		{"🔇 违禁词规则", "📨 反垃圾"},
-		{"🚫 广告识别", "🔒 新成员限制"},
-		{"🎁 抽奖"},
-		{"🔃 切换群"},
+		{"⚙️ 控制权限", "🌙 夜间模式"},
+		{"🔦 发言检查", "📨 反垃圾"},
+		{"🔇 违禁词规则", "🎁 抽奖"},
+		{"🔒 新成员限制", "🔃 切换群"},
+		{"📱 群管小程序 · 待接入"},
 	})
 	assertMenuCallbacks(t, home.Markup, [][]string{
 		{"nav:-1005001:schedule", "nav:-1005001:reply"},
 		{"nav:-1005001:verify", "nav:-1005001:welcome"},
-		{"nav:-1005001:control", "nav:-1005001:joinreq"},
 		{"nav:-1005001:statistics", "nav:-1005001:members"},
-		{"nav:-1005001:night", "nav:-1005001:speech"},
-		{"nav:-1005001:rules:home:all:0", "nav:-1005001:spam"},
-		{"nav:-1005001:ad", "nav:-1005001:new-member"},
-		{"nav:-1005001:lottery"},
-		{"list"},
+		{"nav:-1005001:control", "nav:-1005001:night"},
+		{"nav:-1005001:speech", "nav:-1005001:spam"},
+		{"nav:-1005001:rules:home:all:0", "nav:-1005001:lottery"},
+		{"nav:-1005001:new-member", "list"},
+		{"mini:-1005001"},
 	})
 	assertBound(t, home.Markup, i5G1)
 
@@ -68,12 +69,12 @@ func TestPrivatePanelOutgoingMenusUseConsistentEmoji(t *testing.T) {
 	world.click(i5A, i5A, list.MessageID, "sel:-1005003")
 	channel := world.panel(i5A)
 	assertMenuRows(t, channel.Markup, [][]string{
-		{"🔇 违禁词", "🚫 广告识别"},
-		{"🔃 切换频道"},
+		{"🔇 违禁词", "📨 反垃圾"},
+		{"🔃 切换频道", "📱 群管小程序 · 待接入"},
 	})
 	assertMenuCallbacks(t, channel.Markup, [][]string{
-		{"nav:-1005003:keyword", "nav:-1005003:ad"},
-		{"list"},
+		{"nav:-1005003:keyword", "nav:-1005003:spam"},
+		{"list", "mini:-1005003"},
 	})
 }
 
@@ -92,24 +93,33 @@ func TestPrivatePanelSubmenuActionsShowSelectedValues(t *testing.T) {
 
 	verify := show("verify")
 	assertMenuRows(t, verify.Markup, [][]string{
-		{"昵称：", "✅ 关闭", "仅直接", "直接＋JEV"},
-		{"个人简介：", "✅ 关闭", "仅直接", "直接＋JEV"},
+		{"📨 入群申请审核 · 关", "📋 审核记录"},
+		{"昵称：", "✅ 关闭", "仅直接", "直接＋AI"},
+		{"个人简介：", "✅ 关闭", "仅直接", "直接＋AI"},
 		{"🔇 违禁词规则", "⚖️ 设置处罚"},
 		{"答题验证：", "开启", "✅ 关闭"},
 		{"模式：", "✅ 算术", "图片", "网格", "问答"},
 		{"验证时长：", "✅ 1分钟", "5分钟", "10分钟"},
+		{"管理员放行：", "开启", "✅ 关闭"},
 		{"超时处理：", "禁言10分钟", "✅ 踢出"},
-		{"⚖️ 更多处理方式"}, {"🔙 返回"},
+		{"♻️ 答错提示 · 保留", "♻️ 验证结果 · 保留"},
+		{"小游戏复活：", "开启", "✅ 关闭"},
+		{"⚖️ 更多超时处罚", "♻️ 复活结果 · 保留"}, {"🔙 返回"},
 	})
 	assertMenuButton(t, verify.Markup, "开启", "tg:-1005001:verify:1")
 	assertMenuButton(t, verify.Markup, "✅ 1分钟", "to:-1005001:60")
 	assertMenuButton(t, verify.Markup, "5分钟", "to:-1005001:300")
 	assertMenuButton(t, verify.Markup, "10分钟", "to:-1005001:600")
-	assertMenuButton(t, verify.Markup, "⚖️ 更多处理方式", "pa:-1005001:verify_failure:v:v")
+	assertMenuButton(t, verify.Markup, "⚖️ 更多超时处罚", "pa:-1005001:verify_failure:v:v")
+	assertMenuButton(t, verify.Markup, "📨 入群申请审核 · 关", "nav:-1005001:joinreq")
 	assertMenuButton(t, verify.Markup, "🔙 返回", "home:-1005001")
 	welcome := show("welcome")
-	assertMenuButton(t, welcome.Markup, "🔄 恢复默认内容", "tg:-1005001:welcome_reset")
-	for _, screen := range []string{"welcome", "ad", "speech"} {
+	assertMenuButton(t, welcome.Markup, "🔄 恢复默认", "tg:-1005001:welcome_reset")
+	spam := show("spam")
+	assertMenuButtonPrefix(t, spam.Markup, "跟随反垃圾", "sp:-1005001:ads-spam:")
+	assertMenuButtonPrefix(t, spam.Markup, "单独处罚", "sp:-1005001:ads-custom:")
+	assertMenuButton(t, spam.Markup, "🧹 群系统消息", "nav:-1005001:system-cleanup")
+	for _, screen := range []string{"welcome", "speech"} {
 		page := show(screen)
 		assertMenuButton(t, page.Markup, "开启", "tg:-1005001:"+screen+":1")
 		assertMenuButton(t, page.Markup, "✅ 关闭", "tg:-1005001:"+screen+":0")
@@ -125,8 +135,10 @@ func TestPrivatePanelSubmenuActionsShowSelectedValues(t *testing.T) {
 		t.Fatalf("seed moderation rule: %v", err)
 	}
 	rules := show("rules:speech:all:0")
-	assertMenuButton(t, rules.Markup, "✅ example.com · 消息 · 删除消息", "mr:v:-1005001:emoji-rule")
-	assertMenuButton(t, rules.Markup, "➕ 新增规则", "mr:add:-1005001:message")
+	assertMenuButton(t, rules.Markup, "✅ example.com", "mr:v:-1005001:emoji-rule")
+	assertMenuButton(t, rules.Markup, "➕ 关键词", "mr:add:-1005001:keyword")
+	assertMenuButton(t, rules.Markup, "🔗 网址", "mr:add:-1005001:domain")
+	assertMenuButton(t, rules.Markup, "🤖 AI 提示词", "mr:add:-1005001:prompt")
 	assertMenuButton(t, rules.Markup, "🔙 返回发言检查", "nav:-1005001:speech")
 
 	world.click(i5A, i5A, rules.MessageID, "mr:v:-1005001:emoji-rule")
@@ -151,8 +163,8 @@ func TestPrivatePanelSubmenuActionsShowSelectedValues(t *testing.T) {
 	snapshot := settingsFingerprint(model.JoinRequestScreening{})
 	assertMenuButton(t, joinreq.Markup, "开启", "jr:-1005001:en:1:"+snapshot)
 	assertMenuButton(t, joinreq.Markup, "仅直接", "jr:-1005001:nk:direct:"+snapshot)
-	assertMenuButton(t, joinreq.Markup, "直接＋JEV", "jr:-1005001:bio:jev:"+snapshot)
-	assertMenuButton(t, joinreq.Markup, "🔙 返回", "home:-1005001")
+	assertMenuButton(t, joinreq.Markup, "直接＋AI", "jr:-1005001:bio:jev:"+snapshot)
+	assertMenuButton(t, joinreq.Markup, "🔙 返回进群验证", "nav:-1005001:verify")
 }
 
 func assertMenuButton(t *testing.T, keyboard *tg.InlineKeyboard, label, callback string) {

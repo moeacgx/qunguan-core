@@ -55,7 +55,7 @@ func (s *Service) addTargetRow() []tg.InlineButton {
 func (s *Service) miniButton(chatID int64) tg.InlineButton {
 	address := s.MiniAppURL()
 	if address == "" {
-		return btn("📱 群管小程序 · 待接入", "mini")
+		return btn("📱 群管小程序 · 待接入", "mini:"+itoa(chatID))
 	}
 	if chatID != 0 {
 		address += "?chat=" + itoa(chatID)

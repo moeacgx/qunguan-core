@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -70,7 +71,7 @@ func ruleKindLabel(k string) string {
 	case "keyword":
 		return "关键词"
 	case "domain":
-		return "域名"
+		return "网址"
 	case "prompt":
 		return "AI 提示词"
 	}
@@ -102,7 +103,7 @@ func ruleScopeLabel(sc string) string {
 
 func ruleActionLabel(r model.ModerationRule) string {
 	if r.Mode == "review" && r.Kind != "prompt" {
-		return "JEV 复核"
+		return "AI 复核"
 	}
 	switch r.Action {
 	case "allow":
@@ -208,19 +209,30 @@ func renderRulesScreen(id string, st model.Settings, view model.RuleListView) (s
 	link := func(scope string, page int) string {
 		return fmt.Sprintf("nav:%s:rules:%s:%s:%d", id, view.Origin, scope, page)
 	}
-	kb := keyboard(row(btn("➕ 关键词", "mr:add:"+id+":keyword"), btn("➕ 域名", "mr:add:"+id+":domain")), row(btn("🤖 新增 AI 提示词", "mr:add:"+id+":prompt")))
-	body := fmt.Sprintf("<b>%s</b>\n\n每条规则单独选择应用范围。直接命中优先，AI 提示词在启用 JEV 的项目中判断。\n\n共 %d 条 · 已启用 %d 条 · 第 %d/%d 页", panelScreens["rules"], len(rules), enabled, page+1, last+1)
+	kb := keyboard(row(
+		btn("➕ 关键词", "mr:add:"+id+":keyword"),
+		btn("🔗 网址", "mr:add:"+id+":domain"),
+		btn("🤖 AI 提示词", "mr:add:"+id+":prompt"),
+	))
+	body := "<b>" + panelScreens["rules"] + "</b>\n\n选择类型新增规则，每条可单独设置检查范围和处罚。"
+	if len(rules) > 0 {
+		body += fmt.Sprintf("\n\n已启用 %d / %d 条", enabled, len(rules))
+	}
+	if last > 0 {
+		body += fmt.Sprintf(" · 第 %d/%d 页", page+1, last+1)
+	}
+	var items []tg.InlineButton
 	for _, r := range rules[page*ruleListLimit : min(len(rules), (page+1)*ruleListLimit)] {
-		status, action := "✅", ruleActionLabel(r)
+		status := "✅"
 		if r.Disabled {
-			status, action = "⏸️", "已停用"
+			status = "⏸️"
 		}
 		pattern := strings.Join(strings.Fields(r.Pattern), " ")
-		if r.Kind == "prompt" {
-			pattern = "🤖 " + pattern
-		}
-		label := fmt.Sprintf("%s %s · %s · %s", status, ruleScopeLabel(r.Scope), clip(pattern, 12), action)
-		kb.InlineKeyboard = append(kb.InlineKeyboard, row(btn(label, "mr:v:"+id+":"+r.ID)))
+		label := status + " " + clip(pattern, 12)
+		items = append(items, btn(label, "mr:v:"+id+":"+r.ID))
+	}
+	if entries := two(items...); entries != nil {
+		kb.InlineKeyboard = append(kb.InlineKeyboard, entries.InlineKeyboard...)
 	}
 	var pages []tg.InlineButton
 	if page > 0 {
@@ -237,7 +249,9 @@ func renderRulesScreen(id string, st model.Settings, view model.RuleListView) (s
 		_, label, _ := strings.Cut(panelScreens[view.Origin], " ")
 		back = btn("🔙 返回"+label, "nav:"+id+":"+view.Origin)
 	}
-	kb.InlineKeyboard = append(kb.InlineKeyboard, row(btn(panelScreens["legacy"], "nav:"+id+":legacy")), row(back))
+	kb.InlineKeyboard = append(kb.InlineKeyboard,
+		row(btn(panelScreens["legacy"], "nav:"+id+":legacy"), cleanupButton(id, "rules", st)),
+		row(back))
 	return body, kb
 }
 
@@ -296,7 +310,7 @@ func ruleEffect(st model.Settings, r model.ModerationRule) string {
 	}
 	if len(locations) == 0 {
 		if review {
-			return "当前没有流程对该项启用 JEV 复核。"
+			return "请在对应检查项开启「直接＋AI」。"
 		}
 		return "对应检查均已关闭，开启后才生效。"
 	}
@@ -305,7 +319,7 @@ func ruleEffect(st model.Settings, r model.ModerationRule) string {
 		return text + "\n命中后放行本项。"
 	}
 	if r.Mode == "review" {
-		text += "\n交给 JEV 复核，无法判断时跳过该项。"
+		text += "\n由 AI 复核，无法判断时跳过该项。"
 	}
 	if appliesToRequest {
 		text += "\n申请审核仅拒绝本次明确违规的申请。"
@@ -331,7 +345,7 @@ func (s *Service) ruleWizardView(p model.Panel) (string, *tg.InlineKeyboard) {
 	head := "<b>🔇 违禁词规则</b> · " + esc(clip(s.chatTitle(p.RuleChat), 16)) + "\n\n"
 	st := s.store.Settings(p.RuleChat)
 	if p.RuleStep == "delete" && p.RuleOrig != nil {
-		return head + "确认删除这条规则？删除后不能恢复。\n" + ruleSummary(st, *p.RuleOrig), oneEach(btn("🗑️ 确认删除", key("dy")), cancel)
+		return head + "确认删除这条规则？删除后不能恢复。\n" + ruleSummary(st, *p.RuleOrig), two(btn("🗑️ 确认删除", key("dy")), cancel)
 	}
 	d := p.RuleDraft
 	if d == nil {
@@ -340,15 +354,18 @@ func (s *Service) ruleWizardView(p model.Panel) (string, *tg.InlineKeyboard) {
 	switch p.RuleStep {
 	case "pattern":
 		message := "请发送" + ruleKindLabel(d.Kind) + "（1 至 " + strconv.Itoa(patternLimit(d.Kind)) + " 字）。"
-		if d.Kind == "prompt" {
+		switch d.Kind {
+		case "domain":
+			message = "发送网址或域名，例如 <code>example.com</code>。\n只检查域名和它的子域名，忽略网页路径。"
+		case "prompt":
 			message += "\n例如，拦截诱导私聊的投资广告，放过反诈提醒。"
 		}
 		if d.Pattern != "" {
-			return head + "当前内容 · " + esc(d.Pattern) + "\n" + message, oneEach(btn("保持当前内容", key("keep")), cancel)
+			return head + "当前内容 · " + esc(d.Pattern) + "\n" + message, two(btn("保持当前内容", key("keep")), cancel)
 		}
 		return head + message, oneEach(cancel)
 	case "confirm":
-		return head + "<b>确认规则</b>\n" + ruleSummary(st, *d), oneEach(btn("✅ 确认保存", key("confirm")), btn("继续修改", key("back")), cancel)
+		return head + "<b>确认规则</b>\n" + ruleSummary(st, *d), two(btn("✅ 确认保存", key("confirm")), btn("继续修改", key("back")), cancel)
 	case "editor":
 		title := "新增规则"
 		if p.RuleOp == "edit" {
@@ -367,11 +384,11 @@ func (s *Service) ruleWizardView(p model.Panel) (string, *tg.InlineKeyboard) {
 			penalties = append(penalties, action("delete", "删除消息"))
 		}
 		kb := keyboard(row(btn("✏️ 修改内容", key("pattern"))),
-			row(btn(mark(d.Kind == "keyword", "关键词"), key("mk")+":keyword"), btn(mark(d.Kind == "domain", "域名"), key("mk")+":domain"), btn(mark(d.Kind == "prompt", "AI 提示词"), key("mk")+":prompt")), scopes)
+			row(btn(mark(d.Kind == "keyword", "关键词"), key("mk")+":keyword"), btn(mark(d.Kind == "domain", "网址"), key("mk")+":domain"), btn(mark(d.Kind == "prompt", "AI 提示词"), key("mk")+":prompt")), scopes)
 		if d.Kind != "prompt" {
-			kb.InlineKeyboard = append(kb.InlineKeyboard, row(action("allow", "明确放行"), action("review", "JEV 复核")))
+			kb.InlineKeyboard = append(kb.InlineKeyboard, row(action("allow", "明确放行"), action("review", "AI 复核")))
 		}
-		kb.InlineKeyboard = append(kb.InlineKeyboard, penalties, row(btn("下一步 · 核对规则", key("next"))), row(cancel))
+		kb.InlineKeyboard = append(kb.InlineKeyboard, penalties, row(btn("下一步 · 核对规则", key("next")), cancel))
 		return head + "<b>" + title + "</b>\n" + ruleSummary(st, *d), kb
 	}
 	return head + "编辑已过期，请重新打开。", oneEach(btn("🔙 返回", "nav:"+id+":rules"))
@@ -434,8 +451,7 @@ func (s *Service) showRuleDetail(ctx context.Context, uid, privateID int64, mid 
 	}
 	kb := keyboard(
 		row(btn("✏️ 编辑规则", "mr:ed:"+id+":"+r.ID), btn(label, "mr:"+switchAction+":"+id+":"+r.ID)),
-		row(btn("🗑️ 删除", "mr:del:"+id+":"+r.ID)),
-		row(btn("🔙 返回规则列表", "nav:"+id+":rules")),
+		row(btn("🗑️ 删除", "mr:del:"+id+":"+r.ID), btn("🔙 返回规则列表", "nav:"+id+":rules")),
 	)
 	if a := actionOf(ctx); a != nil {
 		a.renderVersion = &st.UpdatedAt
@@ -633,6 +649,14 @@ func (s *Service) ruleStep(ctx context.Context, uid, privateID int64, mid int, c
 					return bad("不支持的规则类型")
 				}
 				if d.Kind != val {
+					if val == "domain" {
+						d.Pattern = ruleDomain(d.Pattern)
+						if d.Pattern == "" {
+							p.RuleStep = "pattern"
+							p.RulePromptID = 0
+							p.RuleSession = newRuleSession()
+						}
+					}
 					d.Kind = val
 					d.Mode, d.Action, d.OwnAction = "direct", "", true
 					if val == "prompt" {
@@ -807,6 +831,27 @@ func applyRuleChange(rules []model.ModerationRule, op, ruleID string, final mode
 	return nil, bad("未知规则操作")
 }
 
+// 只在录入时提取网站主机名，核对页会显示实际保存的匹配内容。
+func ruleDomain(input string) string {
+	if !strings.Contains(input, "://") {
+		input = "https://" + strings.TrimPrefix(input, "//")
+	}
+	u, err := url.Parse(input)
+	if err != nil || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return ""
+	}
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if !strings.Contains(host, ".") || len(host) > 253 {
+		return ""
+	}
+	for _, label := range strings.Split(host, ".") {
+		if label == "" || len(label) > 63 || strings.ContainsAny(label, "*:") || strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") {
+			return ""
+		}
+	}
+	return host
+}
+
 // 接受当前草稿提示之后的私聊文字。显式回复必须指向本次提示，旧消息不能串到新草稿。
 func (s *Service) handlePrivateRule(ctx context.Context, m *tg.Message) bool {
 	reply := m.ReplyToMessage
@@ -827,6 +872,13 @@ func (s *Service) handlePrivateRule(ctx context.Context, m *tg.Message) bool {
 	if text == "" {
 		_, _ = s.tg.SendMessage(ctx, m.Chat.ID, "请回复文字，输入规则内容。", nil)
 		return true
+	}
+	if panel.RuleDraft != nil && panel.RuleDraft.Kind == "domain" {
+		text = ruleDomain(text)
+		if text == "" {
+			_, _ = s.tg.SendMessage(ctx, m.Chat.ID, "请发送一个有效网址或域名，例如 <code>example.com</code>。", nil)
+			return true
+		}
 	}
 	if panel.RuleDraft == nil || utf8.RuneCountInString(text) > patternLimit(panel.RuleDraft.Kind) {
 		_, _ = s.tg.SendMessage(ctx, m.Chat.ID, "规则内容太长，请缩短后再回复。", nil)

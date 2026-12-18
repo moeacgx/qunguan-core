@@ -17,16 +17,14 @@ type spamOption struct {
 	label string
 }
 
-var spamRows = [][]spamOption{
-	{{"ai", "AI屏蔽垃圾消息"}},
-	{{"sender", "屏蔽频道马甲"}},
-	{{"channel", "屏蔽频道转发"}, {"user", "屏蔽用户转发"}},
-	{{"external", "屏蔽外部引用"}, {"editmedia", "屏蔽编辑消息为媒体"}},
-	{{"edited", "屏蔽编辑消息"}, {"rich", "屏蔽富文本"}},
-	{{"link", "屏蔽链接"}, {"mention", "屏蔽@用户"}},
-	{{"command", "清除命令消息"}, {"emoji", "屏蔽自定义贴纸"}},
-	{{"long", "屏蔽超长消息"}},
-	{{"name", "屏蔽超长昵称"}},
+var spamOptions = []spamOption{
+	{"channel", "屏蔽频道转发"}, {"user", "屏蔽用户转发"},
+	{"sender", "屏蔽频道马甲"}, {"external", "屏蔽外部引用"},
+	{"edited", "屏蔽编辑消息"}, {"editmedia", "屏蔽改成媒体"},
+	{"link", "屏蔽链接"}, {"mention", "屏蔽 @用户"},
+	{"rich", "屏蔽富文本"}, {"emoji", "屏蔽自定义贴纸"},
+	{"long", "屏蔽超长消息"}, {"name", "屏蔽超长昵称"},
+	{"command", "清除命令消息"},
 }
 
 func validateSpam(value model.AntiSpam) (model.AntiSpam, error) {
@@ -51,11 +49,12 @@ func validateSpam(value model.AntiSpam) (model.AntiSpam, error) {
 		}
 	}
 	filters := map[string]bool{}
-	for _, options := range spamRows {
-		for _, option := range options {
-			if value.Filters[option.key] {
-				filters[option.key] = true
-			}
+	if value.Filters["ai"] {
+		filters["ai"] = true
+	}
+	for _, option := range spamOptions {
+		if value.Filters[option.key] {
+			filters[option.key] = true
 		}
 	}
 	for key, on := range value.Filters {

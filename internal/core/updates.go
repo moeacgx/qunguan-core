@@ -385,9 +385,15 @@ func (s *Service) dispatchCallback(ctx context.Context, q *tg.CallbackQuery) err
 	}
 	s.clearToolInput(q.From.ID)
 	switch {
-	case data == "mini":
-		panel, _ := s.store.Panel(q.From.ID)
-		s.showMiniEntry(ctx, q.From.ID, mid, panel.SelectedChat)
+	case strings.HasPrefix(data, "mini:"):
+		chatID, err := parseChatID(strings.TrimPrefix(data, "mini:"))
+		if err != nil {
+			return bad("请重新打开管理面板")
+		}
+		if err := s.policyTarget(q, privateID, mid, chatID); err != nil {
+			return err
+		}
+		s.showMiniEntry(ctx, q.From.ID, mid, chatID)
 		return nil
 	case data == "list":
 		s.showList(ctx, q.From.ID, privateID, mid)
@@ -496,6 +502,7 @@ func (s *Service) cbToggle(ctx context.Context, q *tg.CallbackQuery, privateID i
 		}
 	case "ad":
 		p.AdEnabled = &value
+		screen = "spam"
 	case "nick":
 		p.NicknameEnabled, p.NicknameDirectOnly = &enabled, &directOnly
 		screen = "verify"

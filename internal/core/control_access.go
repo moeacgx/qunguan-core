@@ -11,9 +11,9 @@ import (
 
 var controlModes = []struct{ Value, Label string }{
 	{"all", "所有管理员"},
-	{"promote", "拥有添加管理员权限"},
+	{"promote", "可添加管理员"},
 	{"creator", "仅创建者"},
-	{"restrict", "拥有封禁权限"},
+	{"restrict", "可封禁成员"},
 }
 
 func controlMode(mode string) string {
@@ -52,8 +52,8 @@ func (s *Service) renderControl(head, id string, st model.Settings) (string, *tg
 		buttons = append(buttons, btn(mark(controlMode(st.ControlAccess) == mode.Value, mode.Label),
 			"ca:"+id+":"+mode.Value+":"+controlMode(st.ControlAccess)))
 	}
-	buttons = append(buttons, btn("🔙 返回", "home:"+id))
-	return head + "\n\n选择哪些管理员可以设置机器人。\n仅群主可更改此项。", oneEach(buttons...)
+	buttons = append(buttons, cleanupButton(id, "admin", st), btn("🏠 返回首页", "home:"+id))
+	return head + "\n\n群主可指定哪些管理员能设置机器人。", two(buttons...)
 }
 
 func (s *Service) cbControl(ctx context.Context, q *tg.CallbackQuery, privateID int64, mid int, rest string) error {
