@@ -8,6 +8,7 @@ const props = defineProps({
   screening: { type: Object, required: true },
   dirty: Boolean,
   busy: Boolean,
+  initialTool: String,
   readOnly: Boolean,
 });
 const emit = defineEmits(["switch", "logout", "discard", "navigate"]);
@@ -34,7 +35,7 @@ const role = computed(() => {
   return "管理员";
 });
 const accessLabels = { all: "所有管理员", creator: "仅群主", promote: "可添加管理员的成员", restrict: "可封禁成员的管理员" };
-const methods = { math: "算术题", grid: "网格验证", image: "图片验证", qa: "自定义问答", turnstile: "Cloudflare Turnstile" };
+const methods = { arcade: "小游戏", math: "算术题", grid: "网格验证", image: "图片验证", qa: "自定义问答", turnstile: "Cloudflare Turnstile" };
 const catalog = computed(() => {
   const f = props.form;
   const request = props.screening;
@@ -73,6 +74,8 @@ const catalog = computed(() => {
     const selected = fields.filter(([on]) => on).map(([,name]) => name);
     add("speech", "发言检查", "消息管理", "message", "#3ca870", f.message_check_enabled, "检查成员资料、消息内容与发言频率", selected.join("、") || "选择检查项");
     add("night", "夜间模式", "消息管理", "moon", "#7560cc", f.night_mode.enabled, "定时限制发言或媒体", f.night_mode.start + " – " + f.night_mode.end + (f.night_mode.mode === "mute" ? " · 全员禁言" : " · 禁止媒体"));
+    if (!props.readOnly) add("clone", "克隆配置", "统计与管理", "defaults", "#348af3", null, "选择本群设置，批量应用到其他群", "选择配置 · 预览差异 · 一键应用");
+    add("deleted-members", "清理死号", "统计与管理", "ban", "#ea6473", null, "复核并移出已注销的普通成员", "逐人确认");
     add("members", "人数统计", "统计与管理", "pulse", "#3daa77", f.member_statistics_enabled, "按天记录群成员人数和变化", "查看人数趋势");
     add("stats", "群组统计", "统计与管理", "chart", "#8d68e5", f.statistics_enabled, "查看发言排行、邀请和进退群数据", "按时间查看统计");
     add("access", "控制权限", "统计与管理", "key", "#e49a37", null, "指定可以配置机器人的管理员", accessLabels[f.control_access]);
@@ -144,7 +147,10 @@ function back() {
   else if (drawer.value) toggleMenu();
   else go(page.value === "overview" ? "switch" : "overview");
 }
-onMounted(() => narrow.addEventListener("change", updateWidth));
+onMounted(() => {
+  narrow.addEventListener("change", updateWidth);
+  if (props.initialTool && catalog.value.some(item => item.id === props.initialTool)) visit(props.initialTool);
+});
 onUnmounted(() => narrow.removeEventListener("change", updateWidth));
 </script>
 

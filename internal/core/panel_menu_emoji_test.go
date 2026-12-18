@@ -26,6 +26,8 @@ func TestPrivatePanelOutgoingMenusUseConsistentEmoji(t *testing.T) {
 
 	world.join(i5G1, "supergroup", "南港值班群", i5A)
 	world.join(i5Ch, "channel", "港务广播", i5A)
+	// 入群事件会异步刷新为短回调，重新打开列表后检查可读的导航目标。
+	world.say(i5A, "/start")
 	groupList := world.panel(i5A)
 	assertMenuRows(t, groupList.Markup, [][]string{
 		{"📱 群管小程序 · 待接入"},
@@ -45,11 +47,11 @@ func TestPrivatePanelOutgoingMenusUseConsistentEmoji(t *testing.T) {
 	assertMenuRows(t, home.Markup, [][]string{
 		{"⏰ 定时消息", "💬 自动回复"},
 		{"🤖 进群验证", "🎉 进群欢迎"},
-		{"📊 群组统计", "📈 人数统计"},
+		{"📊 群组统计", "👥 成员管理"},
 		{"⚙️ 控制权限", "🌙 夜间模式"},
 		{"🔦 发言检查", "📨 反垃圾"},
 		{"🔇 违禁词规则", "🎁 抽奖"},
-		{"🔒 新成员限制", "🔃 切换群"},
+		{"📋 克隆配置", "🔃 切换群"},
 		{"📱 群管小程序 · 待接入"},
 	})
 	assertMenuCallbacks(t, home.Markup, [][]string{
@@ -59,7 +61,7 @@ func TestPrivatePanelOutgoingMenusUseConsistentEmoji(t *testing.T) {
 		{"nav:-1005001:control", "nav:-1005001:night"},
 		{"nav:-1005001:speech", "nav:-1005001:spam"},
 		{"nav:-1005001:rules:home:all:0", "nav:-1005001:lottery"},
-		{"nav:-1005001:new-member", "list"},
+		{"cl:-1005001:open", "list"},
 		{"mini:-1005001"},
 	})
 	assertBound(t, home.Markup, i5G1)
@@ -91,28 +93,45 @@ func TestPrivatePanelSubmenuActionsShowSelectedValues(t *testing.T) {
 		return world.panel(i5A)
 	}
 
+	members := show("members")
+	assertMenuButton(t, members.Markup, "📈 人数统计", "nav:-1005001:member-stats")
+	assertMenuButton(t, members.Markup, "🔒 新成员限制", "nav:-1005001:new-member")
+	stats := show("member-stats")
+	assertMenuButton(t, stats.Markup, "🔙 返回", "nav:-1005001:members")
 	verify := show("verify")
 	assertMenuRows(t, verify.Markup, [][]string{
-		{"📨 入群申请审核 · 关", "📋 审核记录"},
+		{"📨 申请审核 · 关", "👤 资料检查 · 关"},
+		{"🧩 答题验证 · 关", "⏱ 超时处理"},
+		{"🎮 小游戏复活 · 关"}, {"🔙 返回"},
+	})
+	assertMenuButton(t, verify.Markup, "⏱ 超时处理", "pa:-1005001:verify_failure:v:v")
+	assertMenuButton(t, verify.Markup, "📨 申请审核 · 关", "nav:-1005001:joinreq")
+	assertMenuButton(t, verify.Markup, "🔙 返回", "home:-1005001")
+	profile := show("profile")
+	assertMenuRows(t, profile.Markup, [][]string{
 		{"昵称：", "✅ 关闭", "仅直接", "直接＋AI"},
-		{"个人简介：", "✅ 关闭", "仅直接", "直接＋AI"},
+		{"简介：", "✅ 关闭", "仅直接", "直接＋AI"},
 		{"🔇 违禁词规则", "⚖️ 设置处罚"},
-		{"私聊验证：", "开启", "✅ 关闭"},
-		{"模式：", "✅ 算术", "图片", "网格", "问答", "人机"},
+		{"🔙 返回进群验证"},
+	})
+	quiz := show("quiz")
+	assertMenuRows(t, quiz.Markup, [][]string{
+		{"答题验证：", "开启", "✅ 关闭"},
+		{"✅ 算术", "图片", "网格", "问答", "小游戏", "人机"},
 		{"验证时长：", "✅ 1分钟", "5分钟", "10分钟"},
 		{"管理员放行：", "开启", "✅ 关闭"},
-		{"超时处理：", "禁言10分钟", "✅ 踢出"},
 		{"♻️ 答错提示 · 保留", "♻️ 验证结果 · 保留"},
-		{"小游戏复活：", "开启", "✅ 关闭"},
-		{"⚖️ 更多超时处罚", "♻️ 复活结果 · 保留"}, {"🔙 返回"},
+		{"🔙 返回进群验证"},
 	})
-	assertMenuButton(t, verify.Markup, "开启", "tg:-1005001:verify:1")
-	assertMenuButton(t, verify.Markup, "✅ 1分钟", "to:-1005001:60")
-	assertMenuButton(t, verify.Markup, "5分钟", "to:-1005001:300")
-	assertMenuButton(t, verify.Markup, "10分钟", "to:-1005001:600")
-	assertMenuButton(t, verify.Markup, "⚖️ 更多超时处罚", "pa:-1005001:verify_failure:v:v")
-	assertMenuButton(t, verify.Markup, "📨 入群申请审核 · 关", "nav:-1005001:joinreq")
-	assertMenuButton(t, verify.Markup, "🔙 返回", "home:-1005001")
+	assertMenuButton(t, quiz.Markup, "开启", "tg:-1005001:verify:1")
+	assertMenuButton(t, quiz.Markup, "✅ 1分钟", "to:-1005001:60")
+	assertMenuButton(t, quiz.Markup, "5分钟", "to:-1005001:300")
+	assertMenuButton(t, quiz.Markup, "10分钟", "to:-1005001:600")
+	revival := show("revival")
+	assertMenuRows(t, revival.Markup, [][]string{
+		{"小游戏复活：", "开启", "✅ 关闭"},
+		{"♻️ 复活结果 · 保留"}, {"🔙 返回进群验证"},
+	})
 	welcome := show("welcome")
 	assertMenuButton(t, welcome.Markup, "🔄 恢复默认", "tg:-1005001:welcome_reset")
 	spam := show("spam")
@@ -157,6 +176,7 @@ func TestPrivatePanelSubmenuActionsShowSelectedValues(t *testing.T) {
 	assertMenuButton(t, penalty.Markup, "10分", "pa:-1005001:verify_failure:m10:n")
 	assertMenuButton(t, penalty.Markup, "踢出（可重进）", "pa:-1005001:verify_failure:k:n")
 	assertMenuButton(t, penalty.Markup, "封禁至解封", "pa:-1005001:verify_failure:b:n")
+
 	assertMenuButton(t, penalty.Markup, "🔙 返回", "nav:-1005001:verify")
 
 	joinreq := show("joinreq")

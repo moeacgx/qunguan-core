@@ -28,6 +28,9 @@ func (s *Service) verificationProblem(v model.Verification, st model.Settings) s
 	if v.PrivateOnly && s.botUsername() == "" {
 		return "请核对机器人的私聊用户名。"
 	}
+	if v.Type == "arcade" && s.verifyURL() == "" {
+		return "小游戏缺少 HTTPS 入口"
+	}
 	if v.Type == "turnstile" {
 		status, _ := s.turnstileConfig(st)
 		return status.Problem

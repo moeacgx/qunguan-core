@@ -381,6 +381,29 @@ func cloneSettings(in model.Settings) model.Settings {
 func (s *Store) UpdateSettings(chatID int64, fn func(*model.Settings) error) (model.Settings, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.updateSettingsLocked(chatID, fn)
+}
+
+// 在同一把锁内校验预览时的来源和目标版本，避免预览后覆盖其他管理员的修改。
+func (s *Store) CopySettings(sourceID, chatID int64, sourceVersion, targetVersion time.Time, fn func(*model.Settings) error) (model.Settings, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if sourceID == chatID {
+		return model.Settings{}, ErrCloneChanged
+	}
+	for id, version := range map[int64]time.Time{sourceID: sourceVersion, chatID: targetVersion} {
+		chat := s.st.Chats[id]
+		current := s.st.Settings[id]
+		if chat == nil || !chat.IsGroup() || chat.Removed || current == nil && !version.IsZero() || current != nil && !current.UpdatedAt.Equal(version) {
+			return model.Settings{}, ErrCloneChanged
+		}
+	}
+	return s.updateSettingsLocked(chatID, fn)
+}
+
+var ErrCloneChanged = errors.New("预览后群设置有变化")
+
+func (s *Store) updateSettingsLocked(chatID int64, fn func(*model.Settings) error) (model.Settings, error) {
 	prev, had := s.st.Settings[chatID]
 	var cur model.Settings
 	if had {

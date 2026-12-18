@@ -119,6 +119,15 @@ func (s *Service) sendPrivateVerifyPrompt(ctx context.Context, v model.Verificat
 			kb.InlineKeyboard[index] = append(kb.InlineKeyboard[index], btn(option, "vf:"+v.ID+":"+answer))
 		}
 		msg, err = s.tg.SendMessage(ctx, v.UserID, prompt, kb)
+	case "arcade":
+		address := s.verifyURL()
+		if address == "" {
+			return bad("验证小程序暂未配置 HTTPS 入口")
+		}
+		prompt = fmt.Sprintf("群：%s · 剩余 %d 秒\n打开小程序，完成随机小游戏。", esc(chat.Title), remaining)
+		msg, err = s.tg.SendMessage(ctx, v.UserID, prompt, keyboard(row(tg.InlineButton{
+			Text: "🎮 打开验证小程序", WebApp: &tg.WebAppInfo{URL: address + "?id=" + url.QueryEscape(v.ID)},
+		})))
 	case "turnstile":
 		if chat.Type != "supergroup" {
 			return bad("Turnstile 仅支持超级群，请联系管理员。")
@@ -138,20 +147,9 @@ func (s *Service) sendPrivateVerifyPrompt(ctx context.Context, v model.Verificat
 		return bad("发送验证题失败，请重试")
 	}
 	// 只更新仍然有效的原记录，避免等待其他成员的处罚请求。
-	previous := v.PrivateMessageID
-	err = s.store.ChangeCurrentVerification(v, func(current *model.Verification) error {
-		if current.Status != "pending" || current.RecoveryBlocked || !current.RecheckAt.IsZero() || !time.Now().Before(current.ExpiresAt) {
-			return store.ErrVerificationChanged
-		}
-		current.PrivateMessageID = msg.MessageID
-		return nil
-	})
-	if err != nil {
+	if err := s.store.SavePrivatePrompt(v, msg.MessageID, time.Now()); err != nil {
 		s.scheduleCleanup(v.UserID, msg.MessageID, 0)
 		return bad("验证已变化或暂时无法保存，请使用最新入口。")
-	}
-	if previous > 0 {
-		s.scheduleCleanup(v.UserID, previous, 0)
 	}
 	return nil
 }

@@ -39,7 +39,7 @@ const keyword = ref("");
 const answer = ref("");
 const ruleSection = ref(null);
 const verificationTypes = [
-  ["image", "图片"], ["grid", "网格"], ["math", "算术"], ["qa", "问答"],
+  ["arcade", "小游戏"], ["image", "图片"], ["grid", "网格"], ["math", "算术"], ["qa", "问答"],
 ];
 const switches = [
   ["keyword_enabled", "关键词检查", "用下方词表辅助模型判断。"],

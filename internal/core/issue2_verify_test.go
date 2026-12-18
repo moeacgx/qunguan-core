@@ -556,7 +556,7 @@ func TestIssue2ChannelHasNoGroupEntry(t *testing.T) {
 	if !strings.Contains(ch.text, "ID："+strconv.FormatInt(v2Chan, 10)) || strings.Contains(ch.text, "JEV") {
 		t.Fatalf("channel home %s", ch.text)
 	}
-	for _, label := range []string{"进群验证", "进群欢迎", "入群验证", "欢迎语", "昵称检查", "简介检查", "发言检查", "开关群", "群权限", "成员处理"} {
+	for _, label := range []string{"进群验证", "进群欢迎", "入群验证", "欢迎语", "昵称检查", "简介检查", "发言检查", "开关群", "群权限", "成员管理", "人数统计", "清理死号"} {
 		for _, got := range buttonTexts(ch) {
 			if strings.Contains(got, label) {
 				t.Fatalf("channel shows %s", got)
@@ -564,7 +564,7 @@ func TestIssue2ChannelHasNoGroupEntry(t *testing.T) {
 		}
 	}
 	before := len(fake.answers)
-	for _, screen := range []string{"verify", "welcome", "nick", "bio", "speech", "gate", "perms", "member"} {
+	for _, screen := range []string{"verify", "welcome", "profile", "quiz", "speech", "members", "member-stats", "statistics"} {
 		clickData(t, svc, ch, "nav:"+strconv.FormatInt(v2Chan, 10)+":"+screen)
 	}
 	if len(fake.answers) < before+8 {
@@ -674,7 +674,7 @@ func newIssue2(t *testing.T) (*core.Service, *store.Store, *v2TG, string) {
 		t.Fatal(err)
 	}
 	fake := &v2TG{botID: v2Bot, chats: map[int64]tg.Chat{}, members: map[int64]map[int64]tg.ChatMember{}}
-	svc, err := core.New(st, fake, jev.Disabled{}, core.Options{})
+	svc, err := core.New(st, fake, jev.Disabled{}, core.Options{MiniBase: "https://mini.example.org"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1024,4 +1024,43 @@ func cloneKB(kb *tg.InlineKeyboard) *tg.InlineKeyboard {
 		out.InlineKeyboard = append(out.InlineKeyboard, append([]tg.InlineButton(nil), row...))
 	}
 	return out
+}
+
+// 群提醒是新人尚未收到私聊题目时的唯一入口，失败后仍需能从原链接重试。
+func TestIssue2PrivatePromptHandoff(t *testing.T) {
+	for _, kind := range []string{"math", "image", "grid", "qa", "arcade"} {
+		t.Run(kind, func(t *testing.T) {
+			svc, st, fake, _ := newIssue2(t)
+			seedIssue2(t, st, fake, v2G1, "supergroup", "甲群", widePerms(), kind)
+			user := v2Joiner()
+			member := tg.ChatMember{User: user, Status: "member"}
+			fake.put(v2G1, member)
+			svc.HandleUpdate(context.Background(), tg.Update{ChatMember: &tg.ChatMemberUpdated{Chat: fake.chats[v2G1], OldChatMember: tg.ChatMember{Status: "left", User: user}, NewChatMember: member}})
+			v, ok := st.PendingVerify(v2G1, v2User)
+			group := fake.last(v2G1)
+			if !ok || !v.PrivateOnly || len(group.buttons()) == 0 || !strings.HasSuffix(group.buttons()[0].URL, "?start=vf_"+v.ID) || len(group.photo) > 0 || strings.Contains(group.text, v.Prompt) {
+				t.Fatal("群里应只发本人私聊入口")
+			}
+			fake.failSend = true
+			issue2Private(t, svc, v2User, "/start vf_"+v.ID, 0)
+			fake.failSend = false
+			issue2Private(t, svc, v2Other, "/start vf_"+v.ID, 0)
+			if len(st.DueMessageDeletions(time.Now())) != 0 {
+				t.Fatal("发题失败或他人点击时误删群提醒")
+			}
+			issue2Private(t, svc, v2User, "/start vf_"+v.ID, 0)
+			current, ok := st.PendingVerify(v2G1, v2User)
+			private := fake.last(v2User)
+			tasks := st.DueMessageDeletions(time.Now())
+			if !ok || !current.ExpiresAt.Equal(v.ExpiresAt) || current.PrivateMessageID <= 0 || current.PrivateMessageID != private.id || len(tasks) != 1 || tasks[0].ChatID != v2G1 || tasks[0].MessageID != group.id {
+				t.Fatal("未保存私聊题目或错误清理群消息")
+			}
+			if kind == "arcade" {
+				buttons := private.buttons()
+				if len(buttons) != 1 || buttons[0].WebApp == nil || buttons[0].WebApp.URL != "https://mini.example.org/verify-game?id="+v.ID {
+					t.Fatal("小游戏未绑定本次验证")
+				}
+			}
+		})
+	}
 }

@@ -22,6 +22,11 @@ const config = ref({});
 const me = ref(null);
 const chats = ref([]);
 const current = ref(null);
+const CloneSettings = defineAsyncComponent(() => import("./CloneSettings.vue"));
+const DeletedMembers = defineAsyncComponent(() => import("./DeletedMembers.vue"));
+const cloneApplying = ref(false);
+const launch = new URLSearchParams(location.search);
+const initialTool = computed(() => String(current.value?.chat.id) === launch.get("chat") ? launch.get("tool") : "");
 const ArcadeGame = defineAsyncComponent(() => import("./ArcadeGame.vue"));
 const preview = ref("");
 const secret = ref("");
@@ -408,7 +413,7 @@ function settingsBody(page) {
   switch (page) {
     case "verify":
       toggles("admin_approval", "revival_enabled", "verify_enabled", "nickname_enabled", "bio_enabled", "nickname_direct_only", "bio_direct_only");
-      if (form.revival_enabled && (form.revival_mode !== (original.revival_mode || "random") ||
+      if ((form.revival_enabled || form.verify_type === "arcade") && (form.revival_mode !== (original.revival_mode || "random") ||
           JSON.stringify(form.revival_games) !== JSON.stringify(original.revival_games || Object.keys(games)))) {
         if (!form.revival_games.length) throw new Error("请至少选择一款复活游戏。");
         body.revival_mode = form.revival_mode;
@@ -651,13 +656,15 @@ function goList() {
       </button>
       <button type="button" class="btn-secondary" :disabled="loadingChats" @click="refreshChats">刷新列表</button>
     </section>
-    <MiniWorkspace v-else :key="current.chat.id" :view="current" :form="form" :screening="joinScreening" :dirty="dirty"
-      :busy="chatSaving || chatLoading || acting" :read-only="readOnly" @switch="goList" @logout="logout" @discard="discard" @navigate="clearFeedback(); preview = ''">
+    <MiniWorkspace v-else :key="current.chat.id" :initial-tool="initialTool" :view="current" :form="form" :screening="joinScreening" :dirty="dirty"
+      :busy="cloneApplying || chatSaving || chatLoading || acting" :read-only="readOnly" @switch="goList" @logout="logout" @discard="discard" @navigate="clearFeedback(); preview = ''">
       <template #feedback>
         <p v-if="logoutError || chatError" class="error" role="alert">{{ logoutError || chatError }}</p>
       </template>
       <template #default="{ page, go }">
-        <form v-if="page !== 'records'" @submit.prevent="save(page)">
+        <CloneSettings v-if="page === 'clone'" :chat-id="current.chat.id" :request="api" @back="go('overview')" @applying="cloneApplying = $event" />
+        <DeletedMembers v-else-if="page === 'deleted-members'" :chat-id="current.chat.id" :title="current.chat.title || String(current.chat.id)" :allowed="current.can_clean_deleted" :request="api" @back="go('overview')" />
+        <form v-else-if="page !== 'records'" @submit.prevent="save(page)">
           <fieldset class="chat-form-fields" :disabled="chatSaving || chatLoading">
           <fieldset v-if="page === 'verify' && current.chat.type === 'supergroup'">
             <legend>进群前 · 入群申请审核</legend>
@@ -676,7 +683,7 @@ function goList() {
             <button type="button" class="mini-rule-link" @click="go('rules')">管理违禁词规则　›</button>
             <label><input type="checkbox" v-model="form.verify_enabled" :disabled="readOnly || (form.verify_type === 'turnstile' && !form.verify_enabled && !!turnstileProblem)" /> 入群后私聊验证</label>
             <div class="choices verification-modes" role="group" aria-label="验证方式">
-              <button v-for="[mode, label] in [['math','算术题'],['image','图片'],['grid','网格'],['qa','问答'],['turnstile','Cloudflare Turnstile']]" :key="mode" type="button" :disabled="readOnly || (mode === 'turnstile' && current.chat.type !== 'supergroup')" :aria-pressed="form.verify_type === mode" @click="selectVerification(mode)">{{ label }}</button>
+              <button v-for="[mode, label] in [['math','算术题'],['image','图片'],['grid','网格'],['qa','问答'],['arcade','小游戏'],['turnstile','Cloudflare Turnstile']]" :key="mode" type="button" :disabled="readOnly || (mode === 'turnstile' && current.chat.type !== 'supergroup')" :aria-pressed="form.verify_type === mode" @click="selectVerification(mode)">{{ label }}</button>
             </div>
             <p v-if="current.chat.type !== 'supergroup'" class="hint">Turnstile 需要限制新成员发言，仅支持超级群。</p>
             <template v-else-if="form.verify_type === 'turnstile'">
@@ -716,10 +723,11 @@ function goList() {
           </fieldset>
 
           <fieldset v-if="page === 'verify' && current.chat.type === 'supergroup'">
-            <legend>验证失败 · 小游戏复活</legend>
+            <legend>小游戏验证与复活</legend>
             <label><input type="checkbox" v-model="form.revival_enabled" :disabled="readOnly || !current.can_set_new_member_restriction" /> 允许成员私聊 /revive 复活</label>
             <small>每次失败最多 3 局，仅解除该次验证禁言。所有封禁、违禁词处罚和额外禁言均不可复活。</small>
-            <template v-if="form.revival_enabled">
+            <template v-if="form.revival_enabled || form.verify_type === 'arcade'">
+              <small v-if="form.verify_type === 'arcade'">入群验证从下方游戏池随机出题。分配方式用于失败后的复活。</small>
               <p v-if="current.revival_problem" class="hint">{{ current.revival_problem }}</p>
               <p v-else-if="!form.verify_enabled" class="hint">入群验证已关闭，暂无新复活资格。</p>
               <p v-else-if="(penalties.verify_failure.action || form.verify_fail_action) === 'kick'" class="hint">当前处置为踢出，成员可重新入群，无需复活。</p>

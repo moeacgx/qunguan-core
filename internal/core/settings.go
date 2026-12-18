@@ -97,84 +97,10 @@ func (s *Service) PatchSettings(ctx context.Context, actor, chatID int64, p Sett
 	if err != nil {
 		return model.Settings{}, err
 	}
-	if acc.Chat.IsChannel() && p.groupOnly() {
-		return s.store.Settings(chatID), denied("频道没有这项群功能")
-	}
-	keysChanged := p.TurnstileSiteKey != nil || p.TurnstileSecret != nil
-	if acc.Chat.Type != "supergroup" && (keysChanged || p.VerifyType != nil && *p.VerifyType == "turnstile") {
-		return model.Settings{}, bad("Turnstile 需要限制新成员发言，仅支持超级群。")
-	}
-	if keysChanged && !acc.Member.Flags().CanRestrictMembers {
-		return model.Settings{}, denied("管理 Turnstile 需要限制成员权限。")
-	}
-	if p.RevivalEnabled != nil || p.RevivalMode != nil || p.RevivalGames != nil {
-		if acc.Chat.Type != "supergroup" || !acc.Member.Flags().CanRestrictMembers {
-			return model.Settings{}, denied("管理复活需要超级群的限制成员权限")
-		}
-		if p.RevivalEnabled != nil && *p.RevivalEnabled && !acc.Bot.Flags().CanRestrictMembers {
-			return model.Settings{}, denied("机器人需要限制成员权限")
-		}
-	}
-	if p.ControlAccess != nil && acc.Member.Status != "creator" {
-		return s.store.Settings(chatID), denied("只有群创建者可以修改控制权限")
-	}
-	if p.NewMemberRestriction != nil {
-		if acc.Chat.Type != "supergroup" {
-			return model.Settings{}, denied("新成员限制仅适用于超级群")
-		}
-		if !acc.Member.Flags().CanRestrictMembers {
-			return model.Settings{}, denied("设置新成员限制需要限制成员权限")
-		}
-		if p.NewMemberRestriction.Enabled && !acc.Bot.Flags().CanRestrictMembers {
-			return model.Settings{}, denied("机器人需要限制成员权限才能启用新成员限制")
-		}
-	}
-	settingsBeforeWrite := s.store.Settings(chatID)
-	messageCheckEnabled := settingsBeforeWrite.MessageCheckEnabled
-	if p.MessageCheckEnabled != nil {
-		messageCheckEnabled = *p.MessageCheckEnabled
-	}
-	rateLimit := settingsBeforeWrite.RateLimit
-	if p.RateLimit != nil {
-		rateLimit = *p.RateLimit
-	}
-	if err := validateRateLimitBotPermissions(acc.Bot, messageCheckEnabled, rateLimit); err != nil {
+	if err := s.checkPatchPermissions(ctx, acc, actor, s.store.Settings(chatID), p); err != nil {
 		return s.store.Settings(chatID), err
 	}
-	if p.NightMode != nil && !acc.Member.Flags().CanRestrictMembers {
-		return model.Settings{}, denied("设置夜间模式需要限制成员权限")
-	}
-	if p.NightMode != nil && p.NightMode.Enabled && !acc.Bot.Flags().CanRestrictMembers {
-		return s.store.Settings(chatID), denied("机器人需要限制成员权限才能启用夜间模式")
-	}
-	if p.SpeechChecks != nil && p.SpeechChecks.RequireChannel != 0 && (p.ExpectedSpeechChecks == nil || p.SpeechChecks.RequireChannel != p.ExpectedSpeechChecks.RequireChannel) {
-		if p.SpeechChecks.RequireChannel >= 0 {
-			return model.Settings{}, bad("频道 ID 必须为负数")
-		}
-		if _, err := s.Access(ctx, actor, p.SpeechChecks.RequireChannel, "settings"); err != nil {
-			return model.Settings{}, denied("请使用你和机器人共同管理的频道")
-		}
-		lookupCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
-		channel, lookupErr := s.tg.GetChat(lookupCtx, p.SpeechChecks.RequireChannel)
-		if lookupErr != nil || channel.Type != "channel" || channel.ID != p.SpeechChecks.RequireChannel {
-			return s.store.Settings(chatID), bad("无法确认订阅目标为频道")
-		}
-		bot, lookupErr := s.tg.GetChatMember(lookupCtx, channel.ID, s.botIdentity().ID)
-		if lookupErr != nil || !bot.IsManager() {
-			return s.store.Settings(chatID), bad("机器人需要是订阅频道的管理员")
-		}
-	}
-	if p.Policy.enablesScreening() {
-		// Telegram only lets a bot decide join requests with can_invite_users. This is
-		// the live permission read by Access just now, not anything the page sent.
-		if acc.Chat.Type != "supergroup" {
-			return s.store.Settings(chatID), bad("只有超级群支持入群申请审核")
-		}
-		if !acc.Bot.Flags().CanInviteUsers {
-			return s.store.Settings(chatID), missingInviteUsers()
-		}
-	}
+	keysChanged := p.TurnstileSiteKey != nil || p.TurnstileSecret != nil
 	if p.NightMode != nil {
 		s.groupPermissionMu.Lock()
 		defer s.groupPermissionMu.Unlock()
@@ -221,6 +147,88 @@ func (s *Service) PatchSettings(ctx context.Context, actor, chatID int64, p Sett
 		a.saved = true
 	}
 	return s.publicSettings(result), err
+}
+
+// 两端克隆与单群保存沿用相同的权限校验。
+func (s *Service) checkPatchPermissions(ctx context.Context, acc Access, actor int64, settingsBeforeWrite model.Settings, p SettingsPatch) error {
+	if acc.Chat.IsChannel() && p.groupOnly() {
+		return denied("频道没有这项群功能")
+	}
+	keysChanged := p.TurnstileSiteKey != nil || p.TurnstileSecret != nil
+	if acc.Chat.Type != "supergroup" && (keysChanged || p.VerifyType != nil && *p.VerifyType == "turnstile") {
+		return bad("Turnstile 需要限制新成员发言，仅支持超级群。")
+	}
+	if keysChanged && !acc.Member.Flags().CanRestrictMembers {
+		return denied("管理 Turnstile 需要限制成员权限。")
+	}
+	if p.RevivalEnabled != nil || p.RevivalMode != nil || p.RevivalGames != nil {
+		if acc.Chat.Type != "supergroup" || !acc.Member.Flags().CanRestrictMembers {
+			return denied("管理复活需要超级群的限制成员权限")
+		}
+		if p.RevivalEnabled != nil && *p.RevivalEnabled && !acc.Bot.Flags().CanRestrictMembers {
+			return denied("机器人需要限制成员权限")
+		}
+	}
+	if p.ControlAccess != nil && acc.Member.Status != "creator" {
+		return denied("只有群创建者可以修改控制权限")
+	}
+	if p.NewMemberRestriction != nil {
+		if acc.Chat.Type != "supergroup" {
+			return denied("新成员限制仅适用于超级群")
+		}
+		if !acc.Member.Flags().CanRestrictMembers {
+			return denied("设置新成员限制需要限制成员权限")
+		}
+		if p.NewMemberRestriction.Enabled && !acc.Bot.Flags().CanRestrictMembers {
+			return denied("机器人需要限制成员权限才能启用新成员限制")
+		}
+	}
+	messageCheckEnabled := settingsBeforeWrite.MessageCheckEnabled
+	if p.MessageCheckEnabled != nil {
+		messageCheckEnabled = *p.MessageCheckEnabled
+	}
+	rateLimit := settingsBeforeWrite.RateLimit
+	if p.RateLimit != nil {
+		rateLimit = *p.RateLimit
+	}
+	if err := validateRateLimitBotPermissions(acc.Bot, messageCheckEnabled, rateLimit); err != nil {
+		return err
+	}
+	if p.NightMode != nil && !acc.Member.Flags().CanRestrictMembers {
+		return denied("设置夜间模式需要限制成员权限")
+	}
+	if p.NightMode != nil && p.NightMode.Enabled && !acc.Bot.Flags().CanRestrictMembers {
+		return denied("机器人需要限制成员权限才能启用夜间模式")
+	}
+	if p.SpeechChecks != nil && p.SpeechChecks.RequireChannel != 0 && (p.ExpectedSpeechChecks == nil || p.SpeechChecks.RequireChannel != p.ExpectedSpeechChecks.RequireChannel) {
+		if p.SpeechChecks.RequireChannel >= 0 {
+			return bad("频道 ID 必须为负数")
+		}
+		if _, err := s.Access(ctx, actor, p.SpeechChecks.RequireChannel, "settings"); err != nil {
+			return denied("请使用你和机器人共同管理的频道")
+		}
+		lookupCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		channel, lookupErr := s.tg.GetChat(lookupCtx, p.SpeechChecks.RequireChannel)
+		if lookupErr != nil || channel.Type != "channel" || channel.ID != p.SpeechChecks.RequireChannel {
+			return bad("无法确认订阅目标为频道")
+		}
+		bot, lookupErr := s.tg.GetChatMember(lookupCtx, channel.ID, s.botIdentity().ID)
+		if lookupErr != nil || !bot.IsManager() {
+			return bad("机器人需要是订阅频道的管理员")
+		}
+	}
+	if p.Policy.enablesScreening() {
+		// Telegram only lets a bot decide join requests with can_invite_users. This is
+		// the live permission read by Access just now, not anything the page sent.
+		if acc.Chat.Type != "supergroup" {
+			return bad("只有超级群支持入群申请审核")
+		}
+		if !acc.Bot.Flags().CanInviteUsers {
+			return missingInviteUsers()
+		}
+	}
+	return nil
 }
 
 func validateRateLimitBotPermissions(bot tg.ChatMember, messageCheckEnabled bool, rateLimit model.RateLimit) error {
@@ -368,7 +376,7 @@ func applyPatch(st *model.Settings, p SettingsPatch) error {
 	}
 	if p.VerifyType != nil {
 		switch *p.VerifyType {
-		case "image", "grid", "math", "qa", "turnstile":
+		case "image", "grid", "math", "qa", "turnstile", "arcade":
 			st.VerifyType = *p.VerifyType
 		default:
 			return bad("不支持的验证类型")
@@ -533,6 +541,11 @@ func (s *Service) removeMember(ctx context.Context, actor, chatID, target int64,
 	if err := s.checkPunishTarget(ctx, acc, actor, target); err != nil {
 		return err
 	}
+	return s.removeCheckedMember(ctx, actor, chatID, target, allowRejoin)
+}
+
+// 调用者已复核目标身份和操作权限，并持有 revivalMu。
+func (s *Service) removeCheckedMember(ctx context.Context, actor, chatID, target int64, allowRejoin bool) error {
 	if err := s.invalidateRecovery(chatID, target); err != nil {
 		return err
 	}

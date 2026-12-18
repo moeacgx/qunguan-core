@@ -451,7 +451,7 @@ func assertNoFeatureLeak(t *testing.T, text string, buttons []string) {
 			t.Fatalf("panel text contains %s", banned)
 		}
 		for _, b := range buttons {
-			if b == "🎁 抽奖" && banned == "抽奖" {
+			if b == "🎁 抽奖" && banned == "抽奖" || b == "📋 克隆配置" && banned == "克隆" {
 				continue
 			}
 			if strings.Contains(b, banned) {
@@ -475,10 +475,10 @@ func TestIssue5StartSelectAndGrid(t *testing.T) {
 	assertNoLocalLeak(t, msg.Text)
 	assertAddLinks(t, msg.Markup)
 	assertCols(t, msg.Markup)
-	if got := i5Texts(msg.Markup); strings.Join(got, "|") != "📢 频道 港务广播|👥 群 南港值班群|👥 添加到群组|📢 添加到频道|🔄 刷新列表" {
+	if got := i5Texts(msg.Markup); strings.Join(got, "|") != "📱 群管小程序 · 待接入|📢 频道 港务广播|👥 群 南港值班群|👥 添加到群组|📢 添加到频道|🔄 刷新列表" {
 		t.Fatalf("list buttons: %v", got)
 	}
-	if got := i5Data(msg.Markup); got[0] != "sel:-1005003" || got[1] != "sel:-1005001" || got[4] != "list" {
+	if got := i5Data(msg.Markup); got[0] != "mini:0" || got[1] != "sel:-1005003" || got[2] != "sel:-1005001" || got[5] != "list" {
 		t.Fatalf("list data: %v", got)
 	}
 	for _, label := range i5Texts(msg.Markup) {
@@ -502,7 +502,7 @@ func TestIssue5StartSelectAndGrid(t *testing.T) {
 	}
 	assertCols(t, home.Markup)
 	assertBound(t, home.Markup, i5G1)
-	want := []string{"⏰ 定时消息", "💬 自动回复", "🤖 进群验证", "🎉 进群欢迎", "⚙️ 控制权限", "📨 入群申请审核", "📊 群组统计", "📈 人数统计", "🌙 夜间模式", "🔦 发言检查", "🔇 违禁词规则", "📨 反垃圾", "🚫 广告识别", "🔒 新成员限制", "🎁 抽奖", "🔃 切换群"}
+	want := []string{"⏰ 定时消息", "💬 自动回复", "🤖 进群验证", "🎉 进群欢迎", "📊 群组统计", "👥 成员管理", "⚙️ 控制权限", "🌙 夜间模式", "🔦 发言检查", "📨 反垃圾", "🔇 违禁词规则", "🎁 抽奖", "📋 克隆配置", "🔃 切换群", "📱 群管小程序 · 待接入"}
 	if got := i5Texts(home.Markup); strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("group grid:\n got %v\n want %v", got, want)
 	}
@@ -525,7 +525,12 @@ func TestIssue5StartSelectAndGrid(t *testing.T) {
 	assertBound(t, page.Markup, i5G1)
 	w.sameExcept(before, 0)
 	w.reset()
-	w.click(i5A, i5A, msg.MessageID, "tg:-1005001:welcome")
+	var enableWelcome string
+ for _,row:=range page.Markup.InlineKeyboard {
+  for _,button:=range row {if button.Text=="开启" && strings.HasPrefix(button.CallbackData,"tg:-1005001:welcome:"){enableWelcome=button.CallbackData}}
+ }
+ if enableWelcome=="" {t.Fatal("缺少开启欢迎语的按钮")}
+ w.click(i5A,i5A,msg.MessageID,enableWelcome)
 	if !w.snap(i5G1).Welcome || w.snap(i5G2).Welcome || w.snap(i5Ch).Welcome {
 		t.Fatalf("welcome toggle leaked: g1 %+v g2 %+v ch %+v", w.snap(i5G1), w.snap(i5G2), w.snap(i5Ch))
 	}

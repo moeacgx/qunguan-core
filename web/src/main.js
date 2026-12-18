@@ -1,7 +1,7 @@
 import { createApp } from "vue";
 
 const path = location.pathname.replace(/\/$/, "");
-const isMini = path.endsWith("/manage") || path.endsWith("/revive") || path.endsWith("/verify");
+const isMini = path.endsWith("/manage") || path.endsWith("/revive") || path.endsWith("/verify") || path.endsWith("/verify-game");
 
 // 仅 Telegram 内的小程序加载官方桥接脚本。页面可直接用签名数据登录，避免等待外部脚本。
 function signalReady() {
@@ -18,6 +18,7 @@ function signalReady() {
 }
 
 async function start() {
+  if (path.endsWith("/verify-game")) return import("./VerifyGame.vue");
   if (path.endsWith("/verify")) {
     document.title = "NEX · 入群验证";
     return import("./Turnstile.vue");

@@ -86,6 +86,12 @@ func (s *Service) onPrivate(ctx context.Context, m *tg.Message) {
 		s.showMiniEntry(ctx, m.From.ID, 0, 0)
 		return
 	}
+	if name == "findgroup" && m.Chat.ID == m.From.ID && m.SenderChat == nil {
+		if err := s.searchCloneGroups(ctx, m.From.ID, args); err != nil {
+			s.menuNotice(ctx, m.Chat.ID, err.Error())
+		}
+		return
+	}
 	if s.handlePrivateVerify(ctx, m, name, args) {
 		return
 	}
@@ -385,6 +391,8 @@ func (s *Service) dispatchCallback(ctx context.Context, q *tg.CallbackQuery) err
 	}
 	s.clearToolInput(q.From.ID)
 	switch {
+	case strings.HasPrefix(data, "cl:"):
+		return s.cloneCallback(ctx, q, strings.TrimPrefix(data, "cl:"))
 	case strings.HasPrefix(data, "mini:"):
 		chatID, err := parseChatID(strings.TrimPrefix(data, "mini:"))
 		if err != nil {
@@ -426,8 +434,6 @@ func (s *Service) dispatchCallback(ctx context.Context, q *tg.CallbackQuery) err
 		return s.cbTimeout(ctx, q, privateID, mid, strings.TrimPrefix(data, "to:"))
 	case strings.HasPrefix(data, "mr:"):
 		return s.cbModerateRule(ctx, q, privateID, mid, strings.TrimPrefix(data, "mr:"))
-	case strings.HasPrefix(data, "vp:"):
-		return s.cbPenalty(ctx, q, privateID, mid, strings.TrimPrefix(data, "vp:"))
 	case strings.HasPrefix(data, "pa:"):
 		return s.cbPenalty(ctx, q, privateID, mid, strings.TrimPrefix(data, "pa:"))
 	case strings.HasPrefix(data, "jr:"):
@@ -489,6 +495,7 @@ func (s *Service) cbToggle(ctx context.Context, q *tg.CallbackQuery, privateID i
 	switch key {
 	case "verify":
 		p.VerifyEnabled = &value
+		screen = "quiz"
 	case "welcome":
 		p.WelcomeEnabled = &value
 	case "welcome_reset":
@@ -505,10 +512,10 @@ func (s *Service) cbToggle(ctx context.Context, q *tg.CallbackQuery, privateID i
 		screen = "spam"
 	case "nick":
 		p.NicknameEnabled, p.NicknameDirectOnly = &enabled, &directOnly
-		screen = "verify"
+		screen = "profile"
 	case "bio":
 		p.BioEnabled, p.BioDirectOnly = &enabled, &directOnly
-		screen = "verify"
+		screen = "profile"
 	case "avatar":
 		p.RequireAvatar = &value
 		screen = "speech"
@@ -537,7 +544,7 @@ func (s *Service) cbVerifyType(ctx context.Context, q *tg.CallbackQuery, private
 	if _, err := s.PatchSettings(ctx, q.From.ID, chatID, SettingsPatch{VerifyType: &typ}); err != nil {
 		return err
 	}
-	return s.showScreen(ctx, q.From.ID, privateID, mid, chatID, "verify")
+	return s.showScreen(ctx, q.From.ID, privateID, mid, chatID, "quiz")
 }
 
 func (s *Service) cbTimeout(ctx context.Context, q *tg.CallbackQuery, privateID int64, mid int, rest string) error {
@@ -556,5 +563,5 @@ func (s *Service) cbTimeout(ctx context.Context, q *tg.CallbackQuery, privateID 
 	if _, err := s.PatchSettings(ctx, q.From.ID, chatID, SettingsPatch{VerifyTimeoutSec: &next}); err != nil {
 		return err
 	}
-	return s.showScreen(ctx, q.From.ID, privateID, mid, chatID, "verify")
+	return s.showScreen(ctx, q.From.ID, privateID, mid, chatID, "quiz")
 }

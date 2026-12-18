@@ -273,7 +273,7 @@ func (s *Service) putGlobalDefaults(defaults model.GlobalDefaults, expected *[]m
 	// Validate using same rules as PatchSettings
 	if defaults.VerifyType != "" {
 		switch defaults.VerifyType {
-		case "image", "grid", "math", "qa":
+		case "image", "grid", "math", "qa", "arcade":
 			// Valid
 		default:
 			return bad("不支持的验证类型")
