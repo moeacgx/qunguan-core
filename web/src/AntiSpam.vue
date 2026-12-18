@@ -1,7 +1,7 @@
 <script setup>
 defineProps({ draft: { type: Object, required: true }, disabled: Boolean });
 const options = {
-  ai: "AI 屏蔽垃圾广告", sender: "屏蔽频道马甲", channel: "屏蔽频道转发", user: "屏蔽用户转发",
+  sender: "屏蔽频道马甲", channel: "屏蔽频道转发", user: "屏蔽用户转发",
   external: "屏蔽外部引用", editmedia: "屏蔽编辑后的媒体", edited: "屏蔽编辑消息", rich: "屏蔽富文本",
   link: "屏蔽链接", mention: "屏蔽 @用户", command: "清除命令消息", emoji: "屏蔽自定义贴纸和表情",
   long: "屏蔽超长消息", name: "屏蔽超长昵称",
@@ -11,8 +11,7 @@ const penalties = { mute: "禁言", kick: "踢出，可重新加入", ban: "踢�
 
 <template>
   <fieldset :disabled="disabled">
-    <legend>反垃圾</legend>
-    <slot />
+    <legend>常规过滤</legend>
     <div class="filters">
       <label v-for="(label, key) in options" :key="key"><input type="checkbox" v-model="draft.filters[key]" /> {{ label }}</label>
     </div>

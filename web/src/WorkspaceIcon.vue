@@ -2,6 +2,12 @@
 defineProps({ name: { type: String, required: true } });
 
 const shapes = {
+  menu: "M4 6h16M4 12h16M4 18h16",
+  message: "M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6 4V6a2 2 0 0 1 2-2Z M7 11h.1m5 0h.1m5 0h.1",
+  ban: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z M6 6l12 12",
+  moon: "M21 13a9 9 0 1 1-10-10 7 7 0 0 0 10 10Z",
+  chart: "M3 20h18 M6 16v-5 M12 16V4 M18 16V8",
+  key: "M14 10a5 5 0 1 1 2 3L9 20H4v-5l5-5h5Z M17 7h.1",
   security: "M6 10V7a6 6 0 0 1 12 0v3M4 10h16v11H4zM12 14v3",
   audit: "M4 7a9 9 0 1 1-1 8M3 3v5h5M12 7v5l4 2",
   brand: "M3 11.5 21 4l-4.5 16-5.3-5.4L8 17l.8-5.1L18 7l-10 6z",
