@@ -191,9 +191,10 @@ type JoinRequestScreening struct {
 }
 
 type Settings struct {
-	Cleanup        Cleanup `json:"cleanup,omitzero"`
-	AdminApproval  bool    `json:"admin_approval,omitempty"`
-	RevivalEnabled bool    `json:"revival_enabled,omitempty"`
+	TemplateRevision uint64  `json:"template_revision,omitempty"`
+	Cleanup          Cleanup `json:"cleanup,omitzero"`
+	AdminApproval    bool    `json:"admin_approval,omitempty"`
+	RevivalEnabled   bool    `json:"revival_enabled,omitempty"`
 	ProfileReview
 	NewMemberRestriction    *NewMemberRestriction `json:"new_member_restriction"`
 	AntiSpam                AntiSpam              `json:"anti_spam"`
@@ -294,6 +295,9 @@ type Verification struct {
 }
 
 type WebSession struct {
+	AuthBot   int64     `json:"auth_bot,omitempty"`
+	Method    string    `json:"method,omitempty"`
+	CreatedAt time.Time `json:"created_at,omitempty"`
 	Token     string    `json:"token"`
 	UserID    int64     `json:"user_id"`
 	FirstName string    `json:"first_name"`
@@ -359,6 +363,11 @@ type Panel struct {
 
 // GlobalDefaults holds default rules for new groups joining for the first time
 type GlobalDefaults struct {
+	Revision        uint64 `json:"revision"`
+	AdminApproval   bool   `json:"admin_approval"`
+	RevivalEnabled  bool   `json:"revival_enabled"`
+	ReminderSeconds int    `json:"reminder_seconds"`
+	SpamFilter      bool   `json:"spam_filter"`
 	ProfileReview
 	SpeechChecks        SpeechContent    `json:"speech_checks"`
 	WelcomeEnabled      bool             `json:"welcome_enabled"`

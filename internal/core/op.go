@@ -52,26 +52,29 @@ func rulesConflict() error {
 }
 
 type Service struct {
-	approvals     map[string]approval
-	revivalMu     sync.Mutex
-	games         map[string]*revivalGame
-	pages         sync.Map
-	menuLocks     [64]sync.Mutex
-	store         *store.Store
-	tg            tg.API
-	jev           jev.Judge
-	jevMu         sync.RWMutex
-	lastJudgments map[int64]judgmentStatus
-	jevRevision   uint64
-	owner         int64
-	bot           tg.User
-	botMu         sync.RWMutex
-	publicBase    string
-	token         string
-	localFixture  bool
-	simSignURL    string
-	simSignSecret string
-	fixtures      []config.Fixture
+	securityMu     sync.Mutex
+	challenges     map[string]platformChallenge
+	factorAttempts map[string]factorAttempt
+	approvals      map[string]approval
+	revivalMu      sync.Mutex
+	games          map[string]*revivalGame
+	pages          sync.Map
+	menuLocks      [64]sync.Mutex
+	store          *store.Store
+	tg             tg.API
+	jev            jev.Judge
+	jevMu          sync.RWMutex
+	lastJudgments  map[int64]judgmentStatus
+	jevRevision    uint64
+	owner          int64
+	bot            tg.User
+	botMu          sync.RWMutex
+	publicBase     string
+	token          string
+	localFixture   bool
+	simSignURL     string
+	simSignSecret  string
+	fixtures       []config.Fixture
 
 	muteMu            sync.Mutex
 	deletionMu        sync.Mutex

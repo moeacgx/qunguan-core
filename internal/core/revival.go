@@ -39,6 +39,9 @@ type revivalChoice struct {
 }
 
 func (s *Service) revivalURL() string {
+	if s.store.Policy().PauseRevival {
+		return ""
+	}
 	u, err := url.Parse(s.publicBase)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return ""
@@ -204,6 +207,9 @@ func (s *Service) Revival(ctx context.Context, in RevivalInput) (any, error) {
 	}
 	s.revivalMu.Lock()
 	defer s.revivalMu.Unlock()
+	if s.store.Policy().PauseRevival {
+		return nil, denied("平台已暂停小游戏复活。")
+	}
 	now := time.Now()
 	for id, g := range s.games {
 		if !now.Before(g.deadline) {
@@ -265,7 +271,7 @@ func (s *Service) Revival(ctx context.Context, in RevivalInput) (any, error) {
 			return nil, err
 		}
 		st := s.store.Settings(v.ChatID)
-		if time.Now().Unix() >= v.RecoveryExpires || !st.RevivalEnabled || st.GroupClosed {
+		if s.store.Policy().PauseRevival || time.Now().Unix() >= v.RecoveryExpires || !st.RevivalEnabled || st.GroupClosed {
 			return nil, denied("复活资格已过期。")
 		}
 		// 先持久化消费标记。接口超时或进程重启后不能重放旧答案。

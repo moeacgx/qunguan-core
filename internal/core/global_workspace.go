@@ -264,6 +264,9 @@ func (s *Service) PutGlobalDefaultsChecked(defaults model.GlobalDefaults, expect
 }
 
 func (s *Service) putGlobalDefaults(defaults model.GlobalDefaults, expected *[]model.ModerationRule, checked bool, policy PolicyPatch) error {
+	if defaults.ReminderSeconds < 0 || defaults.ReminderSeconds > 86400 {
+		return bad("提醒保留时间为 0 到 86400 秒")
+	}
 	if checked && defaults.ModerationRules != nil && expected == nil {
 		return baselineRequired()
 	}
@@ -346,6 +349,10 @@ func (s *Service) putGlobalDefaults(defaults model.GlobalDefaults, expected *[]m
 
 	// Store: the baseline check and the write share one store lock.
 	err := s.store.UpdateGlobalDefaults(func(cur model.GlobalDefaults) (model.GlobalDefaults, error) {
+		if checked && defaults.Revision != cur.Revision {
+			return cur, settingsConflict()
+		}
+		defaults.Revision = cur.Revision + 1
 		if checked {
 			// Same rule as a group: merge only what was sent, compare the snapshots of
 			// the changed items, refuse the whole write on any mismatch.

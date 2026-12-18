@@ -13,6 +13,26 @@ import (
 )
 
 func (s *Service) HandleUpdate(ctx context.Context, u tg.Update) {
+	if s.store.Policy().PauseJoins && u.MyChatMember == nil {
+		var id int64
+		switch {
+		case u.Message != nil:
+			id = u.Message.Chat.ID
+		case u.EditedMessage != nil:
+			id = u.EditedMessage.Chat.ID
+		case u.ChannelPost != nil:
+			id = u.ChannelPost.Chat.ID
+		case u.ChatMember != nil:
+			id = u.ChatMember.Chat.ID
+		case u.ChatJoinRequest != nil:
+			id = u.ChatJoinRequest.Chat.ID
+		}
+		if id < 0 {
+			if chat, ok := s.store.Chat(id); !ok || chat.Removed {
+				return
+			}
+		}
+	}
 	s.recordStatistics(u)
 	switch {
 	case u.Message != nil:

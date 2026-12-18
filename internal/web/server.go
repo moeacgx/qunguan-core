@@ -28,6 +28,14 @@ type Server struct {
 func New(svc *core.Service, local bool, owner int64) http.Handler {
 	s := &Server{svc: svc, local: local, owner: owner}
 	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/auth/mini", s.miniLogin)
+	mux.HandleFunc("POST /api/auth/passkey/start", s.beginPasskey)
+	mux.HandleFunc("POST /api/auth/passkey/finish/{id}", s.finishPasskey)
+	mux.HandleFunc("GET /api/owner/overview", s.platform)
+	mux.HandleFunc("PUT /api/owner/policy", s.platform)
+	mux.HandleFunc("GET /api/owner/security", s.security)
+	mux.HandleFunc("POST /api/owner/security", s.security)
+	mux.HandleFunc("POST /api/owner/register/{id}", s.registerKey)
 	mux.HandleFunc("POST /api/revive", s.revive)
 	mux.HandleFunc("GET /api/auth/config", s.config)
 	mux.HandleFunc("GET /api/auth/owner-status", s.ownerStatus)
@@ -66,7 +74,7 @@ func New(svc *core.Service, local bool, owner int64) http.Handler {
 		panic(err)
 	}
 	mux.Handle("/", spa(sub))
-	return mux
+	return s.protect(mux)
 }
 
 func spa(sub fs.FS) http.Handler {
@@ -87,7 +95,10 @@ func spa(sub fs.FS) http.Handler {
 }
 
 func (s *Server) config(w http.ResponseWriter, r *http.Request) {
+	totp, keys := s.svc.PlatformMethods()
+	_, bot := s.svc.GetCurrentBotInfo()
 	writeJSON(w, http.StatusOK, map[string]any{
+		"totp": totp, "passkeys": keys, "bot_username": bot,
 		"local_fixture":          s.local,
 		"fixtures":               s.svc.LocalFixtures(),
 		"owner_configured":       s.svc.OwnerAuthStatus(),
@@ -107,7 +118,7 @@ func (s *Server) loginTelegram(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	setSession(w, sess.Token)
+	setLoginCookie(w, r, "qg_session", sess.Token)
 	writeJSON(w, http.StatusOK, map[string]any{"id": sess.UserID, "first_name": sess.FirstName})
 }
 
@@ -133,15 +144,16 @@ func (s *Server) loginFixture(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	setSession(w, sess.Token)
+	setLoginCookie(w, r, "qg_session", sess.Token)
 	writeJSON(w, http.StatusOK, map[string]any{"id": sess.UserID, "first_name": sess.FirstName})
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
-	if c, err := r.Cookie("qg_session"); err == nil {
+	name := sessionName(r)
+	if c, err := r.Cookie(name); err == nil {
 		s.svc.Logout(c.Value)
 	}
-	http.SetCookie(w, &http.Cookie{Name: "qg_session", Value: "", Path: "/", MaxAge: -1, HttpOnly: true})
+	http.SetCookie(w, &http.Cookie{Name: name, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: secureRequest(r), SameSite: http.SameSiteLaxMode})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -179,7 +191,7 @@ func (s *Server) initialSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	setSession(w, sess.Token)
+	setLoginCookie(w, r, "qg_session", sess.Token)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":         true,
 		"id":         sess.UserID,
@@ -190,6 +202,7 @@ func (s *Server) initialSetup(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) ownerLogin(w http.ResponseWriter, r *http.Request) {
 	var body struct {
+		Code     string `json:"code"`
 		Password string `json:"password"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
@@ -197,12 +210,12 @@ func (s *Server) ownerLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sourceIP := getClientIP(r)
-	sess, err := s.svc.LoginOwnerPassword(body.Password, sourceIP)
+	sess, err := s.svc.LoginPlatform(body.Password, body.Code, sourceIP)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	setSession(w, sess.Token)
+	setLoginCookie(w, r, "qg_session", sess.Token)
 	writeJSON(w, http.StatusOK, map[string]any{"id": sess.UserID, "first_name": sess.FirstName, "owner": true})
 }
 
@@ -254,6 +267,7 @@ func (s *Server) commitToken(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	s.svc.PlatformAudit("启用机器人令牌")
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "message": "Token 已生效"})
 }
 
@@ -318,6 +332,7 @@ func (s *Server) putGlobalDefaults(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	s.svc.PlatformAudit("保存新群默认模板")
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -386,18 +401,23 @@ func (s *Server) putJEVConfig(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	s.svc.PlatformAudit("更新 JEV 审核服务")
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func (s *Server) me(w http.ResponseWriter, r *http.Request) {
+	if !miniRequest(r) {
+		if sess, err := s.ownerSession(r); err == nil && sess.IsOwner {
+			writeJSON(w, 200, map[string]any{"id": sess.UserID, "first_name": "平台所有者", "owner": true})
+			return
+		}
+	}
 	u, err := s.user(r)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"id": u.ID, "first_name": u.FirstName, "username": u.Username, "owner": u.ID == s.owner,
-	})
+	writeJSON(w, 200, map[string]any{"id": u.ID, "first_name": u.FirstName, "username": u.Username, "owner": false})
 }
 
 func (s *Server) chats(w http.ResponseWriter, r *http.Request) {
@@ -435,6 +455,8 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
+		AdminApproval        *bool               `json:"admin_approval"`
+		RevivalEnabled       *bool               `json:"revival_enabled"`
 		ExpectedUpdatedAt    *time.Time          `json:"expected_updated_at"`
 		NicknameDirectOnly   *bool               `json:"nickname_direct_only"`
 		BioDirectOnly        *bool               `json:"bio_direct_only"`
@@ -502,6 +524,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		restriction = &model.NewMemberRestriction{Enabled: *value.Enabled, Minutes: *value.Minutes}
 	}
 	st, err := s.svc.PatchSettings(r.Context(), u.ID, id, core.SettingsPatch{
+		AdminApproval: body.AdminApproval, RevivalEnabled: body.RevivalEnabled,
 		ExpectedUpdatedAt:  body.ExpectedUpdatedAt,
 		NicknameDirectOnly: body.NicknameDirectOnly, BioDirectOnly: body.BioDirectOnly,
 		RateLimit: body.RateLimit, ExpectedRateLimit: body.ExpectedRateLimit,
@@ -632,7 +655,7 @@ func (s *Server) audits(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) user(r *http.Request) (model.User, error) {
-	c, err := r.Cookie("qg_session")
+	c, err := r.Cookie(sessionName(r))
 	if err != nil {
 		return model.User{}, coreUnauth("未登录")
 	}
@@ -651,11 +674,12 @@ func (s *Server) userChat(r *http.Request) (model.User, int64, error) {
 	return u, id, nil
 }
 
-func setSession(w http.ResponseWriter, token string) {
-	http.SetCookie(w, &http.Cookie{
-		Name: "qg_session", Value: token, Path: "/", HttpOnly: true,
-		Secure: true, SameSite: http.SameSiteLaxMode, MaxAge: 7 * 24 * 3600,
-	})
+func setLoginCookie(w http.ResponseWriter, r *http.Request, name, token string) {
+	mode := http.SameSiteLaxMode
+	if name == "qg_mini" && secureRequest(r) {
+		mode = http.SameSiteNoneMode
+	}
+	http.SetCookie(w, &http.Cookie{Name: name, Value: token, Path: "/", HttpOnly: true, Secure: secureRequest(r), SameSite: mode, MaxAge: 7 * 24 * 3600})
 }
 
 func loopback(r *http.Request) bool {
@@ -691,12 +715,15 @@ func coreDenied(msg string) error { return &core.OpError{Status: http.StatusForb
 func coreUnauth(msg string) error { return &core.OpError{Status: http.StatusUnauthorized, Msg: msg} }
 
 func (s *Server) ownerSession(r *http.Request) (model.WebSession, error) {
+	if miniRequest(r) {
+		return model.WebSession{}, coreDenied("平台管理需要所有者登录")
+	}
 	c, err := r.Cookie("qg_session")
 	if err != nil {
 		return model.WebSession{}, coreUnauth("未登录")
 	}
 	sess, ok := s.svc.GetSession(c.Value)
-	if !ok {
+	if !ok || !time.Now().Before(sess.ExpiresAt) {
 		return model.WebSession{}, coreUnauth("登录已失效")
 	}
 	return sess, nil

@@ -2,6 +2,8 @@
 defineProps({ name: { type: String, required: true } });
 
 const shapes = {
+  security: "M6 10V7a6 6 0 0 1 12 0v3M4 10h16v11H4zM12 14v3",
+  audit: "M4 7a9 9 0 1 1-1 8M3 3v5h5M12 7v5l4 2",
   brand: "M3 11.5 21 4l-4.5 16-5.3-5.4L8 17l.8-5.1L18 7l-10 6z",
   dashboard: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
   system: "M4 7h16M4 17h16 M8 5v4m8 6v4",

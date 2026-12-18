@@ -124,13 +124,19 @@ func (s *Service) listView(ctx context.Context, userID int64) (string, *tg.Inlin
 func (s *Service) renderList(userID int64, chats []ChatView) (string, *tg.InlineKeyboard) {
 	var b []tg.InlineButton
 	intro := "<b>群管助手就绪</b>"
+	if s.store.Policy().PauseJoins {
+		intro += "\n平台已暂停新群和频道接入。"
+	}
 	if len(chats) == 0 {
-		intro += "\n还没有可管理的群组或频道。先添加机器人并设为管理员，授权后会自动出现；也可点“刷新列表”。"
+		intro += "\n暂无可管理的群组或频道。"
+		if !s.store.Policy().PauseJoins {
+			intro += "请添加机器人并设为管理员。"
+		}
 		return intro, s.listKeyboard(nil)
 	}
 	intro += "\n选择要管理的群组或频道："
 	for _, c := range chats {
-		if c.Chat.Removed && userID != s.owner {
+		if c.Chat.Removed {
 			continue
 		}
 		label := "👥 群 "
@@ -161,7 +167,7 @@ func (s *Service) showScreen(ctx context.Context, userID, privateChat int64, mes
 	if err != nil {
 		return err
 	}
-	if userID != s.owner && (acc.ReadOnly || !acc.Member.IsManager()) {
+	if acc.ReadOnly || !acc.Member.IsManager() {
 		return denied("你已没有该聊天的管理权限")
 	}
 	screen, args, _ := strings.Cut(screen, ":")
@@ -208,7 +214,14 @@ func (s *Service) showScreen(ctx context.Context, userID, privateChat int64, mes
 			kb.InlineKeyboard = append(kb.InlineKeyboard, bottom)
 		}
 	}
-	if screen == "verify" && settings.RevivalEnabled && s.revivalURL() == "" {
+	if screen == "home" && kb != nil && !acc.ReadOnly {
+		if address := s.MiniAppURL(); address != "" {
+			kb.InlineKeyboard = append(kb.InlineKeyboard, row(tg.InlineButton{Text: "📱 小程序管理", WebApp: &tg.WebAppInfo{URL: address + "?chat=" + itoa(chatID)}}))
+		}
+	}
+	if screen == "verify" && s.store.Policy().PauseRevival {
+		text += "\n平台已暂停小游戏复活。"
+	} else if screen == "verify" && settings.RevivalEnabled && s.revivalURL() == "" {
 		text += "\n请先为小程序配置 HTTPS 入口。"
 	}
 	text += s.modelSummary(settings, screen)

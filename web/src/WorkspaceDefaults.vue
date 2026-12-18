@@ -13,7 +13,7 @@ import JoinRequestScreening from "./JoinRequestScreening.vue";
 import { copyPenalties, penaltyDraft, penaltyPatch, penaltyErrors, joinDraft, joinPatch, joinError, saveFailure } from "./penalty-baseline.js";
 
 const props = defineProps({ api: { type: Function, required: true } });
-const emit = defineEmits(["busy"]);
+const emit = defineEmits(["busy", "refresh"]);
 const defaults = reactive({});
 const baseline = ref(null);
 const ruleBaseline = ref([]);
@@ -67,6 +67,11 @@ function applyDefaults(data) {
     throw new Error("服务器未返回有效的新群默认设置");
   }
   Object.assign(defaults, {
+    revision: data.revision || 0,
+    admin_approval: !!data.admin_approval,
+    revival_enabled: !!data.revival_enabled,
+    reminder_seconds: data.reminder_seconds || 0,
+    spam_filter: !!data.spam_filter,
     welcome_enabled: data.welcome_enabled,
     welcome_text: data.welcome_text,
     verify_enabled: data.verify_enabled,
@@ -207,6 +212,7 @@ async function saveDefaults() {
     });
     if (result.ok !== true) throw new Error("服务器未确认保存结果");
     written = true;
+    emit("refresh");
     applyDefaults(await props.api("/api/owner/global-defaults"));
     feedback.value = { kind: "success", text: "已保存并重新读取，已接入的群组不受影响。" };
   } catch (error) {
@@ -308,6 +314,13 @@ onMounted(loadDefaults);
           <JoinRequestScreening :draft="joinScreening" :error="joinFieldError" :disabled="saving" chat-type="" :bot-can-invite="null" />
         </section>
 
+        <section class="ow-panel ow-form-panel nx-scope">
+          <h2>新群管理选项</h2>
+          <label class="nx-line">管理员一次放行<input type="checkbox" v-model="defaults.admin_approval" /></label>
+          <label class="nx-line">验证失败小游戏复活<input type="checkbox" v-model="defaults.revival_enabled" /></label>
+          <label class="nx-line">反垃圾 · 屏蔽链接<input type="checkbox" v-model="defaults.spam_filter" /></label>
+          <label>发言提醒保留秒数，0 表示永久<input type="number" min="0" max="86400" required v-model.number="defaults.reminder_seconds" /></label>
+        </section>
         <section class="ow-panel ow-form-panel" id="default-rules" ref="ruleSection">
           <h2>违禁词规则</h2>
           <JevStatus v-if="jevStatus" :status="jevStatus" :enabled="speechAI || requestAI || joinAI" state-label="系统状态" />

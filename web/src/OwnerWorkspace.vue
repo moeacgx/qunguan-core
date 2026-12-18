@@ -1,242 +1,181 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 import WorkspaceDefaults from "./WorkspaceDefaults.vue";
-import WorkspaceIcon from "./WorkspaceIcon.vue";
 import WorkspaceSystem from "./WorkspaceSystem.vue";
+import WorkspaceIcon from "./WorkspaceIcon.vue";
+import PlatformSecurity from "./PlatformSecurity.vue";
 import "./workspace.css";
 
-const props = defineProps({
-  api: { type: Function, required: true },
-  me: { type: Object, required: true },
-  chats: { type: Array, required: true },
-  loadingChats: Boolean,
-  chatsError: String,
-  chatLoading: Boolean,
-  chatError: String,
-  logoutError: String,
-  current: Object,
-});
-const emit = defineEmits(["logout", "refresh-chats", "open-chat"]);
+const props = defineProps({ api: {type: Function, required: true}, logoutError: String });
+const emit = defineEmits(["logout"]);
 const sections = [
-  { id: "dashboard", title: "仪表盘", short: "仪表盘", intro: "查看机器人运行情况，安排新群接入。" },
-  { id: "groups", title: "群组与频道", short: "群组频道", intro: "选择已接入的群组或频道，查看当前权限并修改它自己的设置。" },
-  { id: "system", title: "系统设置", short: "系统设置", intro: "管理机器人身份、Bot Token 和 JEV 审核接口。" },
-  { id: "defaults", title: "新群默认模板", short: "新群默认", intro: "仅影响之后首次接入的新群，不会改动已接入的群组。需要调整某个群时，请进入该群的设置。" },
+  ["dashboard", "平台总览", "总览"], ["system", "全局设置", "全局"],
+  ["defaults", "新群默认模板", "模板"], ["groups", "接入管理", "接入"],
+  ["audit", "操作记录", "记录"], ["security", "后台安全", "安全"],
 ];
-const stageTitle = ref(null);
-const status = ref(null);
-const statusError = ref("");
-const statusLoading = ref(false);
-const activity = ref({ state: "loading", rows: [] });
-const workspaceBusy = ref(false);
-const maxActivityChats = 12;
-let activityLoad = 0;
-let activityController;
-
-function readRoute() {
-  const [section, id] = window.location.hash.slice(1).split("/");
-  return sections.some(item => item.id === section)
-    ? { section, id: section === "groups" && /^-?\d+$/.test(id || "") ? id : "" }
-    : { section: "dashboard", id: "" };
+function readPage() {
+  return sections.find(item => item[0] === location.hash.slice(1))?.[0] || "dashboard";
 }
-
-const route = ref(readRoute());
-const active = computed(() => sections.find(item => item.id === route.value.section));
-const hasDetail = computed(() => route.value.id && String(props.current?.chat.id) === route.value.id);
-const isGroup = view => ["group", "supergroup"].includes(view.chat.type);
-const groups = computed(() => props.chats.filter(isGroup));
-const channels = computed(() => props.chats.filter(view => view.chat.type === "channel"));
-const botName = computed(() => status.value?.bot_username || "");
-const countsReady = computed(() => !props.loadingChats && !props.chatsError);
-const displayName = computed(() => props.me.first_name || "所有者");
-const overview = computed(() => [
-  { icon: "bot", label: "机器人", state: status.value?.bot_state, states: { running: "运行中", unconfigured: "未配置", unknown: "状态未知" }, hint: botName.value ? `@${botName.value}` : "Telegram 机器人身份" },
-  { icon: "pulse", label: "消息轮询", state: status.value?.polling_state, states: { running: "运行中", stopped: "已停止" }, hint: "接收 Telegram 的更新" },
-  { icon: "spark", label: "JEV 审核", state: status.value?.jev_state, states: { running: "已启用", unconfigured: "未配置", unknown: "状态未知" }, hint: "可在系统设置中测试连接" },
-  { icon: "clock", label: "过期检查", state: typeof status.value?.expire_running === "boolean" ? (status.value.expire_running ? "running" : "stopped") : null, states: { running: "运行中", stopped: "已停止" }, hint: "处理过期的验证与限制" },
-]);
-const isBotUnconfigured = computed(() => status.value?.bot_state === "unconfigured");
-const showOnboarding = computed(() => isBotUnconfigured.value || (countsReady.value && !props.chats.length));
-const actions = [
-  { id: "groups", title: "管理已接入的群组与频道", detail: "选择群，查看权限并修改该群设置" },
-  { id: "system", title: "管理机器人与接口", detail: "验证和启用 Token，测试 JEV 连接" },
-  { id: "defaults", title: "编辑新群默认模板", detail: "仅影响之后首次接入的新群" },
+const page = ref(readPage());
+const title = computed(() => sections.find(item => item[0] === page.value)[1]);
+const data = ref(null), draft = ref({}), error = ref(""), notice = ref("");
+const busy = ref(false), refreshing = ref(false), review = ref(false);
+const query = ref(""), filter = ref("all"), detail = ref(null);
+const active = computed(() => data.value.entries.filter(e => !e.removed));
+const groups = computed(() => active.value.filter(e => e.type !== "channel"));
+const channels = computed(() => active.value.length - groups.value.length);
+const matches = computed(() => data.value.entries.filter(e => {
+  if (filter.value === "removed" ? !e.removed : e.removed) return false;
+  if (filter.value === "channel" && e.type !== "channel") return false;
+  if (filter.value === "group" && e.type === "channel") return false;
+  return `${e.title} ${e.id}`.toLowerCase().includes(query.value.trim().toLowerCase());
+}));
+const fields = [
+  ["pause_joins", "允许新群和频道接入", "暂停后，已接入的群和频道继续运行。"],
+  ["pause_ai", "允许 JEV 审核", "暂停时保留群内设置，继续使用直接规则。"],
+  ["pause_revival", "开放复活小游戏", "仅允许已启用此功能的群使用。"],
 ];
-const activityLabels = {
-  admin_granted: "管理员权限已确认", admin_revoked: "管理员权限已撤销",
-  bot_joined: "机器人已接入", bot_removed: "机器人已离开", settings: "群设置变更",
-  keyword: "关键词检查", ad: "广告识别", message: "发言检查", nickname: "昵称检查", bio: "简介检查",
-  mute: "禁言", unmute: "解除禁言", kick: "移出成员", open: "开启发言", close: "关闭发言",
+const changes = computed(() => fields.filter(([key]) => data.value?.policy[key] !== draft.value[key]));
+const badges = { bot_joined: "机器人已接入", bot_removed: "机器人已移除", bot_permissions: "机器人权限变更" };
+const reviewNames = {
+  join_request: "入群申请", rule_match: "规则命中", nickname: "昵称", bio: "个人简介",
+  ad: "广告", mute_decision: "禁言判定", keyword: "关键词", rate_limit: "发言限速",
+  spam: "反垃圾", message: "发言检查",
 };
-const timeFormat = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "short" });
-
-function formatTime(value) {
-  const time = new Date(value);
-  return Number.isFinite(time.getTime()) ? timeFormat.format(time) : "时间未知";
+const reviewCounts = computed(() => Object.entries(data.value?.review_kinds || {}).sort((a, b) => b[1] - a[1]));
+const displayTime = date => new Date(date).toLocaleString("zh-CN",{month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit"});
+function aiStatus(e) {
+  if (e.removed) return "已移除";
+  if (!e.ai) return "群内关闭";
+  if (data.value.policy.pause_ai) return "平台暂停";
+  return e.ai_active ? "已启用" : "待配置";
 }
-
-function routeHref(section, id = "") {
-  return `#${section}${id ? `/${id}` : ""}`;
+function navigate(next) {
+  if (busy.value) return;
+  location.hash = next;
+  syncPage();
 }
-
-function navigate(event, section, id = "") {
-  if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-  event.preventDefault();
-  if (workspaceBusy.value) return;
-  const href = routeHref(section, id);
-  if (location.hash !== href) history.pushState(null, "", href);
-  syncRoute(true);
+function syncPage() {
+  if (busy.value) { history.replaceState(null,"",`#${page.value}`); return; }
+  if (page.value === readPage()) return;
+  page.value = readPage();
+  detail.value = null; review.value = false; notice.value = "";
+  if (data.value) draft.value = {...data.value.policy};
+  window.scrollTo(0,0);
 }
-
-function syncRoute(focus = false) {
-  const next = readRoute();
-  if (next.section === route.value.section && next.id === route.value.id) return;
-  if (workspaceBusy.value) {
-    history.replaceState(null, "", routeHref(route.value.section, route.value.id));
-    return;
-  }
-  route.value = next;
-  if (focus) nextTick(() => stageTitle.value?.focus({ preventScroll: true }));
-  window.scrollTo(0, 0);
-}
-
-function handleHashChange() {
-  syncRoute();
-}
-
-async function readStatus() {
-  if (statusLoading.value) return;
-  statusLoading.value = true;
-  statusError.value = "";
+async function refresh() {
+  if (refreshing.value) return;
+  refreshing.value = true; error.value = "";
   try {
-    const result = await props.api("/api/owner/system-status");
-    if (!result.bot_state || !result.polling_state || !result.jev_state) throw new Error("服务器未返回完整的运行状态");
-    status.value = result;
-  } catch (error) {
-    status.value = null;
-    statusError.value = error.message;
-  } finally {
-    statusLoading.value = false;
-  }
+    const hasDraft = data.value && changes.value.length > 0;
+    const next = await props.api("/api/owner/overview");
+    data.value = next;
+    if (!hasDraft || next.policy.revision !== draft.value.revision) {
+      if (hasDraft) notice.value = "其他设备已修改全局设置，请按最新状态重新选择。";
+      draft.value = {...next.policy};
+      review.value = false;
+    }
+    if (detail.value) detail.value = next.entries.find(e => e.id === detail.value.id);
+  } catch (e) { error.value = e.message; }
+  finally { refreshing.value = false; }
 }
-
-async function readActivity() {
-  const generation = ++activityLoad;
-  activityController?.abort();
-  if (route.value.section !== "dashboard") return;
-  if (!countsReady.value) {
-    activity.value = { state: props.chatsError ? "error" : "loading", rows: [] };
-    return;
-  }
-  if (!props.chats.length) {
-    activity.value = { state: "ready", rows: [] };
-    return;
-  }
-  const controller = new AbortController();
-  activityController = controller;
-  activity.value = { state: "loading", rows: [] };
-  const recentChats = [...props.chats].sort((first, second) => String(second.chat.updated_at || "").localeCompare(String(first.chat.updated_at || ""))).slice(0, maxActivityChats);
-  const requests = recentChats.flatMap(({ chat }) => [["audits", "权限记录"], ["logs", "审核记录"]].map(async ([resource, label]) => {
-    const data = await props.api(`/api/chats/${chat.id}/${resource}`, { signal: controller.signal });
-    if (!(resource in data)) throw new Error("服务器未返回记录");
-    return (data[resource] || []).map(row => ({ ...row, key: `${chat.id}/${resource}/${row.id}`, chat, label }));
-  }));
-  const results = await Promise.allSettled(requests);
-  if (generation !== activityLoad) return;
-  const rows = results.filter(result => result.status === "fulfilled").flatMap(result => result.value)
-    .sort((first, second) => String(second.at || "").localeCompare(String(first.at || ""))).slice(0, 6);
-  const failed = results.filter(result => result.status === "rejected").length;
-  activity.value = { state: failed === results.length ? "error" : "ready", rows, partial: failed > 0, limited: props.chats.length > maxActivityChats };
+async function save() {
+  if (!review.value || busy.value || !changes.value.length) return;
+  busy.value = true; error.value = notice.value = "";
+  try {
+    data.value = await props.api("/api/owner/policy", {method:"PUT", body:JSON.stringify(draft.value)});
+    draft.value = {...data.value.policy};
+    notice.value = "全局设置已生效";
+    review.value = false;
+  } catch(e) { error.value = e.message; }
+  finally { busy.value = false; }
 }
-
-function refreshDashboard() {
-  readStatus();
-  emit("refresh-chats");
-}
-
-watch(() => route.value.id, id => { if (id) emit("open-chat", id); }, { immediate: true });
-watch([() => route.value.section, () => props.chats, countsReady], readActivity, { immediate: true });
-onMounted(() => {
-  window.addEventListener("hashchange", handleHashChange);
-  window.addEventListener("popstate", handleHashChange);
-  readStatus();
-});
-onBeforeUnmount(() => {
-  window.removeEventListener("hashchange", handleHashChange);
-  window.removeEventListener("popstate", handleHashChange);
-  activityController?.abort();
-});
+onMounted(() => { window.addEventListener("hashchange",syncPage); refresh(); });
+onUnmounted(() => window.removeEventListener("hashchange",syncPage));
 </script>
-
 <template>
-  <div class="owner-workspace">
-    <header class="ow-rail">
-      <a href="#dashboard" class="ow-brand" @click="navigate($event, 'dashboard')"><span class="ow-brand-mark"><WorkspaceIcon name="brand" /></span><span><strong>群管工作台</strong><small>Telegram 群组管理</small></span></a>
-      <nav class="ow-nav" aria-label="工作台导航">
-        <a v-for="item in sections" :key="item.id" :href="routeHref(item.id)" :aria-current="route.section === item.id ? 'page' : undefined" @click="navigate($event, item.id)"><WorkspaceIcon :name="item.id" /><span class="ow-nav-full">{{ item.title }}</span><span class="ow-nav-short">{{ item.short }}</span></a>
+  <div class="owner-workspace nx-layout nx-scope">
+    <aside class="nx-rail">
+      <div class="nx-brand"><span><WorkspaceIcon name="brand" /></span>NEX</div>
+      <nav aria-label="平台管理">
+        <button v-for="[key,name,short] in sections" :key="key" :aria-current="page===key?'page':undefined" :disabled="busy" @click="navigate(key)">
+          <WorkspaceIcon :name="key" /><span class="nx-wide">{{name}}</span><span class="nx-small">{{short}}</span>
+        </button>
       </nav>
-      <div class="ow-account"><span class="ow-avatar" aria-hidden="true">{{ displayName.slice(0, 1) }}</span><span class="ow-account-name"><strong>{{ displayName }}</strong><small>所有者</small></span><button type="button" class="ow-button ow-icon-button" aria-label="退出登录" :disabled="workspaceBusy" @click="emit('logout')"><WorkspaceIcon name="logout" /></button></div>
-    </header>
-
-    <main class="ow-main" id="workspace-main">
-      <div class="ow-topbar"><span>工作台 <WorkspaceIcon name="arrow" /> {{ active.title }}</span><a v-if="botName" :href="`https://t.me/${botName}`" class="ow-private" target="_blank" rel="noopener noreferrer">Telegram 私聊 <WorkspaceIcon name="external" /></a></div>
-      <div class="ow-content">
-        <p v-if="logoutError" class="ow-feedback-error" role="alert">退出未完成：{{ logoutError }}</p>
-        <header class="ow-page-head">
-          <div><h1 ref="stageTitle" tabindex="-1">{{ hasDetail ? (current.chat.title || '未命名') : active.title }}</h1><p v-if="!route.id">{{ active.intro }}</p></div>
-          <button v-if="route.section === 'dashboard'" type="button" class="ow-button ow-page-action" :disabled="statusLoading || loadingChats" @click="refreshDashboard"><WorkspaceIcon name="refresh" /> {{ statusLoading || loadingChats ? '读取中…' : '刷新状态' }}</button>
-          <button v-if="route.section === 'groups' && !route.id" type="button" class="ow-button ow-page-action" :disabled="loadingChats" @click="emit('refresh-chats')"><WorkspaceIcon name="refresh" /> {{ loadingChats ? '读取中…' : '刷新列表' }}</button>
-        </header>
-
-        <template v-if="route.section === 'dashboard'">
-          <section class="ow-overview" aria-label="系统状态概览" :aria-busy="statusLoading">
-            <article v-for="item in overview" :key="item.label" class="ow-panel ow-metric">
-              <div class="ow-metric-top"><span class="ow-icon-tile"><WorkspaceIcon :name="item.icon" /></span><span class="ow-state-dot" :class="{ 'ow-state-live': item.state === 'running' }" aria-hidden="true"></span></div>
-              <h2>{{ item.label }}</h2><strong>{{ item.states[item.state] || (statusLoading ? '读取中' : statusError ? '读取失败' : '状态未知') }}</strong><p>{{ item.hint }}</p>
-            </article>
-          </section>
-          <p v-if="statusError" class="ow-feedback-error" role="alert">未能读取系统状态：{{ statusError }}</p>
-
-          <section v-if="showOnboarding" class="ow-onboarding" aria-labelledby="ow-onboarding-title">
-            <div class="ow-onboarding-copy"><h2 id="ow-onboarding-title">{{ isBotUnconfigured ? '先配置机器人，再接入群组' : '接入你的第一个群组' }}</h2><p>{{ isBotUnconfigured ? '当前没有可用的 Bot Token。你仍可以先设置新群的默认规则。' : '在 Telegram 里把机器人加入群组并设为管理员，授予“限制成员”“邀请用户”“删除消息”权限，再回来刷新列表。' }}</p><a v-if="isBotUnconfigured" href="#system" class="ow-button ow-primary" @click="navigate($event, 'system')">配置 Bot Token <WorkspaceIcon name="arrow" /></a><a v-else-if="botName" :href="`https://t.me/${botName}?startgroup=true`" class="ow-button ow-primary" target="_blank" rel="noopener noreferrer">添加到 Telegram 群组 <WorkspaceIcon name="external" /></a><a v-else href="#system" class="ow-button ow-primary" @click="navigate($event, 'system')">检查机器人身份 <WorkspaceIcon name="arrow" /></a></div>
-            <ol class="ow-setup-steps">
-              <li><span class="ow-step-number" :class="{ 'ow-step-done': status?.bot_configured === true }"><WorkspaceIcon v-if="status?.bot_configured === true" name="check" /><template v-else>1</template></span><span><strong>验证并启用 Token</strong><small>在系统设置中确认机器人身份</small></span></li>
-              <li><span class="ow-step-number" :class="{ 'ow-step-done': countsReady && chats.length }"><WorkspaceIcon v-if="countsReady && chats.length" name="check" /><template v-else>2</template></span><span><strong>添加到 Telegram 群或频道</strong><small>授予机器人所需的管理权限</small></span></li>
-              <li><span class="ow-step-number" :class="{ 'ow-step-done': countsReady && chats.length }"><WorkspaceIcon v-if="countsReady && chats.length" name="check" /><template v-else>3</template></span><span><strong>刷新并查看接入结果</strong><small v-if="countsReady">{{ groups.length }} 个群组 / {{ channels.length }} 个频道</small><small v-else>接入数量待确认</small></span></li>
-            </ol>
-          </section>
-
-          <div class="ow-dashboard-bottom">
-            <section class="ow-panel ow-quick" aria-labelledby="ow-quick-title"><div class="ow-card-heading"><h2 id="ow-quick-title">快捷操作</h2></div><a v-for="action in actions" :key="action.id" :href="routeHref(action.id)" class="ow-quick-link" @click="navigate($event, action.id)"><span class="ow-icon-tile"><WorkspaceIcon :name="action.id" /></span><span><strong>{{ action.title }}</strong><small>{{ action.detail }}</small></span><WorkspaceIcon name="arrow" /></a></section>
-            <section class="ow-panel ow-recent" aria-labelledby="ow-recent-title">
-              <div class="ow-card-heading"><h2 id="ow-recent-title">最近记录</h2><a href="#groups" @click="navigate($event, 'groups')">查看群组 <WorkspaceIcon name="arrow" /></a></div>
-              <div v-if="activity.state === 'loading'" class="ow-empty" role="status">正在读取记录…</div>
-              <div v-else-if="activity.state === 'error'" class="ow-empty"><p role="alert">暂时无法读取最近记录</p><button type="button" class="ow-button" @click="refreshDashboard">重新读取</button></div>
-              <div v-else-if="!activity.rows.length" class="ow-empty"><span class="ow-icon-tile"><WorkspaceIcon name="clock" /></span><strong>{{ activity.partial ? '已读取的群组暂无记录' : '暂无记录' }}</strong><p>{{ chats.length ? '审核和权限变更发生后会显示在这里。' : '群组接入后，这里会显示审核和权限变更。' }}</p></div>
-              <ul v-else class="ow-records"><li v-for="row in activity.rows" :key="row.key"><a :href="routeHref('groups', row.chat.id)" @click="navigate($event, 'groups', row.chat.id)"><strong>{{ activityLabels[row.kind] || row.label }}</strong><small>{{ row.chat.title || '未命名' }} · {{ row.detail || row.kind }}</small></a><time :datetime="row.at">{{ formatTime(row.at) }}</time></li></ul>
-              <p v-if="activity.state === 'ready' && (activity.partial || activity.limited)" class="ow-record-note">{{ activity.partial ? '部分记录读取失败。' : '' }}{{ activity.limited ? `仅汇总最近更新的 ${maxActivityChats} 个群组和频道。` : '' }}</p>
-            </section>
+      <div class="nx-foot">平台所有者</div>
+    </aside>
+    <main class="nx-main">
+      <header class="nx-head"><h1>{{title}}</h1><div class="nx-actions">
+        <button class="nx-icon" title="刷新平台状态" aria-label="刷新平台状态" :disabled="busy || refreshing" @click="refresh"><WorkspaceIcon name="refresh" /></button>
+        <button class="nx-ghost" :disabled="busy" @click="emit('logout')">退出</button>
+      </div></header>
+      <p v-if="error || logoutError" class="nx-error" role="alert">{{error || logoutError}}</p>
+      <p v-if="notice" class="nx-note" role="status">{{notice}}</p>
+      <p v-if="!data && refreshing">正在读取平台状态…</p>
+      <template v-if="data">
+        <template v-if="page==='dashboard'">
+          <div class="nx-line nx-status"><span class="nx-pill" :class="{dim:data.policy.pause_joins}">{{data.policy.pause_joins?'暂停新接入':'公开免费接入'}}</span><small>{{displayTime(data.as_of)}} 更新</small></div>
+          <div class="nx-metrics">
+            <button v-for="[name,count,key,ic] in [['接入群组',groups.length,'group','groups'],['接入频道',channels,'channel','welcome'],['今日审核',data.today_reviews,'audit','filter']]" :key="key" class="nx-panel" @click="query='';filter=key==='audit'?'all':key;navigate(key==='audit'?'audit':'groups')">
+              <span class="nx-tile"><WorkspaceIcon :name="ic" /></span><small>{{name}}</small><strong>{{count==null?'—':count.toLocaleString('zh-CN')}}</strong>
+            </button>
           </div>
+          <div class="nx-two"><button class="nx-panel nx-shortcut" @click="navigate('system')"><span class="nx-tile"><WorkspaceIcon name="system" /></span><div><h2>全局设置</h2><small>接入策略、机器人与 AI 服务</small></div><WorkspaceIcon name="arrow" /></button>
+            <button class="nx-panel nx-shortcut" @click="navigate('defaults')"><span class="nx-tile"><WorkspaceIcon name="defaults" /></span><div><h2>新群默认模板</h2><small>仅首次接入时复制 · v{{data.template}}</small></div><WorkspaceIcon name="arrow" /></button></div>
+          <section class="nx-panel"><h2>服务状态</h2>
+            <button class="nx-line" @click="navigate('system')"><span>{{data.status.bot_username?'@'+data.status.bot_username:'机器人'}}</span><b>{{data.status.polling_running?'轮询中':data.status.bot_configured?'已停止':'待配置'}}</b></button>
+            <button class="nx-line" @click="navigate('system')"><span>JEV 审核</span><b>{{data.policy.pause_ai?'平台暂停':data.status.jev_state==='running'?'已配置':'待配置'}}</b></button>
+            <button class="nx-line" @click="navigate('system')"><span>Telegram 小程序</span><b>{{data.mini_url?'已设置入口':'待配置 HTTPS'}}</b></button>
+            <div class="nx-line"><span>验证与提醒清理</span><b>{{data.status.expire_running?'运行中':'已停止'}}</b></div>
+          </section>
         </template>
-
-        <WorkspaceSystem v-else-if="route.section === 'system'" :api="api" :status="status" :status-error="statusError" @refresh="refreshDashboard" @busy="workspaceBusy = $event" />
-        <WorkspaceDefaults v-else-if="route.section === 'defaults'" :api="api" @busy="workspaceBusy = $event" />
-
-        <template v-else-if="route.id">
-          <a href="#groups" class="ow-button ow-back" @click="navigate($event, 'groups')"><WorkspaceIcon name="back" /> 返回群组与频道</a>
-          <div v-if="chatLoading" class="ow-panel ow-empty" role="status">正在读取群组设置…</div>
-          <div v-else-if="chatError" class="ow-panel ow-empty"><p role="alert">{{ chatError }}</p><button type="button" class="ow-button" @click="emit('open-chat', route.id)">重试</button></div>
-          <slot v-else-if="hasDetail" />
+        <template v-if="page==='system'">
+          <section class="nx-panel"><h2>全站功能</h2>
+            <div v-for="[key,name,desc] in fields" :key="key" class="nx-line"><div><strong>{{name}}</strong><small>{{desc}}</small></div>
+              <button class="nx-toggle" role="switch" :aria-label="name" :aria-checked="!draft[key]" :disabled="busy || refreshing" @click="draft[key]=!draft[key];review=false;notice='' "><span></span></button>
+            </div>
+            <div v-if="review" class="nx-note"><strong>确认影响范围</strong><p v-for="[key,name] in changes" :key="key">{{name}}将{{draft[key]?'关闭':'开启'}}。{{key==='pause_joins'?'仅影响新的接入。':`适用于当前 ${active.length} 个接入对象及后续接入。`}}</p></div>
+            <div v-if="changes.length" class="nx-actions"><button class="nx-ghost" :disabled="busy" @click="draft={...data.policy};review=false">撤销</button><button class="nx-primary" :disabled="busy || refreshing" @click="review ? save() : review=true">{{review?'确认保存':'查看影响并保存'}}</button></div>
+          </section>
+          <section class="nx-panel"><h2>小程序入口</h2><p>{{data.mini_url || '请为服务设置可公开访问的 HTTPS 地址。配置后，机器人私聊会出现管理入口。'}}</p></section>
+          <WorkspaceSystem :api="api" :status="data.status" :status-error="error" @refresh="refresh" @busy="busy=$event" />
         </template>
-
-        <section v-else class="ow-panel ow-group-panel" aria-labelledby="ow-groups-title">
-          <div class="ow-card-heading"><h2 id="ow-groups-title">接入列表</h2><span v-if="countsReady" class="ow-muted">{{ groups.length }} 个群组 / {{ channels.length }} 个频道</span></div>
-          <div v-if="loadingChats" class="ow-empty" role="status">正在读取群组与频道…</div>
-          <div v-else-if="chatsError" class="ow-empty"><p role="alert">{{ chatsError }}</p><button type="button" class="ow-button" @click="emit('refresh-chats')">重新读取</button></div>
-          <div v-else-if="!chats.length" class="ow-empty ow-group-empty"><span class="ow-icon-tile"><WorkspaceIcon name="groups" /></span><strong>还没有接入群组或频道</strong><p v-if="isBotUnconfigured">先验证并启用 Bot Token，再将机器人添加到 Telegram 群组或频道。</p><ol v-else class="ow-setup-steps ow-onboarding-guide"><li><span>在 Telegram 打开机器人，选择“添加到群组”。</span></li><li><span>在群成员里把机器人设为管理员，勾选限制成员、邀请用户和删除消息。</span></li><li><span>回到这里点击“刷新列表”，接入的群会出现在下方。</span></li></ol><a v-if="botName" :href="`https://t.me/${botName}?startgroup=true`" class="ow-button ow-primary" target="_blank" rel="noopener noreferrer">添加到群组 <WorkspaceIcon name="external" /></a><a v-else href="#system" class="ow-button ow-primary" @click="navigate($event, 'system')">前往系统设置 <WorkspaceIcon name="arrow" /></a></div>
-          <ul v-else class="ow-groups"><li v-for="view in chats" :key="view.chat.id"><a :href="routeHref('groups', view.chat.id)" @click="navigate($event, 'groups', view.chat.id)"><span class="ow-icon-tile"><WorkspaceIcon name="groups" /></span><span class="ow-group-name"><strong>{{ view.chat.title || '未命名' }}</strong><small>{{ view.chat.type === 'channel' ? '频道' : '群组' }} · ID {{ view.chat.id }}<template v-if="view.chat.type !== 'channel' && view.bot_can_restrict === false"> · 机器人缺少“限制成员”权限</template></small></span><span class="ow-badge" :class="{ 'ow-badge-good': view.can_manage }">{{ view.can_manage ? '可管理' : '只读' }}</span><WorkspaceIcon name="arrow" /></a></li></ul>
+        <WorkspaceDefaults v-if="page==='defaults'" :api="api" @busy="busy=$event" @refresh="refresh" />
+        <template v-if="page==='groups'">
+          <section v-if="detail" class="nx-panel"><button class="nx-link" @click="detail=null">‹ 接入列表</button><h2>{{detail.title}}</h2>
+            <div class="nx-line"><span>接入 ID</span><code>{{detail.id}}</code></div>
+            <div class="nx-line"><span>机器人状态</span>{{detail.removed?'已移除':detail.bot_status==='administrator'?'管理员':'已接入'}}</div>
+            <div class="nx-line"><span>已选择 AI 判断</span>{{detail.ai?'是':'否'}}</div>
+            <div class="nx-line"><span>AI 实际状态</span>{{aiStatus(detail)}}</div>
+            <template v-if="detail.type!=='channel'">
+              <div class="nx-line"><span>接入时模板</span>{{detail.template?'v'+detail.template:'早期配置'}}</div>
+              <div class="nx-line"><span>验证时长</span>{{detail.quiz?detail.seconds%60===0?detail.seconds/60+' 分钟':detail.seconds+' 秒':'已关闭'}}</div>
+              <div class="nx-line"><span>审批放行</span>{{detail.approval?'已启用':'已关闭'}}</div>
+              <div class="nx-line"><span>发言限速</span>{{detail.speech?detail.limit:'发言检查已暂停'}}</div>
+              <div class="nx-line"><span>复活小游戏</span>{{detail.removed?'已移除':!detail.revival?'群内关闭':data.policy.pause_revival?'平台暂停':!data.mini_url?'待配置 HTTPS':'已启动'}}</div>
+              <div class="nx-line"><span>违禁词规则</span>{{detail.rules}} 条</div>
+            </template>
+          </section>
+          <section v-else class="nx-panel"><input type="search" v-model="query" placeholder="搜索群名、频道或 ID" aria-label="搜索接入记录" />
+            <div class="nx-actions"><button v-for="[id,text] in [['all','全部'],['group','群组'],['channel','频道'],['removed','已移除']]" :key="id" :class="filter===id?'nx-primary':'nx-ghost'" @click="filter=id">{{text}}</button></div>
+            <p v-if="!matches.length">暂无匹配的接入记录。</p>
+            <button v-for="e in matches" :key="e.id" class="nx-line" @click="detail=e"><div><strong>{{e.title || e.id}}</strong><small>{{e.type==='channel'?'频道':'群组'}} · {{e.id}}</small></div><small>{{e.removed?'已移除':'AI '+aiStatus(e)}}</small><WorkspaceIcon name="arrow" /></button>
+          </section>
+        </template>
+        <section v-if="page==='audit'" class="nx-panel">
+          <h2>今日审核记录 · {{ data.today_reviews.toLocaleString('zh-CN') }} 条</h2>
+          <p v-if="!reviewCounts.length">今天还没有审核记录。</p>
+          <div class="nx-line" v-for="[kind,count] in reviewCounts" :key="kind">
+            <span>{{ reviewNames[kind] || kind }}</span><strong>{{ count.toLocaleString('zh-CN') }}</strong>
+          </div>
         </section>
-      </div>
+        <section v-if="page==='audit' || page==='dashboard'" class="nx-panel">
+          <div class="nx-line"><h2>{{page==='audit'?'最近操作':'操作记录'}}</h2><button v-if="page==='dashboard'" class="nx-link" @click="navigate('audit')">查看更多 ›</button></div>
+          <p v-if="!data.activity?.length">暂无平台操作记录。</p>
+          <div v-for="e in (data.activity || []).slice(0,page==='audit'?100:4)" :key="e.id" class="nx-line"><div><strong>{{badges[e.kind] || e.detail}}</strong><small>{{e.chat_id || '平台所有者'}}</small></div><small>{{displayTime(e.at)}}</small></div>
+        </section>
+        <PlatformSecurity v-if="page==='security'" :api="api" @busy="busy=$event" @changed="refresh" />
+      </template>
     </main>
   </div>
 </template>

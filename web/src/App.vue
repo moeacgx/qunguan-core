@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from "vue";
-import OwnerWorkspace from "./OwnerWorkspace.vue";
+
 import { copyRules, rulePatch } from "./rule-baseline.js";
 import CheckRules from "./CheckRules.vue";
 import CheckModes from "./CheckModes.vue";
@@ -15,7 +15,7 @@ import AntiSpam from "./AntiSpam.vue";
 import MemberStatistics from "./MemberStatistics.vue";
 import { copyPenalties, penaltyDraft, penaltyPatch, penaltyErrors, joinDraft, joinPatch, joinError, saveFailure } from "./penalty-baseline.js";
 
-const config = ref({ local_fixture: false, fixtures: [], owner_configured: false, needs_first_time_setup: false });
+const config = ref({});
 const me = ref(null);
 const chats = ref([]);
 const current = ref(null);
@@ -78,22 +78,13 @@ let settingsSentKinds = { rules: false, penalties: false, join: false };
 let chatController;
 let chatsGeneration = 0;
 
-// Mobile chat selector
-const showMobileChatList = ref(false);
-
-// Confirmation dialogs
+// 操作确认
 const confirmAction = ref(null); // { type, params, label }
 
-// Owner admin
-const showOwnerLogin = ref(false);
-const ownerPassword = ref("");
+const miniLoading = ref(true);
 
-// First-time setup
-const showFirstTimeSetup = ref(false);
-const activationCode = ref("");
-const setupPassword = ref("");
-const setupConfirmPassword = ref("");
-
+const miniSearch = ref("");
+const selectable = computed(() => chats.value.filter(view => `${view.chat.title} ${view.chat.id}`.toLowerCase().includes(miniSearch.value.trim().toLowerCase())));
 const form = reactive({
   welcome_enabled: false,
   welcome_text: "",
@@ -137,7 +128,7 @@ async function api(path, opt = {}) {
   const res = await fetch(path, {
     ...opt,
     credentials: "same-origin",
-    headers: { "Content-Type": "application/json", ...(opt.headers || {}) },
+    headers: { "Content-Type": "application/json", "X-QG-Client": "mini", ...(opt.headers || {}) },
   });
   const data = await res.json().catch(() => null);
   if (!res.ok) {
@@ -147,29 +138,28 @@ async function api(path, opt = {}) {
   return data;
 }
 
-async function loadConfig() {
-  config.value = await api("/api/auth/config");
-  if (!config.value.fixtures) config.value.fixtures = [];
-  // Check owner status
+async function startMini() {
+  miniLoading.value = true;
+  error.value = "";
   try {
-    const status = await api("/api/auth/owner-status");
-    config.value.owner_configured = status.configured;
-    config.value.needs_first_time_setup = status.needs_first_time_setup;
-  } catch {
-    config.value.owner_configured = false;
-    config.value.needs_first_time_setup = false;
-  }
-}
-
-async function refreshMe() {
-  try {
-    const user = await api("/api/me");
-    loadingChats.value = true;
-    me.value = user;
+    const params = new URLSearchParams(location.hash.slice(1));
+    const data = window.Telegram?.WebApp?.initData || params.get("tgWebAppData");
+    config.value = await api("/api/auth/config");
+    if (data) {
+      me.value = await api("/api/auth/mini", {method:"POST", body:JSON.stringify({init_data:data})});
+    } else {
+      me.value = await api("/api/me");
+    }
+    if (me.value?.owner) {me.value = null; throw new Error("请从 Telegram 机器人进入。");}
+    const target = new URLSearchParams(location.search).get("chat");
+    if (target && /^-[1-9][0-9]{0,15}$/.test(target) && Number.isSafeInteger(Number(target))) {
+      await openChat(target);
+      if (current.value) return;
+    }
     await refreshChats();
-  } catch (requestError) {
-    if (requestError.status !== 401) error.value = requestError.message;
-  }
+  } catch(e) {
+    if (e.status !== 401 || location.hash.includes("tgWebAppData")) error.value = e.message;
+  } finally { miniLoading.value = false; }
 }
 
 async function refreshChats() {
@@ -196,16 +186,6 @@ async function refreshChats() {
   }
 }
 
-async function loginFixture(id) {
-  error.value = "";
-  try {
-    await api("/api/auth/local-fixture", { method: "POST", body: JSON.stringify({ id }) });
-    await refreshMe();
-  } catch (e) {
-    error.value = e.message;
-  }
-}
-
 async function logout() {
   logoutError.value = "";
   try {
@@ -222,8 +202,7 @@ async function logout() {
   current.value = null;
   logs.value = [];
   audits.value = [];
-  showOwnerLogin.value = false;
-  showFirstTimeSetup.value = false;
+
   error.value = "";
   notice.value = "";
   chatsError.value = "";
@@ -238,57 +217,9 @@ function openTelegram() {
   window.open(botUsername ? `https://t.me/${botUsername}` : "https://t.me/", "_blank", "noopener,noreferrer");
 }
 
-async function initialSetup() {
-  error.value = "";
-  notice.value = "";
-  try {
-    const data = await api("/api/auth/initial-setup", {
-      method: "POST",
-      body: JSON.stringify({
-        activation_code: activationCode.value,
-        password: setupPassword.value,
-        confirm_password: setupConfirmPassword.value,
-      }),
-    });
-
-    // Clear form
-    activationCode.value = "";
-    setupPassword.value = "";
-    setupConfirmPassword.value = "";
-    showFirstTimeSetup.value = false;
-
-    if (data.owner) {
-      loadingChats.value = true;
-      me.value = data;
-      await refreshChats();
-      await loadConfig();
-    } else {
-      notice.value = data.message || "设置成功，请重新登录";
-      await loadConfig();
-    }
-  } catch (e) {
-    error.value = e.message;
-  }
-}
-
-async function ownerLogin() {
-  error.value = "";
-  try {
-    const data = await api("/api/auth/owner-login", {
-      method: "POST",
-      body: JSON.stringify({ password: ownerPassword.value }),
-    });
-    loadingChats.value = true;
-    me.value = data;
-    ownerPassword.value = "";
-    showOwnerLogin.value = false;
-    await refreshChats();
-  } catch (e) {
-    error.value = e.message;
-  }
-}
-
 function fillForm(s) {
+  form.admin_approval = !!s.admin_approval;
+  form.revival_enabled = !!s.revival_enabled;
   form.welcome_enabled = !!s.welcome_enabled;
   form.welcome_text = s.welcome_text || "";
   form.verify_enabled = !!s.verify_enabled;
@@ -341,7 +272,7 @@ async function readChatRecords(id, generation, signal) {
 
 async function openChat(id, reload = false) {
   const sameChat = String(current.value?.chat.id) === String(id);
-  showMobileChatList.value = false;
+
   if (sameChat && (!reload || chatSaving.value)) return;
   const generation = ++chatGeneration;
   chatController?.abort();
@@ -381,13 +312,15 @@ async function openChat(id, reload = false) {
 
 function settingsBody() {
   const body = {
+    expected_updated_at: current.value.settings.updated_at,
     keyword_enabled: form.keyword_enabled,
     keywords: form.keywords,
     ad_enabled: form.ad_enabled,
   };
   if (!isChannel.value) {
+    if (form.admin_approval !== !!current.value.settings.admin_approval) body.admin_approval = form.admin_approval;
+    if (form.revival_enabled !== !!current.value.settings.revival_enabled) body.revival_enabled = form.revival_enabled;
     Object.assign(body, {
-      expected_updated_at: current.value.settings.updated_at,
       jev_model: form.jev_model.trim(),
       welcome_enabled: form.welcome_enabled,
       welcome_text: form.welcome_text,
@@ -561,135 +494,32 @@ function typeLabel(t) {
   return t;
 }
 
-onMounted(async () => {
-  try {
-    await loadConfig();
-  } catch (requestError) {
-    error.value = requestError.message;
-  }
-
-  // Show first-time setup if needed
-  if (config.value.needs_first_time_setup) {
-    showFirstTimeSetup.value = true;
-  } else {
-    await refreshMe();
-  }
+onMounted(() => {
+  document.title = "我的群组与频道";
+  window.Telegram?.WebApp?.ready();
+  startMini();
 });
+function goList() {
+  if (chatSaving.value) return;
+  chatGeneration++;
+  chatController?.abort();
+  current.value = null;
+  confirmAction.value = null;
+
+  error.value = notice.value = "";
+  refreshChats();
+}
 </script>
-
 <template>
-  <div :class="{ app: !me?.owner }">
-    <!-- Mobile header with chat selector -->
-    <div v-if="me && !me.owner && chats.length > 0" class="mobile-header">
-      <button class="chat-selector" @click="showMobileChatList = !showMobileChatList">
-        <span class="icon">≡</span>
-        <div v-if="current" class="current-chat-info">
-          <strong>{{ current.chat.title || "未命名" }}</strong>
-          <small>{{ typeLabel(current.chat.type) }}</small>
-        </div>
-        <div v-else class="current-chat-info">
-          <strong>选择群组</strong>
-          <small>{{ chats.length }} 个可用</small>
-        </div>
-      </button>
+  <main class="mini-root">
+    <div class="mini-top">
+      <button v-if="current" :disabled="chatSaving" class="mini-back" @click="goList">‹ 切换</button>
+      <strong>{{ current ? current.chat.title : '我的群组与频道' }}</strong>
+      <button v-if="me" class="mini-back" @click="logout">退出</button>
     </div>
-
-    <!-- Mobile chat list overlay -->
-    <div v-if="!me?.owner && showMobileChatList" class="mobile-overlay" @click="showMobileChatList = false">
-      <div class="mobile-chat-list" @click.stop>
-        <div class="mobile-chat-header">
-          <h2>切换群组</h2>
-          <button class="close-btn" @click="showMobileChatList = false">×</button>
-        </div>
-        <ul>
-          <li v-for="c in chats" :key="c.chat.id">
-            <button
-              :class="{ on: current && current.chat.id === c.chat.id }"
-              @click="openChat(c.chat.id)"
-            >
-              <b>{{ c.chat.title || "未命名" }}</b>
-              <span>{{ typeLabel(c.chat.type) }} {{ c.read_only ? "只读" : "" }}</span>
-            </button>
-          </li>
-        </ul>
-      </div>
-    </div>
-
-    <aside v-if="!me?.owner">
-      <div class="brand">
-        <span>QunGuan</span>
-        <small>群管理台</small>
-      </div>
-      <template v-if="me">
-        <div class="user-info">
-          <p class="who">{{ me.first_name }} <code>{{ me.id }}</code></p>
-        </div>
-        <div class="sidebar-actions">
-          <button class="btn-logout" @click="logout">{{ me.first_name }} · 退出</button>
-        </div>
-        <div class="chat-list">
-          <h3 class="section-title">我的群组</h3>
-          <div v-if="loadingChats" class="loading-state">
-            <p>加载中...</p>
-          </div>
-          <div v-else-if="chatsError" class="error-state">
-            <p><strong>加载失败</strong></p>
-            <button class="btn-primary btn-small" @click="refreshChats">重试</button>
-          </div>
-          <ul v-else-if="chats.length > 0" class="chat-list-compact">
-            <li class="list-header">
-              <span class="count-badge">{{ chats.length }}</span>
-            </li>
-            <li v-for="c in chats" :key="c.chat.id">
-              <button
-                :class="{ on: current && current.chat.id === c.chat.id }"
-                @click="openChat(c.chat.id)"
-              >
-                <b>{{ c.chat.title || "未命名" }}</b>
-                <span class="chat-meta">
-                  <span class="type">{{ typeLabel(c.chat.type) }}</span>
-                  <span v-if="c.read_only" class="badge">只读</span>
-                </span>
-              </button>
-            </li>
-          </ul>
-          <div v-else class="empty-state">
-            <p class="empty-icon">∅</p>
-            <p class="empty-text">暂无群组</p>
-          </div>
-        </div>
-      </template>
-      <template v-else>
-        <div class="auth-panel">
-          <p class="auth-note">登录基于 Telegram 签名验证。</p>
-          <div v-if="config.local_fixture" class="fixtures">
-            <p class="fixture-note">测试夹具</p>
-            <button v-for="f in config.fixtures" :key="f.id" class="fixture-btn" @click="loginFixture(f.id)">
-              {{ f.label }}
-            </button>
-          </div>
-          <div class="owner-auth">
-            <button class="btn-secondary" @click="showOwnerLogin = !showOwnerLogin">
-              {{ showOwnerLogin ? "✕" : "👤" }} 所有者
-            </button>
-          </div>
-        </div>
-      </template>
-    </aside>
-    <component
-      :is="me?.owner ? OwnerWorkspace : 'main'"
-      v-bind="me?.owner ? { api, me, chats, loadingChats, chatsError, chatLoading, chatError, current, logoutError } : {}"
-      @open-chat="openChat"
-      @refresh-chats="refreshChats"
-      @logout="logout"
-    >
-      <div v-if="!me?.owner && (logoutError || chatError)" class="error" role="alert">{{ logoutError || chatError }}</div>
-      <div v-if="error" class="error" role="alert">
-        <strong>错误：</strong>{{ error }}
-      </div>
-      <div v-if="notice" class="notice" role="status">{{ notice }}</div>
-
-      <!-- Confirmation dialog -->
+    <div class="error" role="alert" v-if="logoutError || chatError || error">{{logoutError || chatError || error}}</div>
+    <div class="notice" role="status" v-if="notice">{{notice}}</div>
+      <!-- 群操作确认 -->
       <div v-if="confirmAction" class="modal-overlay" @click="confirmAction = null">
         <div class="modal confirm-dialog" @click.stop>
           <h2>确认操作</h2>
@@ -711,147 +541,29 @@ onMounted(async () => {
         </div>
       </div>
 
-      <!-- First-time setup form -->
-      <section v-if="showFirstTimeSetup" class="sheet first-time-setup">
-        <h2>首次设置</h2>
-        <p class="hint">欢迎使用群管。首次使用需要设置管理员密码。</p>
-        <div class="info-box">
-          <h3>安全说明</h3>
-          <ul>
-            <li>首次设置只能在本机完成，拒绝公网抢注</li>
-            <li>激活码仅可使用一次，使用后立即失效</li>
-            <li>请设置强密码（至少 12 个字符）</li>
-            <li>完成设置后请妥善保管密码</li>
-          </ul>
-        </div>
-        <form @submit.prevent="initialSetup">
-          <div class="form-group">
-            <label for="activation-code">激活码</label>
-            <p class="field-note">激活码已通过受控渠道提供，请从本机安全文件获取</p>
-            <input
-              id="activation-code"
-              type="text"
-              v-model="activationCode"
-              placeholder="请输入激活码"
-              required
-              autocomplete="off"
-            />
-          </div>
-          <div class="form-group">
-            <label for="setup-password">设置密码</label>
-            <p class="field-note">至少 12 个字符</p>
-            <input
-              id="setup-password"
-              type="password"
-              v-model="setupPassword"
-              placeholder="请输入密码"
-              required
-              minlength="12"
-            />
-          </div>
-          <div class="form-group">
-            <label for="confirm-password">确认密码</label>
-            <input
-              id="confirm-password"
-              type="password"
-              v-model="setupConfirmPassword"
-              placeholder="请再次输入密码"
-              required
-              minlength="12"
-            />
-          </div>
-          <button type="submit" class="btn-primary btn-large">完成设置</button>
-        </form>
-      </section>
-
-      <!-- Owner login form -->
-      <section v-if="showOwnerLogin && !showFirstTimeSetup" class="sheet owner-form">
-        <h2>所有者登录</h2>
-        <p class="hint">登录后可使用所有者工作台。</p>
-        <form @submit.prevent="ownerLogin">
-          <div class="form-group">
-            <label for="owner-password">所有者密码</label>
-            <input
-              id="owner-password"
-              type="password"
-              v-model="ownerPassword"
-              placeholder="请输入密码"
-              required
-            />
-          </div>
-          <div class="form-actions">
-            <button type="submit" class="btn-primary">登录</button>
-            <button type="button" class="btn-secondary" @click="showOwnerLogin = false">取消</button>
-          </div>
-        </form>
-      </section>
-
-      <section v-if="!me && !showOwnerLogin && !showFirstTimeSetup" class="hero">
-        <div class="hero-container">
-          <div class="hero-header">
-            <h1>QunGuan</h1>
-            <p class="hero-subtitle">Telegram 群组管理台</p>
-          </div>
-          <div class="feature-list">
-            <div class="feature">
-              <span class="feature-icon">📋</span>
-              <h3>统一管理</h3>
-              <p>在一处查看和编辑所有群组设置</p>
-            </div>
-            <div class="feature">
-              <span class="feature-icon">🔐</span>
-              <h3>权限控制</h3>
-              <p>基于 Telegram 签名验证身份</p>
-            </div>
-            <div class="feature">
-              <span class="feature-icon">✅</span>
-              <h3>内容审核</h3>
-              <p>入群验证、关键词检查、违规处置</p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section v-else-if="me && !me.owner && !current" class="hero">
-        <div class="hero-container">
-          <div v-if="loadingChats" class="status-box loading">
-            <p class="status-icon">⏳</p>
-            <h2>正在加载群组...</h2>
-            <p>请稍候，获取权限群组列表中</p>
-          </div>
-
-          <div v-else-if="chatsError" class="status-box error">
-            <p class="status-icon">⚠</p>
-            <h2>加载失败</h2>
-            <p class="status-detail">{{ chatsError }}</p>
-            <button class="btn-primary" @click="refreshChats">重试加载</button>
-          </div>
-
-          <div v-else-if="chats.length === 0" class="status-box empty">
-            <p class="status-icon">∅</p>
-            <h2>暂无群组</h2>
-            <p>仅显示你可以管理的群组和频道。也可在 Telegram 私聊中使用群管面板。</p>
-            <div class="actions-group">
-              <button class="btn-primary btn-large" @click="openTelegram">打开 Telegram</button>
-              <button class="btn-secondary" @click="refreshChats">
-                🔄 刷新列表
-              </button>
-            </div>
-          </div>
-
-          <div v-else class="status-box success">
-            <p class="status-icon">👈</p>
-            <h2>选择左侧群组管理</h2>
-            <p>共有 <strong>{{ chats.length }}</strong> 个群组可管理</p>
-          </div>
-        </div>
-      </section>
+    <section v-if="miniLoading || chatLoading && !current" class="sheet" role="status">正在核对 Telegram 管理权限…</section>
+    <section v-else-if="!me" class="sheet mini-intro">
+      <div class="mini-mark">N</div><h1>从 Telegram 进入群管</h1>
+      <p>在机器人私聊里发送 /start，点「管理我的群组与频道」。</p>
+      <button v-if="config.bot_username" class="btn-primary" @click="openTelegram">打开 Telegram 机器人</button>
+    </section>
+    <section v-else-if="!current" class="sheet">
+      <input v-model="miniSearch" placeholder="搜索群组或频道" aria-label="搜索群组或频道" />
+      <p v-if="loadingChats">正在刷新权限…</p>
+      <p v-else-if="chatsError" class="error">{{chatsError}}</p>
+      <p v-else-if="!selectable.length">暂无有权管理的匹配群组或频道。</p>
+      <button type="button" class="mini-item" v-for="view in selectable" :key="view.chat.id" @click="openChat(view.chat.id)">
+        <span class="mini-mark">{{view.chat.type==='channel'?'频':'群'}}</span>
+        <span><b>{{view.chat.title || view.chat.id}}</b><small>{{typeLabel(view.chat.type)}} · {{view.can_manage?'可管理':'只读'}}</small></span>›
+      </button>
+      <button type="button" class="btn-secondary" :disabled="loadingChats" @click="refreshChats">刷新列表</button>
+    </section>
       <section v-else-if="current" class="sheet">
         <header>
           <div>
             <h1>{{ current.chat.title }}</h1>
             <p>群 ID {{ current.chat.id }} · {{ typeLabel(current.chat.type) }}</p>
-            <p class="hint">你的权限：{{ current.role === 'owner_view' ? '所有者只读查看' : current.role === 'creator' ? '群主' : current.role === 'administrator' ? '管理员' : current.role }} · {{ readOnly ? '不能修改此群设置' : '可修改此群设置' }}</p>
+            <p class="hint">你的权限：{{ current.role === 'creator' ? '群主' : current.role === 'administrator' ? '管理员' : current.role }} · {{ readOnly ? '不能修改此群设置' : '可修改此群设置' }}</p>
           </div>
           <div class="flags">
             <span>机器人限制成员 {{ current.bot_can_restrict ? "有" : "无" }}</span>
@@ -949,6 +661,8 @@ onMounted(async () => {
 
           <fieldset v-if="!isChannel">
             <legend>进群验证</legend>
+            <label><input type="checkbox" v-model="form.admin_approval" :disabled="readOnly" /> 管理员一次放行</label>
+            <label v-if="current.chat.type==='supergroup'"><input type="checkbox" v-model="form.revival_enabled" :disabled="readOnly || !current.can_set_new_member_restriction" /> 验证失败小游戏复活</label>
             <CheckModes scene="verify" :draft="form" :disabled="readOnly" />
             <JevStatus :status="current.jev" :model="form.jev_model" :enabled="joinAI">
               进群时独立检查资料，简介缺失或模型不可用时跳过该项。答题和超时由本地处理。
@@ -1058,8 +772,7 @@ onMounted(async () => {
           </div>
         </div>
       </section>
-    </component>
-  </div>
+  </main>
 </template>
 
 <style>
@@ -2173,4 +1886,20 @@ textarea {
   .app .mobile-header, .app .mobile-overlay { display: block; }
   .app .sheet .row { flex-wrap: wrap; }
 }
+</style>
+
+<style>
+main.mini-root{max-width:820px;margin:0 auto;padding:14px 14px 52px;min-width:0}
+.mini-root .mini-top{display:flex;align-items:center;gap:10px;margin:8px auto 18px;justify-content:space-between}
+.mini-top strong{font-size:19px;min-width:0;overflow-wrap:anywhere}
+.mini-root .mini-back{color:#2265cb;border:0;background:transparent;white-space:nowrap;padding:5px}
+.mini-root .sheet{width:100%;padding:18px;border-radius:18px;margin:0;min-width:0}
+.mini-root .mini-intro{margin:12vh auto 0;max-width:430px;text-align:center;padding:28px}
+.mini-root .mini-intro h1{font-size:21px;margin:15px auto 8px}
+.mini-root .mini-intro p{color:#61738a;margin-bottom:18px}
+.mini-mark{width:42px;height:42px;display:grid;place-items:center;flex:none;border-radius:14px;background:#236bd7;color:white;font-weight:700}
+.mini-intro .mini-mark{margin:auto}
+.mini-root .mini-item{display:flex;align-items:center;text-align:left;gap:12px;background:white;color:#183151;border:0;border-bottom:1px solid #edf1f7;width:100%;padding:14px 0;margin-bottom:6px}
+.mini-item span:nth-child(2){flex:1;overflow-wrap:anywhere}.mini-item small{display:block;color:#65758b;margin-top:4px}
+.mini-root fieldset{min-width:0}.mini-root .row{flex-wrap:wrap}.mini-root form{min-width:0}
 </style>

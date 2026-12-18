@@ -15,6 +15,10 @@ import (
 )
 
 type State struct {
+	ReviewDay        string                           `json:"review_day,omitempty"`
+	ReviewKinds      map[string]int64                 `json:"review_kinds,omitempty"`
+	Policy           model.PlatformPolicy             `json:"platform_policy,omitzero"`
+	Security         owner.Security                   `json:"owner_security,omitzero"`
 	Activities       map[int64]model.GroupActivities  `json:"activities,omitempty"`
 	SpamHistory      map[int64]*model.SpamHistory     `json:"spam_history,omitempty"`
 	MessageDeletions map[string]model.MessageDeletion `json:"message_deletions,omitempty"`
@@ -217,6 +221,9 @@ func (s *Store) UpsertChat(c model.Chat) error {
 		cp := c
 		cp.UpdatedAt = time.Now().UTC()
 		prev, ok := st.Chats[c.ID]
+		if st.Policy.PauseJoins && (c.IsGroup() || c.IsChannel()) && (!ok || prev.Removed && !c.Removed) {
+			return ErrIntakePaused
+		}
 		if ok && cp.Title == "" {
 			cp.Title = prev.Title
 		}
@@ -226,6 +233,13 @@ func (s *Store) UpsertChat(c model.Chat) error {
 			def := model.DefaultSettings(c.ID)
 			if gd := st.GlobalDefaults; gd != nil && c.IsGroup() {
 				// Deep copy global defaults to this chat
+				def.TemplateRevision = gd.Revision
+				def.AdminApproval = gd.AdminApproval
+				def.RevivalEnabled = gd.RevivalEnabled && c.Type == "supergroup"
+				def.SpeechChecks.ReminderDeleteSec = gd.ReminderSeconds
+				if gd.SpamFilter {
+					def.AntiSpam.Filters["link"] = true
+				}
 				def.WelcomeEnabled = gd.WelcomeEnabled
 				def.WelcomeText = gd.WelcomeText
 				def.VerifyEnabled = gd.VerifyEnabled
@@ -422,6 +436,15 @@ func (s *Store) Audits(chatID int64, limit int) []model.Audit {
 func (s *Store) AddLog(chatID, userID int64, kind, outcome, detail string) error {
 	return s.Update(func(st *State) error {
 		st.Seq++
+		switch kind {
+		case "join_request", "rule_match", "nickname", "bio", "ad", "mute_decision", "keyword", "rate_limit", "spam", "message":
+			day := time.Now().Format("2006-01-02")
+			if day != st.ReviewDay || st.ReviewKinds == nil {
+				st.ReviewDay = day
+				st.ReviewKinds = make(map[string]int64)
+			}
+			st.ReviewKinds[kind]++
+		}
 		st.Logs = append(st.Logs, model.ModLog{
 			ID: st.Seq, ChatID: chatID, UserID: userID, Kind: kind, Outcome: outcome, Detail: detail, At: time.Now().UTC(),
 		})

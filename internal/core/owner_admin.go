@@ -3,7 +3,6 @@ package core
 import (
 	"context"
 	"log/slog"
-	"time"
 
 	"qunguan/internal/model"
 	"qunguan/internal/owner"
@@ -102,41 +101,9 @@ func (s *Service) InitOwnerPassword(password, sourceIP string, isLoopback bool) 
 	return nil
 }
 
-// LoginOwnerPassword authenticates owner with password
-func (s *Service) LoginOwnerPassword(password, sourceIP string) (model.WebSession, error) {
-	if err := s.ownerAuth.VerifyPassword(password, sourceIP); err != nil {
-		if err == owner.ErrNoPassword {
-			return model.WebSession{}, unauth("所有者密码未设置")
-		}
-		if err == owner.ErrRateLimited {
-			slog.Warn("owner login rate limited", "ip", sourceIP)
-			return model.WebSession{}, unauth("尝试次数过多，请稍后再试")
-		}
-		slog.Warn("owner login failed", "ip", sourceIP)
-		return model.WebSession{}, unauth("密码错误")
-	}
-
-	// Generate secure session token
-	token, err := randomHex(32)
-	if err != nil {
-		return model.WebSession{}, err
-	}
-
-	sess := model.WebSession{
-		Token:     token,
-		UserID:    s.owner,
-		FirstName: "Owner",
-		Username:  "owner",
-		ExpiresAt: time.Now().Add(24 * time.Hour).UTC(),
-		IsOwner:   true,
-	}
-
-	if err := s.store.PutSession(sess); err != nil {
-		return model.WebSession{}, err
-	}
-
-	slog.Info("owner login successful", "ip", sourceIP)
-	return sess, nil
+// 所有者登录统一经由平台验证入口，开启动态码后只有密码无法创建会话。
+func (s *Service) LoginOwnerPassword(pass, sourceIP string) (model.WebSession, error) {
+	return s.LoginPlatform(pass, "", sourceIP)
 }
 
 // ValidateBotToken validates a new Bot Token without committing it

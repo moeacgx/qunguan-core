@@ -38,7 +38,9 @@ func (s *Service) judgmentStatus(st model.Settings) JEVStatus {
 	if st.JEVModel != "" {
 		status.Model = st.JEVModel
 	}
-	if !status.Configured {
+	if s.store.Policy().PauseAI {
+		status.Last = "平台已暂停 AI 审核"
+	} else if !status.Configured {
 		status.Last = "未配置"
 	} else if last, ok := s.lastJudgments[st.ChatID]; ok && last.model == st.JEVModel {
 		status.Last = last.label
@@ -48,10 +50,16 @@ func (s *Service) judgmentStatus(st model.Settings) JEVStatus {
 
 // 只保留每群最近一次业务结果的类别，旧客户端返回的结果不能覆盖新配置。
 func (s *Service) judgeContent(ctx context.Context, req jev.Request) (jev.Result, error) {
+	if s.store.Policy().PauseAI {
+		return jev.Result{}, errors.New("平台已暂停 AI 审核")
+	}
 	s.jevMu.RLock()
 	judge, revision := s.jev, s.jevRevision
 	s.jevMu.RUnlock()
 	result, err := judge.Judge(ctx, req)
+	if s.store.Policy().PauseAI {
+		return jev.Result{}, errors.New("平台已暂停 AI 审核")
+	}
 	var label string
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):

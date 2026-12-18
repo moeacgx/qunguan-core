@@ -57,7 +57,10 @@ func (s *Service) listKeyboard(chats []tg.InlineButton) *tg.InlineKeyboard {
 	if kb := two(chats...); kb != nil {
 		rows = append(rows, kb.InlineKeyboard...)
 	}
-	if add := s.addTargetRow(); add != nil {
+	if address := s.MiniAppURL(); address != "" {
+		rows = append(rows, row(tg.InlineButton{Text: "📱 管理我的群组与频道", WebApp: &tg.WebAppInfo{URL: address}}))
+	}
+	if add := s.addTargetRow(); add != nil && !s.store.Policy().PauseJoins {
 		rows = append(rows, add)
 	}
 	rows = append(rows, []tg.InlineButton{btn("🔄 刷新列表", "list")})
@@ -73,12 +76,12 @@ func (s *Service) cachedVisible(userID int64) []ChatView {
 	sort.Slice(chats, func(i, j int) bool { return chats[i].ID < chats[j].ID })
 	out := []ChatView{}
 	for _, c := range chats {
-		if c.Type == "private" || (c.Removed && userID != s.owner) {
+		if c.Type == "private" || c.Removed {
 			continue
 		}
 		a, ok := s.store.Admin(c.ID, userID)
 		manager := ok && a.IsManager()
-		if !manager && userID != s.owner {
+		if !manager {
 			continue
 		}
 		out = append(out, ChatView{Chat: c, ReadOnly: !manager})
@@ -109,11 +112,9 @@ func (s *Service) refreshListFor(ctx context.Context, userID int64) {
 	}
 }
 
-// refreshListsForChat refreshes the open lists of the people a change to this chat can
-// affect: the owner, who sees every chat, and the chat's known managers. Panels of
-// people with no tie to the chat are not looked at.
+// 只刷新和该会话有关的管理人员的列表。
 func (s *Service) refreshListsForChat(ctx context.Context, chatID int64) {
-	ids := []int64{s.owner}
+	var ids []int64
 	for _, a := range s.store.AdminsByChat(chatID) {
 		if a.IsManager() {
 			ids = append(ids, a.UserID)
