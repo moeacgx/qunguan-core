@@ -67,6 +67,8 @@ type CloneView struct {
 	Targets  []cloneTarget `json:"targets"`
 	Replace  bool          `json:"replace"`
 	Search   string        `json:"search"`
+
+	aiAvailable bool
 }
 
 func (v CloneView) snapshot() CloneView {
@@ -116,9 +118,21 @@ func cloneTitle(chat model.Chat) string {
 	return title
 }
 
-func newCloneView(chat model.Chat, source model.Settings) CloneView {
-	v := CloneView{Title: cloneTitle(chat), Stage: "fields", Targets: []cloneTarget{}}
+func cloneDisplay(st model.Settings, available bool) model.Settings {
+	if !available {
+		st = groupSettings(st, false)
+		st.NicknameDirectOnly, st.BioDirectOnly = true, true
+		st.JoinRequestScreening.NicknameDirectOnly, st.JoinRequestScreening.BioDirectOnly = true, true
+	}
+	return st
+}
+
+func newCloneView(chat model.Chat, source model.Settings, available bool) CloneView {
+	v := CloneView{aiAvailable: available, Title: cloneTitle(chat), Stage: "fields", Targets: []cloneTarget{}}
 	for _, option := range cloneOptions {
+		if !available && validRuleChoice(option.Key, "ads", "keyword", "words") {
+			continue
+		}
 		checked := option.Key == "mode" || option.Key == "duration" || option.Key == "games"
 		v.Fields = append(v.Fields, cloneField{cloneOption: option, Value: cloneValue(source, option.Key), Selected: checked})
 	}
@@ -291,14 +305,15 @@ func (s *Service) CloneSettings(ctx context.Context, actor, sourceID int64, cmd 
 		return CloneView{}, bad("上一步正在处理，请稍后刷新")
 	}
 	defer d.mu.Unlock()
-	source := s.store.Settings(sourceID)
+	available := s.aiAvailable()
+	source := cloneDisplay(s.store.Settings(sourceID), available)
 	if !controlAllowed(acc.Member, source.ControlAccess) || acc.Bot.User.ID != owner.bot {
 		return CloneView{}, denied("来源群权限已变更")
 	}
 	v := &d.view
 	if cmd.Action == "open" {
-		if v.Revision == "" || !source.UpdatedAt.Equal(d.sourceVersion) && v.Stage != "result" {
-			*v = newCloneView(acc.Chat, source)
+		if v.Revision == "" || v.aiAvailable != available || !source.UpdatedAt.Equal(d.sourceVersion) && v.Stage != "result" {
+			*v = newCloneView(acc.Chat, source, available)
 			v.Revision = rand.Text()
 			d.sourceVersion = source.UpdatedAt
 		}
@@ -307,12 +322,12 @@ func (s *Service) CloneSettings(ctx context.Context, actor, sourceID int64, cmd 
 	if cmd.Revision == "" || cmd.Revision != v.Revision {
 		return CloneView{}, settingsConflict()
 	}
-	if cmd.Action != "reset" && !source.UpdatedAt.Equal(d.sourceVersion) {
+	if cmd.Action != "reset" && (v.aiAvailable != available || !source.UpdatedAt.Equal(d.sourceVersion)) {
 		return CloneView{}, settingsConflict()
 	}
 	switch cmd.Action {
 	case "reset":
-		*v = newCloneView(acc.Chat, source)
+		*v = newCloneView(acc.Chat, source, available)
 		d.sourceVersion = source.UpdatedAt
 	case "field", "section", "common", "clear", "list-mode":
 		err = toggleCloneField(v, cmd)
@@ -378,7 +393,7 @@ func (s *Service) CloneSettings(ctx context.Context, actor, sourceID int64, cmd 
 				t.Reason = "操作超时，请重新预览"
 				continue
 			}
-			if err := s.applyClone(ctx, owner, source, t, v.Replace, keys); err != nil {
+			if err := s.applyClone(ctx, owner, source, t, v.Replace, keys, available); err != nil {
 				t.Reason = cloneReason(err)
 				continue
 			}
@@ -406,10 +421,20 @@ func cloneReason(err error) string {
 	return "保存失败，请重新读取后再试"
 }
 
-func (s *Service) checkCloneField(ctx context.Context, acc Access, src, dst model.Settings, key string, replace bool) (model.Settings, error) {
-	patch, err := clonePatch(src, dst, key, replace)
+func (s *Service) checkCloneField(ctx context.Context, acc Access, src, dst model.Settings, key string, replace, available bool) (model.Settings, error) {
+	// 替换普通规则时按可见列表计算差异，再把目标群原有的复核规则放回去。
+	base := dst
+	if !available && key == "rules" {
+		base.ModerationRules = rulesByReview(dst.ModerationRules, false)
+	}
+	patch, err := clonePatch(src, base, key, replace)
 	if err != nil {
 		return dst, err
+	}
+	if !available {
+		if err := patch.keepInactiveAI(dst); err != nil {
+			return dst, err
+		}
 	}
 	next := dst
 	if err = applyCloneField(&next, src, key, patch); err != nil {
@@ -447,19 +472,20 @@ func (s *Service) previewClone(ctx context.Context, owner cloneOwner, source mod
 	}
 	dst := s.store.Settings(t.ID)
 	t.version = dst.UpdatedAt
+	visible := cloneDisplay(dst, v.aiAvailable)
 	for _, field := range v.Fields {
 		if !field.Selected {
 			continue
 		}
-		c := cloneChange{Key: field.Key, Label: field.Label, Before: cloneValue(dst, field.Key)}
-		next, err := s.checkCloneField(ctx, acc, source, dst, field.Key, v.Replace)
+		c := cloneChange{Key: field.Key, Label: field.Label, Before: cloneValue(visible, field.Key)}
+		next, err := s.checkCloneField(ctx, acc, source, dst, field.Key, v.Replace, v.aiAvailable)
 		switch {
 		case err != nil:
 			c.Reason = cloneReason(err)
 		case reflect.DeepEqual(next, dst):
 			c.Reason = "已相同"
 		default:
-			c.After = cloneValue(next, field.Key)
+			c.After = cloneValue(cloneDisplay(next, v.aiAvailable), field.Key)
 			if c.Before == c.After {
 				c.After += "（内容有变化）"
 			}
@@ -469,7 +495,7 @@ func (s *Service) previewClone(ctx context.Context, owner cloneOwner, source mod
 	}
 }
 
-func (s *Service) applyClone(ctx context.Context, owner cloneOwner, source model.Settings, t *cloneTarget, replace bool, keys []string) error {
+func (s *Service) applyClone(ctx context.Context, owner cloneOwner, source model.Settings, t *cloneTarget, replace bool, keys []string, available bool) error {
 	if t.ID == owner.source || !t.Allowed {
 		return denied("目标群不可用")
 	}
@@ -483,7 +509,7 @@ func (s *Service) applyClone(ctx context.Context, owner cloneOwner, source model
 	}
 	next := dst
 	for _, key := range keys {
-		updated, err := s.checkCloneField(ctx, acc, source, next, key, replace)
+		updated, err := s.checkCloneField(ctx, acc, source, next, key, replace, available)
 		if err != nil {
 			return err
 		}
@@ -509,6 +535,9 @@ func (s *Service) applyClone(ctx context.Context, owner cloneOwner, source model
 	if slices.Contains(keys, "mode") || slices.Contains(keys, "verify") || slices.Contains(keys, "games") || slices.Contains(keys, "revival") {
 		s.revivalMu.Lock()
 		defer s.revivalMu.Unlock()
+	}
+	if s.aiAvailable() != available {
+		return settingsConflict()
 	}
 	_, err = s.store.CopySettings(owner.source, t.ID, source.UpdatedAt, t.version, func(current *model.Settings) error {
 		if ctx.Err() != nil {

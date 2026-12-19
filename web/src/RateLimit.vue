@@ -62,7 +62,7 @@ watch(() => props.draft.window_seconds, chooseBestUnit, { immediate: true });
         <input v-model.number="draft.reminder_delete_sec" type="number" min="0" max="86400" step="1" :disabled="disabled || !draft.notify" />
       </label>
     </div>
-    <p class="rate-note">只统计新消息，编辑、重复投递、管理员、机器人、系统事件、验证答案和管理命令不计入。超额消息不延长等待，JEV 不参与限速。</p>
+    <p class="rate-note">只统计新消息，编辑、重复投递、管理员、机器人、系统事件、验证答案和管理命令不计入。超额消息不延长等待。</p>
   </section>
 </template>
 

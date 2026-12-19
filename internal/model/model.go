@@ -245,6 +245,8 @@ type Settings struct {
 	UpdatedAt            time.Time            `json:"updated_at"`
 }
 
+const DefaultWelcomeText = "欢迎加入。请先看群规；若开启了入群验证，通过之前不能发言。"
+
 func DefaultSettings(chatID int64) Settings {
 	return Settings{
 		AntiSpam:             DefaultAntiSpam(),
@@ -255,7 +257,7 @@ func DefaultSettings(chatID int64) Settings {
 		VerifyType:           "math",
 		VerifyTimeoutSec:     60,
 		VerifyFailAction:     "kick",
-		WelcomeText:          "欢迎加入。请先看群规；若开启了入群验证，通过之前不能发言。",
+		WelcomeText:          DefaultWelcomeText,
 		QAAnswers:            []string{},
 		Keywords:             []string{},
 		ModerationRules:      []ModerationRule{},

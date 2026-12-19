@@ -383,6 +383,9 @@ func (s *Service) dispatchCallback(ctx context.Context, q *tg.CallbackQuery) err
 		// Any other page ends a rule wizard, so its old buttons stop working.
 		s.clearRuleState(q.From.ID)
 	}
+	if strings.HasPrefix(data, "wc:") {
+		return s.welcomeCallback(ctx, q, mid, strings.TrimPrefix(data, "wc:"))
+	}
 	if strings.HasPrefix(data, "ax:") {
 		return s.activityCallback(ctx, q, privateID, mid, strings.TrimPrefix(data, "ax:"))
 	}
@@ -475,8 +478,11 @@ func (s *Service) cbToggle(ctx context.Context, q *tg.CallbackQuery, privateID i
 		return err
 	}
 	key, setting, explicit := strings.Cut(key, ":")
+	if (key == "ad" || key == "keyword") && !s.aiAvailable() {
+		return bad("此项当前不可用，请重新打开设置。")
+	}
 	if key == "nick" || key == "bio" {
-		if !validCheckMode(setting) {
+		if !validCheckMode(setting) || setting == checkJEV && !s.aiAvailable() {
 			return bad("检查方式已失效，请重新打开进群验证")
 		}
 	} else if explicit && setting != "0" && setting != "1" {

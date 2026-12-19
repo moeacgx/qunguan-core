@@ -1,13 +1,22 @@
 <script setup>
+import { computed } from "vue";
 import { profileMode } from "./check-modes.js";
 
 const props = defineProps({
   draft: { type: Object, required: true },
   scene: { type: String, required: true },
   disabled: Boolean,
+  aiAvailable: { type: Boolean, default: true },
 });
 const profiles = [["nickname", "昵称"], ["bio", "个人简介"]];
-const modes = [["off", "关闭"], ["direct", "仅直接"], ["jev", "直接＋JEV"]];
+const modes = computed(() => props.aiAvailable
+  ? [["off", "关闭"], ["direct", "普通规则"], ["jev", "直接＋JEV"]]
+  : [["off", "关闭"], ["direct", "普通规则"]]);
+
+// 仅转换显示值，修改其他选项时保留原先的复核偏好。
+function visibleMode(value) {
+  return !props.aiAvailable && value === "jev" ? "direct" : value;
+}
 
 function setProfile(scope, mode) {
   const field = props.scene === "verify" ? scope + "_enabled" : "check_" + scope;
@@ -19,12 +28,12 @@ function setProfile(scope, mode) {
 <template>
   <div class="check-modes">
     <label v-if="scene === 'speech'">消息内容
-      <select :disabled="disabled" :value="draft.message_mode || 'jev'" @change="draft.message_mode = $event.target.value">
+      <select :disabled="disabled" :value="visibleMode(draft.message_mode || 'jev')" @change="draft.message_mode = $event.target.value">
         <option v-for="[mode, label] in modes" :key="mode" :value="mode">{{ label }}</option>
       </select>
     </label>
     <label v-for="[scope, name] in profiles" :key="scope">{{ name }}
-      <select :disabled="disabled" :value="profileMode(draft, scope, scene === 'verify')" @change="setProfile(scope, $event.target.value)">
+      <select :disabled="disabled" :value="visibleMode(profileMode(draft, scope, scene === 'verify'))" @change="setProfile(scope, $event.target.value)">
         <option v-for="[mode, label] in modes" :key="mode" :value="mode">{{ label }}</option>
       </select>
     </label>

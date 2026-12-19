@@ -230,7 +230,6 @@ func (s *Service) showScreen(ctx context.Context, userID, privateChat int64, mes
 			text += "\n⚠️ 踢出后可重新加入，不触发复活。"
 		}
 	}
-	text += s.modelSummary(settings, screen)
 	if acc.ReadOnly {
 		if screen != "home" {
 			text = "👁 只读 · " + text
@@ -264,8 +263,9 @@ var panelScreens = map[string]string{
 }
 
 func (s *Service) renderScreen(acc Access, screen string, st model.Settings) (string, *tg.InlineKeyboard) {
+	available := s.aiAvailable()
 	if screen == "home" {
-		return panelHome(acc, controlAllowed(acc.Member, st.ControlAccess))
+		return panelHome(acc, controlAllowed(acc.Member, st.ControlAccess), available)
 	}
 	head := "<b>" + panelScreens[screen] + "</b>"
 	id := itoa(acc.Chat.ID)
@@ -293,11 +293,14 @@ func (s *Service) renderScreen(acc Access, screen string, st model.Settings) (st
 	case "member-stats":
 		return renderMemberStatistics(head, id, st)
 	case "spam", "spam-penalty":
+		if acc.Chat.IsChannel() && !available {
+			return panelHome(acc, false, false)
+		}
 		if acc.Chat.IsChannel() {
 			return menuBody(head, "检查频道消息中的广告，仅处理可删除的消息。", st.AdEnabled),
 				keyboard(toggleRow(id, "AI 广告识别", "ad", st.AdEnabled), row(back))
 		}
-		return renderSpam(head, id, st, screen == "spam-penalty")
+		return renderSpam(head, id, st, screen == "spam-penalty", available)
 	case "new-member":
 		return renderNewMemberRestriction(head, id, *st.NewMemberRestriction)
 	case "night":
@@ -306,8 +309,8 @@ func (s *Service) renderScreen(acc Access, screen string, st model.Settings) (st
 		return renderVerify(head, id, st, acc.Chat.Type == "supergroup", back)
 	case "profile":
 		return head + "\n\n入群后检查昵称和个人简介。", keyboard(
-			modeRow(id, "昵称", profileMode(st.NicknameEnabled, st.NicknameDirectOnly), "tg:"+id+":nick:", ""),
-			modeRow(id, "简介", profileMode(st.BioEnabled, st.BioDirectOnly), "tg:"+id+":bio:", ""),
+			modeRow(id, "昵称", profileMode(st.NicknameEnabled, st.NicknameDirectOnly), "tg:"+id+":nick:", "", available),
+			modeRow(id, "简介", profileMode(st.BioEnabled, st.BioDirectOnly), "tg:"+id+":bio:", "", available),
 			row(rulesButton(id, "profile"), penaltiesButton(id, "profile")),
 			row(verifyBack(id)),
 		)
@@ -317,27 +320,33 @@ func (s *Service) renderScreen(acc Access, screen string, st model.Settings) (st
 		return s.renderRevival(head, id, st)
 	case "welcome":
 		body := menuBody(head, "新成员进群后，自动发送欢迎消息。", st.WelcomeEnabled)
-		body += "\n\n<b>消息预览</b>\n" + esc(clip(st.WelcomeText, 120))
+		if trim(st.WelcomeText) != "" {
+			body += "\n\n<b>消息预览 · 以你为例</b>\n" + renderWelcome(st.WelcomeText, acc.Chat.Title, acc.Member.User)
+		}
 		return body, keyboard(
 			statusRow(id, screen, st.WelcomeEnabled),
+			row(btn("✏️ 编辑欢迎消息", "wc:"+id+":edit")),
 			row(cleanupButton(id, "welcome", st), btn("🔄 恢复默认", "tg:"+id+":welcome_reset")),
 			row(back),
 		)
 	case "keyword":
+		if !available {
+			return panelHome(acc, false, false)
+		}
 		body := menuBody(head, fmt.Sprintf("检查消息中的违禁词。词表共 %d 项，可在小程序编辑。", len(st.Keywords)), st.KeywordEnabled)
 		return body, keyboard(statusRow(id, screen, st.KeywordEnabled), row(back))
 	case "speech":
-		return renderSpeech(head, id, st, back)
+		return renderSpeech(head, id, st, back, available)
 	case "rate-limit":
 		return renderRateLimit(head, id, st, acc.Bot)
 	case "legacy":
-		return renderLegacy(head, id, st)
+		return renderLegacy(head, id, st, available)
 	case "joinreq":
-		return renderJoinReqScreen(head, id, st, verifyBack(id))
+		return renderJoinReqScreen(head, id, st, verifyBack(id), available)
 	case "reviews":
 		return head + s.recentJoinReviews(acc.Chat.ID), two(btn("🔄 刷新记录", "nav:"+id+":reviews"), btn("🔙 返回申请审核", "nav:"+id+":joinreq"))
 	default:
-		return panelHome(acc, controlAllowed(acc.Member, st.ControlAccess))
+		return panelHome(acc, controlAllowed(acc.Member, st.ControlAccess), available)
 	}
 }
 
@@ -445,7 +454,7 @@ func (s *Service) renderRevival(head, id string, st model.Settings) (string, *tg
 	return body, keyboard(append(rows, row(cleanupButton(id, "revival", st)), row(verifyBack(id)))...)
 }
 
-func panelHome(acc Access, canClone bool) (string, *tg.InlineKeyboard) {
+func panelHome(acc Access, canClone, available bool) (string, *tg.InlineKeyboard) {
 	id := itoa(acc.Chat.ID)
 	title := strings.Join(strings.Fields(acc.Chat.Title), " ")
 	if title == "" {
@@ -459,6 +468,9 @@ func panelHome(acc Access, canClone bool) (string, *tg.InlineKeyboard) {
 	}
 	text := label + "\nID：" + id
 	if acc.Chat.IsChannel() {
+		if !available {
+			return text, oneEach(btn("🔃 切换频道", "list"))
+		}
 		return text, two(
 			btn(panelScreens["keyword"], "nav:"+id+":keyword"),
 			btn(panelScreens["spam"], "nav:"+id+":spam"),

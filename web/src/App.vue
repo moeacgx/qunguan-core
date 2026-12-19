@@ -2,14 +2,17 @@
 import { computed, defineAsyncComponent, onMounted, reactive, ref, watch } from "vue";
 
 import MiniWorkspace from "./MiniWorkspace.vue";
+import WelcomeEditor from "./WelcomeEditor.vue";
+import VerificationMenu from "./VerificationMenu.vue";
+import ReminderDuration from "./ReminderDuration.vue";
+import { verificationMethods, reminderLabels } from "./verification.js";
 import { games } from "./arcade.js";
 import "./mini.css";
 import { copyRules, rulePatch } from "./rule-baseline.js";
 import CheckRules from "./CheckRules.vue";
 import CheckModes from "./CheckModes.vue";
-import JevStatus from "./JevStatus.vue";
 import RateLimit from "./RateLimit.vue";
-import { profileUsesJEV, speechContent } from "./check-modes.js";
+import { speechContent } from "./check-modes.js";
 import { rateLimitDraft, rateLimitSummary } from "./rate-limit.js";
 import ModulePenalties from "./ModulePenalties.vue";
 import JoinRequestScreening from "./JoinRequestScreening.vue";
@@ -29,6 +32,8 @@ const launch = new URLSearchParams(location.search);
 const initialTool = computed(() => String(current.value?.chat.id) === launch.get("chat") ? launch.get("tool") : "");
 const ArcadeGame = defineAsyncComponent(() => import("./ArcadeGame.vue"));
 const preview = ref("");
+const verifyPane = ref("");
+watch(verifyPane, () => { preview.value = ""; });
 const secret = ref("");
 const turnstile = computed(() => current.value?.settings.turnstile_status || {});
 const canSetKeys = computed(() => !readOnly.value && current.value?.can_set_turnstile);
@@ -48,6 +53,7 @@ const turnstileProblem = computed(() => {
   return "";
 });
 watch(() => current.value?.chat.id, () => {
+  verifyPane.value = "";
   secret.value = "";
   preview.value = "";
 });
@@ -67,6 +73,7 @@ function setGameMode(mode) {
 }
 
 function toggleGame(key) {
+  if (!form.revival_enabled && form.revival_mode === "fixed") form.revival_mode = "random";
   if (form.revival_mode === "fixed") {
     form.revival_games = [key];
     return;
@@ -166,6 +173,7 @@ const miniLoading = ref(true);
 const miniSearch = ref("");
 const selectable = computed(() => chats.value.filter(view => `${view.chat.title} ${view.chat.id}`.toLowerCase().includes(miniSearch.value.trim().toLowerCase())));
 const form = reactive({
+  cleanup: {},
   welcome_enabled: false,
   welcome_text: "",
   verify_enabled: false,
@@ -192,15 +200,17 @@ const form = reactive({
   statistics_enabled: false,
   member_statistics_enabled: false,
   night_mode: { enabled: false, mode: "mute", start: "00:00", end: "06:00", timezone: "Asia/Shanghai", notify: true },
-  jev_model: "",
   moderation_rules: [],
 });
 
-const speechAI = computed(() => form.message_check_enabled && (
-  (form.speech_checks.message_mode || "jev") === "jev" || profileUsesJEV(form.speech_checks)
-));
-const requestAI = computed(() => joinScreening.enabled && profileUsesJEV(joinScreening));
-const joinAI = computed(() => profileUsesJEV(form, true));
+const aiAvailable = computed(() => current.value?.jev?.configured === true);
+const supergroup = computed(() => current.value?.chat.type === "supergroup");
+const verificationReminders = computed(() => {
+  const keys = form.verify_enabled ? ["wrong", "result"] : [];
+  if (supergroup.value && joinScreening.enabled) keys.push("approval");
+  if (supergroup.value && form.verify_enabled && form.revival_enabled) keys.push("revival");
+  return keys;
+});
 const isChannel = computed(() => current.value?.chat?.type === "channel");
 const readOnly = computed(() => !!current.value?.read_only || !current.value?.can_manage);
 
@@ -306,12 +316,12 @@ function fillForm(s) {
   form.revival_games = [...(s.revival_games || Object.keys(games))];
   form.admin_approval = !!s.admin_approval;
   form.revival_enabled = !!s.revival_enabled;
+  form.cleanup = Object.fromEntries(Object.keys(reminderLabels).map(key => [key, s.cleanup?.[key] ?? 0]));
   form.welcome_enabled = !!s.welcome_enabled;
   form.welcome_text = s.welcome_text || "";
   form.verify_enabled = !!s.verify_enabled;
   form.verify_type = s.verify_type || "math";
   form.verify_timeout_sec = s.verify_timeout_sec || 60;
-  form.jev_model = s.jev_model || "";
   form.verify_fail_action = s.verify_fail_action || "kick";
   form.qa_question = s.qa_question || "";
   form.qa_answers = [...(s.qa_answers || [])];
@@ -400,6 +410,20 @@ async function openChat(id, reload = false) {
 function settingsBody(page) {
   const original = current.value.settings;
   const body = { expected_updated_at: original.updated_at };
+  if (["verify", "speech", "rules", "spam"].includes(page)) body.expected_ai_available = aiAvailable.value;
+  if (page === "verify" || (page === "welcome" && form.welcome_enabled)) {
+    const reminders = {};
+    const keys = page === "verify" ? verificationReminders.value : ["welcome"];
+    for (const key of keys) {
+      const seconds = form.cleanup[key];
+      if (!Number.isInteger(seconds) || seconds < 0 || seconds > 86400) {
+        if (page === "verify") verifyPane.value = "cleanup";
+        throw new Error(reminderLabels[key] + "保留时间需为 0 到 86400 秒。");
+      }
+      if (seconds !== (original.cleanup?.[key] ?? 0)) reminders[key] = seconds;
+    }
+    if (Object.keys(reminders).length) body.reminder_seconds = reminders;
+  }
   function change(key, value, prior = original[key]) {
     if (JSON.stringify(value) === JSON.stringify(prior)) return;
     body[key] = value;
@@ -411,31 +435,41 @@ function settingsBody(page) {
     }
   }
   switch (page) {
-    case "verify":
+    case "verify": {
       toggles("admin_approval", "revival_enabled", "verify_enabled", "nickname_enabled", "bio_enabled", "nickname_direct_only", "bio_direct_only");
-      if ((form.revival_enabled || form.verify_type === "arcade") && (form.revival_mode !== (original.revival_mode || "random") ||
+      Object.assign(body, joinPatch(joinScreening, chatJoinBaseline.value));
+      const validTimeout = Number.isInteger(form.verify_timeout_sec) && form.verify_timeout_sec >= 1 && form.verify_timeout_sec <= 900;
+      if (form.verify_enabled && !validTimeout) {
+        verifyPane.value = "method";
+        throw new Error("验证时限需为 1 到 900 秒。");
+      }
+      if (form.verify_enabled && (form.revival_enabled || form.verify_type === "arcade") && (form.revival_mode !== (original.revival_mode || "random") ||
           JSON.stringify(form.revival_games) !== JSON.stringify(original.revival_games || Object.keys(games)))) {
-        if (!form.revival_games.length) throw new Error("请至少选择一款复活游戏。");
+        if (!form.revival_games.length) {
+          verifyPane.value = "games";
+          throw new Error("请至少选择一款游戏。");
+        }
         body.revival_mode = form.revival_mode;
         body.revival_games = form.revival_games;
       }
-      if (form.verify_type === "turnstile") {
+      if (form.verify_enabled && form.verify_type === "turnstile") {
         if (form.turnstile_site_key !== (original.turnstile_site_key || "")) body.turnstile_site_key = form.turnstile_site_key;
         if (secret.value.trim()) body.turnstile_secret = secret.value.trim();
         const activating = !original.verify_enabled || original.verify_type !== "turnstile";
         const changingKeys = Object.hasOwn(body, "turnstile_site_key") || !!body.turnstile_secret;
-        if (form.verify_enabled && (activating || changingKeys) && turnstileProblem.value) {
+        if ((activating || changingKeys) && turnstileProblem.value) {
+          verifyPane.value = "method";
           throw new Error(`${turnstileProblem.value}，请补齐配置后再保存。`);
         }
       }
       if (form.verify_type !== original.verify_type) body.verify_type = form.verify_type;
-      body.verify_timeout_sec = Number(form.verify_timeout_sec);
+      if (validTimeout && form.verify_timeout_sec !== original.verify_timeout_sec) body.verify_timeout_sec = form.verify_timeout_sec;
       if (form.verify_type === "qa") {
         body.qa_question = form.qa_question;
         body.qa_answers = form.qa_answers;
       }
-      Object.assign(body, joinPatch(joinScreening, chatJoinBaseline.value));
       break;
+    }
     case "welcome":
       toggles("welcome_enabled");
       body.welcome_text = form.welcome_text;
@@ -444,14 +478,15 @@ function settingsBody(page) {
       change("new_member_restriction", form.new_member_restriction, original.new_member_restriction ?? { enabled: false, minutes: 1 });
       break;
     case "spam":
-      toggles("ad_enabled");
+      if (aiAvailable.value) toggles("ad_enabled");
       if (!isChannel.value) change("anti_spam", spamPayload(form.anti_spam), spamPayload(spamDraft(original.anti_spam)));
       break;
     case "rules":
-      toggles("keyword_enabled");
-      body.keywords = form.keywords;
+      if (aiAvailable.value) {
+        toggles("keyword_enabled");
+        body.keywords = form.keywords;
+      }
       if (!isChannel.value) {
-        body.jev_model = form.jev_model.trim();
         Object.assign(body, rulePatch(form.moderation_rules, chatRuleBaseline.value));
       }
       break;
@@ -487,19 +522,26 @@ async function save(page) {
   if (!dirty.value || chatSaving.value || chatConflict.value || readOnly.value || chatLoading.value) return;
   const generation = chatGeneration;
   const id = current.value.chat.id;
+  if (page === "welcome" && Array.from(form.welcome_text).length > 1000) {
+    error.value = "欢迎消息最多 1000 个字符。";
+    return;
+  }
   if (page === "new" && !Number.isInteger(form.new_member_restriction.minutes)) {
     error.value = "禁言时长需填写整数分钟。";
     return;
   }
   if (page === "verify" && form.verify_enabled && form.verify_type === "qa" && (!form.qa_question.trim() || !form.qa_answers.length)) {
+    verifyPane.value = "method";
     error.value = "请填写问题并至少添加一个答案。";
     return;
   }
-  if ((page === "rules" && keywordText.value.trim()) || (page === "verify" && form.verify_type === "qa" && answerText.value.trim())) {
+  if ((page === "rules" && keywordText.value.trim()) || (page === "verify" && form.verify_enabled && form.verify_type === "qa" && answerText.value.trim())) {
+    if (page === "verify") verifyPane.value = "method";
     error.value = "还有未加入列表的关键词或答案，请先点击对应的添加按钮。";
     return;
   }
   if (!isChannel.value && (Object.keys(penaltyFieldErrors.value).length || (page === "verify" && joinFieldError.value))) {
+    if (page === "verify") verifyPane.value = joinFieldError.value ? "request" : "penalty";
     error.value = "处罚或申请审核设置有误，请按各项提示修改后再保存。";
     return;
   }
@@ -522,14 +564,9 @@ async function save(page) {
       chatConflict.value = true;
       throw new Error("服务器未返回新的设置，请先重新读取。");
     }
-    const jev = { ...current.value.jev };
-    const model = settings.jev_model || jev.default_model;
-    if (model !== jev.model) {
-      jev.model = model;
-      jev.last = jev.configured ? "已配置，暂无判断" : "未配置";
-    }
-    current.value = { ...current.value, settings, jev };
+    current.value = { ...current.value, settings };
     fillForm(settings);
+    if (page === "verify") verifyPane.value = "";
     notice.value = "已保存";
   } catch (e) {
     if (generation !== chatGeneration) return;
@@ -656,8 +693,8 @@ function goList() {
       </button>
       <button type="button" class="btn-secondary" :disabled="loadingChats" @click="refreshChats">刷新列表</button>
     </section>
-    <MiniWorkspace v-else :key="current.chat.id" :initial-tool="initialTool" :view="current" :form="form" :screening="joinScreening" :dirty="dirty"
-      :busy="cloneApplying || chatSaving || chatLoading || acting" :read-only="readOnly" @switch="goList" @logout="logout" @discard="discard" @navigate="clearFeedback(); preview = ''">
+    <MiniWorkspace v-else v-model:verify-pane="verifyPane" :key="current.chat.id" :initial-tool="initialTool" :view="current" :form="form" :screening="joinScreening" :dirty="dirty"
+      :busy="cloneApplying || chatSaving || chatLoading || acting" :read-only="readOnly" @switch="goList" @logout="logout" @discard="discard" @navigate="clearFeedback(); verifyPane = ''; preview = ''">
       <template #feedback>
         <p v-if="logoutError || chatError" class="error" role="alert">{{ logoutError || chatError }}</p>
       </template>
@@ -666,96 +703,103 @@ function goList() {
         <DeletedMembers v-else-if="page === 'deleted-members'" :chat-id="current.chat.id" :title="current.chat.title || String(current.chat.id)" :allowed="current.can_clean_deleted" :request="api" @back="go('overview')" />
         <form v-else-if="page !== 'records'" @submit.prevent="save(page)">
           <fieldset class="chat-form-fields" :disabled="chatSaving || chatLoading">
-          <fieldset v-if="page === 'verify' && current.chat.type === 'supergroup'">
-            <legend>进群前 · 入群申请审核</legend>
-            <JevStatus :status="current.jev" :model="form.jev_model" :enabled="requestAI">模型不可用且无其他明确违规依据时，留给管理员审核。</JevStatus>
-            <button type="button" class="mini-rule-link" @click="go('rules')">管理违禁词规则　›</button>
-            <JoinRequestScreening :reviews="joinReviews" @refresh="readChatRecords(current.chat.id, chatGeneration, chatController?.signal)" :draft="joinScreening" :error="joinFieldError" :disabled="readOnly" :chat-type="current.chat.type" :bot-can-invite="current.bot_can_invite_users ?? null" />
-          </fieldset>
+          <template v-if="page === 'verify'">
+            <VerificationMenu v-if="!verifyPane" :form="form" :screening="joinScreening"
+              :penalty="penalties.verify_failure" :supergroup="supergroup" :problem="turnstileProblem" @open="verifyPane = $event" />
+            <fieldset v-else-if="verifyPane === 'request' && supergroup">
+              <legend>入群申请审核</legend>
+              <JoinRequestScreening :reviews="joinReviews" @refresh="readChatRecords(current.chat.id, chatGeneration, chatController?.signal)"
+                :draft="joinScreening" :error="joinFieldError" :disabled="readOnly" :chat-type="current.chat.type"
+                :bot-can-invite="current.bot_can_invite_users ?? null" :ai-available="aiAvailable" />
+              <button v-if="joinScreening.enabled" type="button" class="mini-rule-link" @click="go('rules')">管理违禁词规则　›</button>
+            </fieldset>
+            <fieldset v-else-if="verifyPane === 'profile'">
+              <legend>进群资料检查</legend>
+              <CheckModes scene="verify" :draft="form" :disabled="readOnly" :ai-available="aiAvailable" />
+              <button v-if="form.nickname_enabled || form.bio_enabled" type="button" class="mini-rule-link" @click="go('rules')">管理违禁词规则　›</button>
+            </fieldset>
+            <fieldset v-else-if="verifyPane === 'method'">
+              <legend>验证方式与时限</legend>
+              <label><input type="checkbox" v-model="form.verify_enabled" :disabled="readOnly" /> 入群后私聊验证</label>
+              <template v-if="form.verify_enabled">
+                <div class="choices verification-modes" role="group" aria-label="验证方式">
+                  <button v-for="(label, mode) in verificationMethods" :key="mode" type="button" :disabled="readOnly || (mode === 'turnstile' && current.chat.type !== 'supergroup')" :aria-pressed="form.verify_type === mode" @click="selectVerification(mode)">{{ label }}</button>
+                </div>
+                <template v-if="form.verify_type === 'turnstile'">
+                  <p v-if="turnstile.hostname" class="hint">小组件需允许域名 {{ turnstile.hostname }}</p>
+                  <label>Site Key
+                    <input v-model.trim="form.turnstile_site_key" :disabled="!canSetKeys" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="本群小组件的公开密钥" />
+                  </label>
+                  <label>Secret · {{ hasSecret ? '已加密保存' : '待配置' }}
+                    <input type="password" v-model="secret" :disabled="!canSetKeys || !turnstile.master_ready" autocomplete="new-password" :placeholder="hasSecret ? '留空保留原密钥' : '输入对应的 Secret'" />
+                  </label>
+                  <small v-if="!canSetKeys">需要限制成员权限才能管理密钥。</small>
+                  <small v-if="current.settings.turnstile_site_key && form.turnstile_site_key !== current.settings.turnstile_site_key">更换 Site Key 会清除旧 Secret，请一并填写新密钥。</small>
+                  <p v-if="turnstileProblem" class="hint" role="status">
+                    {{ turnstileProblem }}。
+                    <template v-if="current.settings.verify_type === 'turnstile' && current.settings.verify_enabled && turnstile.problem">验证策略已开启，故障期间暂停计时。修复后自动复查。</template>
+                    <template v-else>请补齐配置后再启用。</template>
+                  </p>
+                  <p v-else class="hint" role="status">{{ secret.trim() ? '保存后生效，密钥仅供服务端使用。' : '密钥已配置，验证结果以 Cloudflare 返回为准。' }}</p>
+                </template>
+                <label>验证时长（秒）
+                  <input type="number" min="1" max="900" required v-model.number="form.verify_timeout_sec" :disabled="readOnly" />
+                </label>
+                <div class="choices" role="group" aria-label="常用时长">
+                  <button v-for="n in [1, 5, 10]" :key="n" type="button" :disabled="readOnly" :aria-pressed="form.verify_timeout_sec === n * 60" @click="form.verify_timeout_sec = n * 60">{{ n }} 分钟</button>
+                </div>
+                <template v-if="form.verify_type === 'qa'">
+                  <input v-model="form.qa_question" maxlength="200" :disabled="readOnly" placeholder="自定义问题" />
+                  <div class="pills">
+                    <span v-for="(w, i) in form.qa_answers" :key="w">{{ w }} <button type="button" :disabled="readOnly" @click="form.qa_answers.splice(i, 1)">×</button></span>
+                  </div>
+                  <div class="row" v-if="!readOnly">
+                    <input v-model="answerText" placeholder="可接受的答案" />
+                    <button type="button" @click="form.qa_answers = addWord(form.qa_answers, answerText); answerText = ''">添加</button>
+                  </div>
+                </template>
+                <label><input type="checkbox" v-model="form.admin_approval" :disabled="readOnly" /> 管理员一次放行</label>
+              </template>
+            </fieldset>
+            <fieldset v-else-if="verifyPane === 'penalty'">
+              <legend>超时处罚</legend>
+              <ModulePenalties :modules="['verify_failure']" :draft="penalties" :baseline="chatPenaltyBaseline" :form="form" :errors="penaltyFieldErrors" :disabled="readOnly" :bot-can-restrict="current.bot_can_restrict" />
+            </fieldset>
+            <fieldset v-else-if="verifyPane === 'games' && supergroup">
+              <legend>小游戏验证与复活</legend>
+              <label><input type="checkbox" v-model="form.revival_enabled" :disabled="readOnly || !current.can_set_new_member_restriction" /> 允许成员私聊 /revive 复活</label>
+              <small v-if="form.revival_enabled">每次失败最多 3 局，仅解除该次验证禁言。所有封禁、违禁词处罚和额外禁言均不可复活。</small>
+              <template v-if="form.revival_enabled || form.verify_type === 'arcade'">
+                <small v-if="form.verify_type === 'arcade'">入群验证从下方游戏池随机出题。分配方式用于失败后的复活。</small>
+                <p v-if="form.revival_enabled && current.revival_problem" class="hint">{{ current.revival_problem }}</p>
+                <p v-else-if="form.revival_enabled && (penalties.verify_failure.action || form.verify_fail_action) === 'kick'" class="hint">当前处置为踢出，成员可重新入群，无需复活。</p>
+                <p v-else-if="form.revival_enabled && penalties.verify_failure.action === 'ban'" class="hint">当前处置为封禁，解封请联系管理员。</p>
+                <div v-if="form.revival_enabled" class="choices" role="group" aria-label="分配方式">
+                  <button v-for="[mode, label] in [['fixed','固定'],['random','随机分配'],['choice','成员自选']]" :key="mode" type="button" :disabled="readOnly || !current.can_set_new_member_restriction" :aria-pressed="form.revival_mode === mode" @click="setGameMode(mode)">{{ label }}</button>
+                </div>
+                <div class="choices" role="group" aria-label="游戏池">
+                  <button v-for="(game, key) in games" :key="key" type="button" :disabled="readOnly || !current.can_set_new_member_restriction" :aria-pressed="form.revival_games.includes(key)" @click="toggleGame(key)">{{ game.name }}</button>
+                </div>
+                <small v-if="!form.revival_games.length">请至少选择一款游戏。</small>
+                <small v-else-if="form.revival_mode === 'random' && form.revival_games.length > 1">重试优先分配没玩过的游戏。</small>
+              </template>
+              <button v-if="form.revival_enabled || form.verify_type === 'arcade'" class="mini-rule-link" type="button" :aria-expanded="!!preview" @click="preview = preview ? '' : 'race'">{{ preview ? '收起游戏库' : '试玩游戏 · 不消耗次数' }}</button>
+              <template v-if="preview && (form.revival_enabled || form.verify_type === 'arcade')">
+                <div class="choices" role="group" aria-label="选择试玩游戏">
+                  <button v-for="(game, key) in games" :key="key" type="button" :aria-pressed="preview === key" @click="preview = key">{{ game.name }}</button>
+                </div>
+                <ArcadeGame :key="preview" :kind="preview" />
+              </template>
+            </fieldset>
+            <fieldset v-else-if="verifyPane === 'cleanup'">
+              <legend>消息清理</legend>
+              <small>输入 0 表示一直保留，最长可设 86400 秒。</small>
+              <ReminderDuration v-for="kind in verificationReminders" :key="kind" v-model="form.cleanup[kind]" :kind="kind" :disabled="readOnly" />
+            </fieldset>
+          </template>
 
-          <fieldset v-if="page === 'verify'">
-            <legend>进群后 · 资料与验证</legend>
-            <label><input type="checkbox" v-model="form.admin_approval" :disabled="readOnly" /> 管理员一次放行</label>
-            <CheckModes scene="verify" :draft="form" :disabled="readOnly" />
-            <JevStatus :status="current.jev" :model="form.jev_model" :enabled="joinAI">
-              进群时独立检查资料，简介缺失或模型不可用时跳过该项。
-            </JevStatus>
-            <button type="button" class="mini-rule-link" @click="go('rules')">管理违禁词规则　›</button>
-            <label><input type="checkbox" v-model="form.verify_enabled" :disabled="readOnly || (form.verify_type === 'turnstile' && !form.verify_enabled && !!turnstileProblem)" /> 入群后私聊验证</label>
-            <div class="choices verification-modes" role="group" aria-label="验证方式">
-              <button v-for="[mode, label] in [['math','算术题'],['image','图片'],['grid','网格'],['qa','问答'],['arcade','小游戏'],['turnstile','Cloudflare Turnstile']]" :key="mode" type="button" :disabled="readOnly || (mode === 'turnstile' && current.chat.type !== 'supergroup')" :aria-pressed="form.verify_type === mode" @click="selectVerification(mode)">{{ label }}</button>
-            </div>
-            <p v-if="current.chat.type !== 'supergroup'" class="hint">Turnstile 需要限制新成员发言，仅支持超级群。</p>
-            <template v-else-if="form.verify_type === 'turnstile'">
-              <p v-if="turnstile.hostname" class="hint">小组件需允许域名 {{ turnstile.hostname }}</p>
-              <label>Site Key
-                <input v-model.trim="form.turnstile_site_key" :disabled="!canSetKeys" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="本群小组件的公开密钥" />
-              </label>
-              <label>Secret · {{ hasSecret ? '已加密保存' : '待配置' }}
-                <input type="password" v-model="secret" :disabled="!canSetKeys || !turnstile.master_ready" autocomplete="new-password" :placeholder="hasSecret ? '留空保留原密钥' : '输入对应的 Secret'" />
-              </label>
-              <small v-if="!canSetKeys">需要限制成员权限才能管理密钥。</small>
-              <small v-if="current.settings.turnstile_site_key && form.turnstile_site_key !== current.settings.turnstile_site_key">更换 Site Key 会清除旧 Secret，请一并填写新密钥。</small>
-              <p v-if="turnstileProblem" class="hint" role="status">
-                {{ turnstileProblem }}。
-                <template v-if="current.settings.verify_type === 'turnstile' && current.settings.verify_enabled && turnstile.problem">验证策略已开启，故障期间暂停计时。修复后自动复查。</template>
-                <template v-else>请补齐配置后再启用。</template>
-              </p>
-              <p v-else class="hint" role="status">{{ secret.trim() ? '保存后生效，密钥仅供服务端使用。' : '密钥已配置，验证结果以 Cloudflare 返回为准。' }}</p>
-            </template>
-            <label>验证时长（秒）
-              <input type="number" min="1" max="900" required v-model.number="form.verify_timeout_sec" :disabled="readOnly" />
-            </label>
-            <div class="choices" role="group" aria-label="常用时长">
-              <button v-for="n in [1, 5, 10]" :key="n" type="button" :disabled="readOnly" :aria-pressed="form.verify_timeout_sec === n * 60" @click="form.verify_timeout_sec = n * 60">{{ n }} 分钟</button>
-            </div>
-            <template v-if="form.verify_type === 'qa'">
-              <input v-model="form.qa_question" maxlength="200" :disabled="readOnly" placeholder="自定义问题" />
-            <div class="pills">
-              <span v-for="(w, i) in form.qa_answers" :key="w">{{ w }} <button type="button" :disabled="readOnly" @click="form.qa_answers.splice(i, 1)">×</button></span>
-            </div>
-            <div class="row" v-if="!readOnly">
-              <input v-model="answerText" placeholder="可接受的答案" />
-              <button type="button" @click="form.qa_answers = addWord(form.qa_answers, answerText); answerText = ''">添加</button>
-            </div>
-            </template>
-            <ModulePenalties :modules="['verify_failure']" :draft="penalties" :baseline="chatPenaltyBaseline" :form="form" :errors="penaltyFieldErrors" :disabled="readOnly" :bot-can-restrict="current.bot_can_restrict" />
-          </fieldset>
-
-          <fieldset v-if="page === 'verify' && current.chat.type === 'supergroup'">
-            <legend>小游戏验证与复活</legend>
-            <label><input type="checkbox" v-model="form.revival_enabled" :disabled="readOnly || !current.can_set_new_member_restriction" /> 允许成员私聊 /revive 复活</label>
-            <small>每次失败最多 3 局，仅解除该次验证禁言。所有封禁、违禁词处罚和额外禁言均不可复活。</small>
-            <template v-if="form.revival_enabled || form.verify_type === 'arcade'">
-              <small v-if="form.verify_type === 'arcade'">入群验证从下方游戏池随机出题。分配方式用于失败后的复活。</small>
-              <p v-if="current.revival_problem" class="hint">{{ current.revival_problem }}</p>
-              <p v-else-if="!form.verify_enabled" class="hint">入群验证已关闭，暂无新复活资格。</p>
-              <p v-else-if="(penalties.verify_failure.action || form.verify_fail_action) === 'kick'" class="hint">当前处置为踢出，成员可重新入群，无需复活。</p>
-              <p v-else-if="penalties.verify_failure.action === 'ban'" class="hint">当前处置为封禁，解封请联系管理员。</p>
-              <div class="choices" role="group" aria-label="分配方式">
-                <button v-for="[mode, label] in [['fixed','固定'],['random','随机分配'],['choice','成员自选']]" :key="mode" type="button" :disabled="readOnly || !current.can_set_new_member_restriction" :aria-pressed="form.revival_mode === mode" @click="setGameMode(mode)">{{ label }}</button>
-              </div>
-              <div class="choices" role="group" aria-label="参与复活的游戏">
-                <button v-for="(game, key) in games" :key="key" type="button" :disabled="readOnly || !current.can_set_new_member_restriction" :aria-pressed="form.revival_games.includes(key)" @click="toggleGame(key)">{{ game.name }}</button>
-              </div>
-              <small v-if="!form.revival_games.length">请至少选择一款游戏。</small>
-              <small v-else-if="form.revival_mode === 'random' && form.revival_games.length > 1">重试优先分配没玩过的游戏。</small>
-            </template>
-            <button class="mini-rule-link" type="button" :aria-expanded="!!preview" @click="preview = preview ? '' : 'race'">{{ preview ? '收起游戏库' : '试玩游戏 · 不消耗次数' }}</button>
-            <template v-if="preview">
-              <div class="choices" role="group" aria-label="选择试玩游戏">
-                <button v-for="(game, key) in games" :key="key" type="button" :aria-pressed="preview === key" @click="preview = key">{{ game.name }}</button>
-              </div>
-              <ArcadeGame :key="preview" :kind="preview" />
-            </template>
-          </fieldset>
-
-          <fieldset v-if="page === 'welcome'">
-            <legend>进群欢迎</legend>
-            <label><input type="checkbox" v-model="form.welcome_enabled" :disabled="readOnly" /> 开启进群欢迎</label>
-            <textarea aria-label="欢迎内容" maxlength="1000" v-model="form.welcome_text" :disabled="readOnly" rows="4"></textarea>
-            <div v-if="form.welcome_text" class="greeting-preview"><small>消息预览</small><p>{{ form.welcome_text }}</p></div>
-          </fieldset>
+          <WelcomeEditor v-if="page === 'welcome'" :draft="form" :title="current.chat.title || ''"
+            :default-text="current.default_welcome_text" :disabled="readOnly" />
 
           <fieldset v-if="page === 'new'" :disabled="readOnly || !current.can_set_new_member_restriction">
             <legend>新成员限制</legend>
@@ -769,7 +813,7 @@ function goList() {
             <p v-else class="hint">从入群开始计时，验证通过后保留剩余禁言时间。修改只影响以后入群的成员。</p>
           </fieldset>
 
-          <fieldset v-if="page === 'spam'">
+          <fieldset v-if="page === 'spam' && aiAvailable">
             <legend>AI 广告识别</legend>
             <label v-if="isChannel"><input type="checkbox" v-model="form.ad_enabled" :disabled="readOnly" /> 识别频道广告</label>
             <template v-else>
@@ -780,22 +824,17 @@ function goList() {
               <p v-if="adMode === 'custom'" class="hint">单独处罚按广告规则执行，反垃圾白名单仅适用于常规过滤。</p>
               <ModulePenalties v-if="form.ad_enabled" :modules="['ad']" :draft="penalties" :baseline="chatPenaltyBaseline" :form="form" :errors="penaltyFieldErrors" :disabled="readOnly" :bot-can-restrict="current.bot_can_restrict" />
             </template>
-            <p v-if="(form.ad_enabled || form.anti_spam.filters.ai) && !current.jev.configured" class="hint">平台尚未配置 AI 审核，直接过滤规则可正常使用。</p>
           </fieldset>
           <AntiSpam v-if="page === 'spam' && !isChannel" :draft="form.anti_spam" :disabled="readOnly" />
 
           <fieldset v-if="page === 'rules' && !isChannel">
             <legend>违禁词规则</legend>
-            <details><summary>AI 审核设置</summary>
-            <label>本群模型<input v-model.trim="form.jev_model" maxlength="128" placeholder="使用平台默认模型" :disabled="readOnly" /></label>
-            <JevStatus :status="current.jev" :model="form.jev_model" :enabled="speechAI || requestAI || joinAI" />
-            </details>
-            <CheckRules :rules="form.moderation_rules" :settings="form" :screening="joinScreening" :disabled="readOnly" />
+            <CheckRules :rules="form.moderation_rules" :settings="form" :screening="joinScreening" :disabled="readOnly" :ai-available="aiAvailable" />
             <p class="hint">发言与进群共用以下资料处罚。申请审核仅拒绝明确违规的本次申请。</p>
             <ModulePenalties :modules="['nickname', 'bio']" :draft="penalties" :baseline="chatPenaltyBaseline" :form="form" :errors="penaltyFieldErrors" :disabled="readOnly" :bot-can-restrict="current.bot_can_restrict" />
           </fieldset>
 
-          <fieldset v-if="page === 'rules'">
+          <fieldset v-if="page === 'rules' && aiAvailable">
             <legend>消息词表</legend>
             <label><input type="checkbox" v-model="form.keyword_enabled" :disabled="readOnly" /> 启用关键词检查</label>
             <div class="pills">
@@ -805,7 +844,7 @@ function goList() {
               <input v-model="keywordText" placeholder="添加一个关键词" />
               <button type="button" @click="form.keywords = addWord(form.keywords, keywordText); keywordText = ''">添加</button>
             </div>
-            <ModulePenalties v-if="!isChannel" :modules="['keyword']" :draft="penalties" :baseline="chatPenaltyBaseline" :form="form" :errors="penaltyFieldErrors" :disabled="readOnly" :bot-can-restrict="current.bot_can_restrict" />
+            <ModulePenalties v-if="!isChannel && form.keyword_enabled" :modules="['keyword']" :draft="penalties" :baseline="chatPenaltyBaseline" :form="form" :errors="penaltyFieldErrors" :disabled="readOnly" :bot-can-restrict="current.bot_can_restrict" />
           </fieldset>
 
           <fieldset v-if="page === 'speech'">
@@ -813,10 +852,7 @@ function goList() {
             <label><input type="checkbox" v-model="form.message_check_enabled" :disabled="readOnly" /> 启用发言检查</label>
             <label><input type="checkbox" v-model="form.require_avatar" :disabled="readOnly" /> 必须设置头像</label>
             <label><input type="checkbox" v-model="form.require_username" :disabled="readOnly" /> 必须设置 Telegram 用户名</label>
-            <CheckModes scene="speech" :draft="form.speech_checks" :disabled="readOnly" />
-            <JevStatus :status="current.jev" :model="form.jev_model" :enabled="speechAI">
-              {{ form.message_check_enabled ? '首条直接命中优先。选择「直接＋JEV」时，未命中再交给模型。简介缺失或模型不可用时跳过该项。' : '发言检查已暂停，保留本页选择。' }}
-            </JevStatus>
+            <CheckModes v-if="form.message_check_enabled" scene="speech" :draft="form.speech_checks" :disabled="readOnly" :ai-available="aiAvailable" />
             <button type="button" class="mini-rule-link" @click="go('rules')">管理违禁词规则　›</button>
             <label>必须订阅的频道 ID（0 关闭）
               <input type="number" step="1" max="0" required v-model.number="form.speech_checks.require_channel" :disabled="readOnly" />
@@ -886,7 +922,7 @@ function goList() {
             <p v-if="error" class="error" role="alert">{{ error }}</p>
             <p v-else-if="notice && !dirty" class="notice" role="status">{{ notice }}</p>
             <small v-else>{{ readOnly ? '仅可查看' : dirty ? '有未保存的修改' : '已同步群设置' }}</small>
-            <button v-if="dirty && !readOnly" type="button" :disabled="chatSaving" @click="discard">撤销</button>
+            <button v-if="dirty && !readOnly" type="button" :disabled="chatSaving" @click="discard">{{ page === 'welcome' ? '取消' : '撤销' }}</button>
             <button v-if="!readOnly" class="btn-primary" type="submit" :disabled="chatConflict || chatSaving || chatLoading || !dirty">{{ chatSaving ? '保存中…' : '保存设置' }}</button>
           </div>
         </form>

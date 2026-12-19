@@ -64,7 +64,7 @@ func (s *Service) cbPenalty(ctx context.Context, q *tg.CallbackQuery, privateID 
 		return bad("聊天无效")
 	}
 	kind := f[1]
-	if !model.ValidPenaltyKind(kind) {
+	if !model.ValidPenaltyKind(kind) || (kind == model.PenaltyAd || kind == model.PenaltyKeyword) && !s.aiAvailable() {
 		return bad("按钮无效")
 	}
 	if err := s.policyTarget(q, privateID, mid, chatID); err != nil {
@@ -116,7 +116,7 @@ func (s *Service) cbJoinRequest(ctx context.Context, q *tg.CallbackQuery, privat
 		enabled := f[2] == "1"
 		patch.Enabled = &enabled
 	} else {
-		if !validCheckMode(f[2]) {
+		if !validCheckMode(f[2]) || f[2] == checkJEV && !s.aiAvailable() {
 			return bad("检查方式无效")
 		}
 		enabled, directOnly := f[2] != checkOff, f[2] == checkDirect

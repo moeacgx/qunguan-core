@@ -392,8 +392,8 @@ func TestRuleAllowAndDisabledFallback(t *testing.T) {
 			}
 			w.settings(pwG1, func(st *model.Settings) { st.ModerationRules[0].Disabled = true })
 			check()
-			if w.jevCount() != 1 || w.jreqs[0].Model != "group-one" || w.writes() != 0 {
-				t.Fatal("停用规则后应由本群模型判断一次")
+			if w.jevCount() != 1 || w.jreqs[0].Model != "m" || w.writes() != 0 {
+				t.Fatal("停用规则后应由平台模型判断一次，忽略历史群模型设置")
 			}
 		})
 	}

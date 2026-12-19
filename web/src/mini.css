@@ -89,8 +89,8 @@ body { margin: 0; background: #edf1f7; color: #142232; font: 14px/1.55 Inter, 'M
 .mini-detail .hint,.mini-detail details,.mini-detail .row { margin: 9px 0; }
 .mini-detail summary { color: var(--blue); cursor: pointer; }
 .mini-root .choices { margin: 10px 0; gap: 6px; }
-.mini-root .verification-modes { flex-wrap: wrap; }
-.mini-root .verification-modes button:last-child { flex-basis: 100%; }
+.mini-root .verification-modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.mini-root .verification-modes button { min-height: 42px; }
 .mini-root .choices button { flex: 1; font-size: 13px; padding: 8px 4px; min-width: 0; background: var(--surface); color: inherit; border: 1px solid transparent; }
 .mini-root .choices button[aria-pressed=true] { background: #e7f2ff; border-color: #318fff; color: #1263bc; }
 .mini-root .mini-rule-link { width: 100%; margin: 8px 0; }
@@ -100,6 +100,7 @@ body { margin: 0; background: #edf1f7; color: #142232; font: 14px/1.55 Inter, 'M
 .mini-detail .pills button { min-height: 28px; padding: 2px 8px; }
 .mini-detail .filters { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 7px; margin: 10px 0; }
 .mini-detail .filters label { margin: 0; font-size: 13px; }
+.mini-content:has(.mini-save) { scroll-padding-bottom: calc(80px + env(safe-area-inset-bottom)); }
 .mini-save { position: sticky; bottom: 0; z-index: 2; margin: 12px 0 0; padding: 10px 12px; border-radius: 13px; background: white; border: 1px solid var(--line); box-shadow: 0 3px 14px #203a5210; }
 .mini-save > :first-child { flex: 1; min-width: 0; }
 .mini-save button { white-space: nowrap; }

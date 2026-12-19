@@ -111,11 +111,11 @@ func (s *Service) deleteDueMessages(ctx context.Context) {
 	}
 }
 
-func renderSpeech(head, id string, st model.Settings, back tg.InlineButton) (string, *tg.InlineKeyboard) {
+func renderSpeech(head, id string, st model.Settings, back tg.InlineButton, available bool) (string, *tg.InlineKeyboard) {
 	checks := st.SpeechChecks
 	suffix := ":" + speechFingerprint(checks)
 	prefix := "sc:" + id + ":"
-	body := menuBody(head, "先查直接规则，选「直接＋AI」后再由模型复核。", st.MessageCheckEnabled)
+	body := menuBody(head, "按本群规则检查消息和成员资料。", st.MessageCheckEnabled)
 	var active []string
 	for _, item := range []struct {
 		enabled bool
@@ -142,9 +142,9 @@ func renderSpeech(head, id string, st model.Settings, back tg.InlineButton) (str
 		body += "\n<b>须订阅频道：</b>" + itoa(checks.RequireChannel)
 	}
 	return body, keyboard(statusRow(id, "speech", st.MessageCheckEnabled),
-		modeRow(id, "消息", messageMode(st), prefix+"message:", suffix),
-		modeRow(id, "昵称", profileMode(checks.CheckNickname, checks.NicknameDirectOnly), prefix+"nick:", suffix),
-		modeRow(id, "个人简介", profileMode(checks.CheckBio, checks.BioDirectOnly), prefix+"bio:", suffix),
+		modeRow(id, "消息", messageMode(st), prefix+"message:", suffix, available),
+		modeRow(id, "昵称", profileMode(checks.CheckNickname, checks.NicknameDirectOnly), prefix+"nick:", suffix, available),
+		modeRow(id, "个人简介", profileMode(checks.CheckBio, checks.BioDirectOnly), prefix+"bio:", suffix, available),
 		toggleRow(id, "必须有头像", "avatar", st.RequireAvatar),
 		toggleRow(id, "必须有用户名", "username", st.RequireUsername),
 		row(btn(mark(checks.RequireChannel != 0, "📢 订阅频道"), prefix+"channel:input"+suffix), rulesButton(id, "speech")),
@@ -172,7 +172,7 @@ func (s *Service) cbSpeechChecks(ctx context.Context, q *tg.CallbackQuery, priva
 	next := expected
 	switch p[1] {
 	case "message", "nick", "bio":
-		if !validCheckMode(p[2]) {
+		if !validCheckMode(p[2]) || p[2] == checkJEV && !s.aiAvailable() {
 			return bad("检查方式无效")
 		}
 		switch p[1] {

@@ -272,6 +272,6 @@ func (s *Service) sendWelcome(ctx context.Context, chat model.Chat, user tg.User
 	if !st.WelcomeEnabled || trim(st.WelcomeText) == "" || chat.IsChannel() {
 		return
 	}
-	text := "欢迎 " + mention(user) + "。\n" + esc(st.WelcomeText)
+	text := renderWelcome(st.WelcomeText, chat.Title, user)
 	s.notice(ctx, chat.ID, "welcome", text)
 }

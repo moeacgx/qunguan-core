@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
 import WorkspaceIcon from "./WorkspaceIcon.vue";
+import { verificationSummary } from "./verification.js";
 
 const props = defineProps({
   view: { type: Object, required: true },
@@ -35,31 +36,38 @@ const role = computed(() => {
   return "管理员";
 });
 const accessLabels = { all: "所有管理员", creator: "仅群主", promote: "可添加管理员的成员", restrict: "可封禁成员的管理员" };
-const methods = { arcade: "小游戏", math: "算术题", grid: "网格验证", image: "图片验证", qa: "自定义问答", turnstile: "Cloudflare Turnstile" };
+const verifyPane = defineModel("verifyPane", { type: String, default: "" });
+function backToSummary() {
+  verifyPane.value = "";
+  nextTick(() => {
+    content.value?.scrollTo(0, 0);
+    content.value?.focus({ preventScroll: true });
+  });
+}
 const catalog = computed(() => {
   const f = props.form;
   const request = props.screening;
   const group = !channel.value;
+  const available = props.view.jev?.configured === true;
   const supergroup = chat.value.type === "supergroup";
   const rules = f.moderation_rules;
   const enabled = rules.filter(rule => !rule.disabled).length;
   const checks = f.speech_checks;
   const spamCount = Object.entries(f.anti_spam.filters).filter(([key, on]) => key !== "ai" && on).length;
-  const ad = f.ad_enabled || f.anti_spam.filters.ai;
+  const ad = available && (f.ad_enabled || f.anti_spam.filters.ai);
   const verify = f.verify_enabled || f.nickname_enabled || f.bio_enabled || (supergroup && request.enabled);
   const items = [];
   function add(id, name, category, icon, color, active, description, summary) {
     items.push({ id, name, category, icon, color, active, description, summary });
   }
   if (group) {
-    const duration = f.verify_timeout_sec % 60 === 0 ? f.verify_timeout_sec / 60 + " 分钟" : f.verify_timeout_sec + " 秒";
     const admission = [];
     if (supergroup && request.enabled) admission.push("申请审核");
     if (f.nickname_enabled || f.bio_enabled) admission.push("资料检查");
     if (f.verify_type === "turnstile" && (!supergroup || props.view.settings.turnstile_status?.problem)) {
       admission.push(f.verify_enabled ? "Turnstile 已开启 · 暂停计时" : "Turnstile 待配置");
-    } else if (f.verify_enabled) admission.push((methods[f.verify_type] || "答题") + " · " + duration);
-    if (supergroup && f.revival_enabled) admission.push(props.view.revival_problem || "小游戏复活");
+    } else if (f.verify_enabled) admission.push(verificationSummary(f));
+    if (supergroup && f.verify_enabled && f.revival_enabled) admission.push(props.view.revival_problem || "小游戏复活");
     add("verify", "进群验证", "新成员", "defaults", "#39a773", verify, supergroup ? "管理入群申请、资料检查、私聊验证与小游戏复活" : "管理资料检查与私聊验证", admission.join("、") || "新成员可直接进群");
     add("welcome", "进群欢迎", "新成员", "welcome", "#348af3", f.welcome_enabled, "新成员加入时发送欢迎消息", f.welcome_text || "编辑欢迎内容");
     if (supergroup) {
@@ -67,8 +75,13 @@ const catalog = computed(() => {
       add("new", "新成员限制", "新成员", "clock", "#9165ea", limit.enabled, "设置入群后的禁言时长", limit.enabled ? (limit.minutes ? "禁言 " + limit.minutes + " 分钟" : "永久禁言") : "入群后不额外禁言");
     }
   }
-  add("spam", "反垃圾", "消息管理", "filter", "#438cf3", group ? ad || spamCount > 0 : f.ad_enabled, group ? "过滤垃圾消息、广告和异常转发" : "识别频道消息中的广告", group ? "已启用 " + spamCount + " 项过滤 · AI 广告" + (ad ? "开" : "关") : (f.ad_enabled ? "已启用 AI 广告识别" : "广告识别已关闭"));
-  add("rules", group ? "违禁词规则" : "关键词", "消息管理", "ban", "#ea6473", (group && enabled > 0) || f.keyword_enabled, group ? "设置关键词、网址和 AI 提示词的适用范围" : "管理频道消息词表", group ? "已启用 " + enabled + " / " + rules.length + " 条规则" : f.keywords.length + " 个关键词");
+  if (group || available) {
+    const filters = "已启用 " + spamCount + " 项过滤" + (available && ad ? " · AI 广告开启" : "");
+    add("spam", "反垃圾", "消息管理", "filter", "#438cf3", group ? ad || spamCount > 0 : f.ad_enabled,
+      group ? "过滤垃圾消息和异常转发" : "识别频道消息中的广告", group ? filters : (f.ad_enabled ? "广告识别已开启" : "广告识别已关闭"));
+    add("rules", group ? "违禁词规则" : "关键词", "消息管理", "ban", "#ea6473", (group && enabled > 0) || (available && f.keyword_enabled),
+      group ? "设置关键词和网址的适用范围" : "管理频道消息词表", group ? "已启用 " + enabled + " / " + rules.length + " 条规则" : f.keywords.length + " 个关键词");
+  }
   if (group) {
     const fields = [[checks.message_mode !== "off", "消息"], [f.require_avatar, "头像"], [f.require_username, "用户名"], [checks.check_nickname, "昵称"], [checks.check_bio, "简介"], [checks.require_channel, "频道订阅"]];
     const selected = fields.filter(([on]) => on).map(([,name]) => name);
@@ -111,6 +124,7 @@ function go(next) {
   if (props.busy || pending.value) return;
   drawer.value = false;
   if (next === page.value) {
+    if (next === "verify" && verifyPane.value) backToSummary();
     search.value = "";
     return;
   }
@@ -145,6 +159,7 @@ function discardAndLeave() {
 function back() {
   if (pending.value) pending.value = "";
   else if (drawer.value) toggleMenu();
+  else if (page.value === "verify" && verifyPane.value) backToSummary();
   else go(page.value === "overview" ? "switch" : "overview");
 }
 onMounted(() => {
@@ -205,7 +220,11 @@ onUnmounted(() => narrow.removeEventListener("change", updateWidth));
           </div>
         </template>
         <div v-else class="mini-detail">
-          <div class="mini-tools"><h1>{{ currentPage.name }}</h1><button class="mini-back" :disabled="busy" @click="go('overview')">‹ 返回{{ overviewTitle }}</button></div>
+          <div class="mini-tools">
+            <h1>{{ currentPage.name }}</h1>
+            <button v-if="page === 'verify' && verifyPane" class="mini-back" :disabled="busy" @click="backToSummary">‹ 返回摘要</button>
+            <button v-else class="mini-back" :disabled="busy" @click="go('overview')">‹ 返回{{ overviewTitle }}</button>
+          </div>
           <slot :page="page" :go="go" />
         </div>
       </div>

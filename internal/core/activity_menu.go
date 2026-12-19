@@ -450,36 +450,7 @@ func (a activityMenu) prompt(ctx context.Context, d activityDraft) error {
 	} else {
 		kb.InlineKeyboard = append(kb.InlineKeyboard, row(cancel))
 	}
-	raw, err := json.Marshal(d)
-	if err != nil {
-		return err
-	}
-	prior, ok := a.service.store.Panel(a.user)
-	if !ok || prior.SelectedChat != a.id || (a.mid != 0 && a.mid != prior.MessageID) {
-		return errActivityChanged
-	}
-	page := a.service.prepareMenu(ctx, a.user, a.id, kb)
-	if a.mid == 0 {
-		msg, sendErr := a.service.tg.SendMessage(ctx, a.user, text, kb)
-		if sendErr != nil || msg.MessageID <= 0 {
-			return bad("发送输入提示失败，请重试")
-		}
-		a.mid = msg.MessageID
-	} else {
-		if _, editErr := a.service.tg.EditMessageText(ctx, a.user, a.mid, text, kb); editErr != nil && !tg.IsMessageNotModified(editErr) {
-			return bad("面板已过期，请重新打开")
-		}
-	}
-	a.service.publishMenu(a.user, a.mid, page)
-	return a.service.store.UpdatePanel(a.user, func(p *model.Panel) error {
-		if p.SelectedChat != a.id || p.MessageID != prior.MessageID || p.PrivateChatID != a.user || p.ToolExpected != prior.ToolExpected {
-			return errActivityChanged
-		}
-		p.MessageID = a.mid
-		p.ToolKind, p.ToolExpected, p.ToolChat, p.ToolPromptID = activityTool, string(raw), a.id, a.mid
-		p.ToolExpiresAt = time.Now().Add(10 * time.Minute)
-		return nil
-	})
+	return a.service.presentToolDraft(ctx, a.user, a.id, a.mid, activityTool, text, kb, d)
 }
 
 func previousStep(d activityDraft) string {
