@@ -17,6 +17,7 @@ type Access struct {
 }
 
 type ChatView struct {
+	AvatarURL                  string         `json:"avatar_url,omitempty"`
 	DefaultWelcomeText         string         `json:"default_welcome_text,omitempty"`
 	CanCleanDeleted            bool           `json:"can_clean_deleted"`
 	JEV                        JEVStatus      `json:"jev"`
@@ -190,6 +191,7 @@ func (s *Service) viewOf(acc Access) ChatView {
 	}
 	available := s.aiAvailable()
 	return ChatView{
+		AvatarURL:                  "/api/chats/" + itoa(acc.Chat.ID) + "/avatar",
 		DefaultWelcomeText:         model.DefaultWelcomeText,
 		CanCleanDeleted:            acc.Chat.IsGroup() && !acc.ReadOnly && acc.Member.Flags().CanRestrictMembers && controlAllowed(acc.Member, st.ControlAccess) && acc.Bot.IsManager() && acc.Bot.Flags().CanRestrictMembers,
 		JEV:                        JEVStatus{Configured: available},
