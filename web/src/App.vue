@@ -154,6 +154,7 @@ const form = reactive({
   cleanup: {},
   welcome_enabled: false,
   welcome_text: "",
+	welcome_buttons: [],
   verify_enabled: false,
   verify_result_disabled: false,
   verify_type: "math",
@@ -308,6 +309,7 @@ function fillForm(s) {
   form.cleanup = Object.fromEntries(Object.keys(reminderLabels).map(key => [key, reminderSeconds(s, key)]));
   form.welcome_enabled = !!s.welcome_enabled;
   form.welcome_text = s.welcome_text || "";
+	form.welcome_buttons = (s.welcome_buttons || []).map(button => ({ text: button.text || "", url: button.url || "" }));
   form.verify_enabled = !!s.verify_enabled;
   form.verify_result_disabled = !!s.verify_result_disabled;
   form.verify_type = s.verify_type || "math";
@@ -459,6 +461,7 @@ function settingsBody(page) {
     case "welcome":
       toggles("welcome_enabled");
       body.welcome_text = form.welcome_text;
+		body.welcome_buttons = form.welcome_buttons;
       break;
     case "new":
       change("new_member_restriction", form.new_member_restriction, original.new_member_restriction ?? { enabled: false, minutes: 1 });
@@ -512,6 +515,13 @@ async function save(page) {
     error.value = "欢迎消息最多 1000 个字符。";
     return;
   }
+	if (page === "welcome") {
+		const invalid = form.welcome_buttons.find(button => !button.text.trim() || !/^https:\/\/[^\s]+$/i.test(button.url.trim()));
+		if (invalid) {
+			error.value = "每个欢迎按钮都需要填写文字和 HTTPS 链接。";
+			return;
+		}
+	}
   if (page === "new" && !Number.isInteger(form.new_member_restriction.minutes)) {
     error.value = "禁言时长需填写整数分钟。";
     return;

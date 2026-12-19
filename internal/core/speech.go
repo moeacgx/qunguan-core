@@ -75,7 +75,11 @@ func (s *Service) extraSpeechMissing(ctx context.Context, m *tg.Message, checks 
 }
 
 func (s *Service) sendModerationNotice(ctx context.Context, chatID int64, text string, deleteSec int) bool {
-	msg, err := s.tg.SendMessage(ctx, chatID, text, nil)
+	return s.sendModerationNoticeWithKeyboard(ctx, chatID, text, deleteSec, nil)
+}
+
+func (s *Service) sendModerationNoticeWithKeyboard(ctx context.Context, chatID int64, text string, deleteSec int, kb *tg.InlineKeyboard) bool {
+	msg, err := s.tg.SendMessage(ctx, chatID, text, kb)
 	if err != nil {
 		s.modlog(chatID, 0, "notice", "send_failed", "管理提示发送失败")
 		return false

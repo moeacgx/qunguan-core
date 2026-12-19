@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -77,14 +78,17 @@ func renderWelcome(template, title string, user tg.User) string {
 }
 
 type welcomeDraft struct {
-	Text    string
-	Version time.Time
-	Append  bool
+	Text        string
+	Buttons     []model.WelcomeButton
+	Version     time.Time
+	Append      bool
+	ButtonInput bool
+	ButtonIndex int
 }
 
 func readWelcomeDraft(panel model.Panel, user, chat int64, mid int) (welcomeDraft, error) {
 	var draft welcomeDraft
-	if panel.ToolKind != welcomeTool || panel.PrivateChatID != user || panel.SelectedChat != chat || panel.ToolChat != chat ||
+	if (panel.ToolKind != welcomeTool && panel.ToolKind != "welcome-button") || panel.PrivateChatID != user || panel.SelectedChat != chat || panel.ToolChat != chat ||
 		panel.ToolPromptID != mid || panel.MessageID != mid || !time.Now().Before(panel.ToolExpiresAt) ||
 		json.Unmarshal([]byte(panel.ToolExpected), &draft) != nil {
 		return draft, bad("欢迎消息草稿已过期，请重新编辑。")
@@ -105,7 +109,11 @@ func (s *Service) showWelcomeDraft(ctx context.Context, user tg.User, chat model
 	var kb *tg.InlineKeyboard
 	if preview {
 		text = "<b>消息预览 · 以你为例</b>\n" + renderWelcome(draft.Text, chat.Title, user)
-		kb = keyboard(row(button("✏️ 继续编辑", "back")), row(save, cancel))
+		kb = welcomeMessageKeyboard(draft.Buttons)
+		if kb == nil {
+			kb = &tg.InlineKeyboard{}
+		}
+		kb.InlineKeyboard = append(kb.InlineKeyboard, row(button("✏️ 继续编辑", "back")), row(save, cancel))
 	} else {
 		text = "<b>编辑欢迎消息 · " + esc(chat.Title) + "</b>\n"
 		if draft.Append {
@@ -126,12 +134,43 @@ func (s *Service) showWelcomeDraft(ctx context.Context, user tg.User, chat model
 		if trim(draft.Text) != "" {
 			text += "\n\n<b>当前草稿</b>\n<code>" + esc(draft.Text) + "</code>"
 		}
+		if len(draft.Buttons) > 0 {
+			text += "\n\n<b>消息按钮</b>\n"
+			for i, item := range draft.Buttons {
+				text += strconv.Itoa(i+1) + ". " + esc(item.Text) + " · <code>" + esc(item.URL) + "</code>\n"
+			}
+		}
 		kb = keyboard(
 			row(button(mark(draft.Append, "追加文字"), "append"), button("👁 预览", "preview")),
+			row(button("➕ 添加按钮", "button-add")),
+		)
+		for i, item := range draft.Buttons {
+			kb.InlineKeyboard = append(kb.InlineKeyboard, row(button("✏️ "+item.Text, "button-edit:"+strconv.Itoa(i)), button("🗑 删除", "button-del:"+strconv.Itoa(i))))
+		}
+		kb.InlineKeyboard = append(kb.InlineKeyboard,
 			row(save, cancel),
 		)
 	}
 	return s.presentToolDraft(ctx, user.ID, chat.ID, mid, welcomeTool, text, kb, draft)
+}
+
+func welcomeMessageKeyboard(buttons []model.WelcomeButton) *tg.InlineKeyboard {
+	rows := make([][]tg.InlineButton, 0, (len(buttons)+1)/2)
+	for i := 0; i < len(buttons); i += 2 {
+		rowButtons := make([]tg.InlineButton, 0, 2)
+		for _, item := range buttons[i:min(i+2, len(buttons))] {
+			if validWelcomeButtonURL(item.URL) && strings.TrimSpace(item.Text) != "" {
+				rowButtons = append(rowButtons, tg.InlineButton{Text: item.Text, URL: item.URL})
+			}
+		}
+		if len(rowButtons) > 0 {
+			rows = append(rows, rowButtons)
+		}
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	return &tg.InlineKeyboard{InlineKeyboard: rows}
 }
 
 func (s *Service) welcomeCallback(ctx context.Context, q *tg.CallbackQuery, mid int, rest string) error {
@@ -156,7 +195,11 @@ func (s *Service) welcomeCallback(ctx context.Context, q *tg.CallbackQuery, mid 
 	}
 	if action == "edit" {
 		st := s.store.Settings(id)
-		return s.showWelcomeDraft(ctx, q.From, acc.Chat, mid, welcomeDraft{Text: st.WelcomeText, Version: st.UpdatedAt}, false)
+		return s.showWelcomeDraft(ctx, q.From, acc.Chat, mid, welcomeDraft{Text: st.WelcomeText, Buttons: st.WelcomeButtons, Version: st.UpdatedAt, ButtonIndex: -1}, false)
+	}
+	if action == "edit-buttons" {
+		st := s.store.Settings(id)
+		return s.showWelcomeDraft(ctx, q.From, acc.Chat, mid, welcomeDraft{Text: st.WelcomeText, Buttons: st.WelcomeButtons, Version: st.UpdatedAt, ButtonIndex: -1}, false)
 	}
 	panel, _ := s.store.Panel(user)
 	draft, err := readWelcomeDraft(panel, user, id, mid)
@@ -168,21 +211,45 @@ func (s *Service) welcomeCallback(ctx context.Context, q *tg.CallbackQuery, mid 
 		if trim(draft.Text) == "" {
 			return bad("请先发送欢迎消息。")
 		}
-		if _, err := s.PatchSettings(ctx, user, id, SettingsPatch{WelcomeText: &draft.Text, ExpectedUpdatedAt: &draft.Version}); err != nil {
+		if _, err := s.PatchSettings(ctx, user, id, SettingsPatch{WelcomeText: &draft.Text, WelcomeButtons: &draft.Buttons, ExpectedUpdatedAt: &draft.Version}); err != nil {
 			return err
 		}
 		s.clearToolInput(user)
 		return s.showScreen(ctx, user, user, mid, id, "welcome")
 	case "append":
 		draft.Append = !draft.Append
+	case "button-add":
+		draft.ButtonInput, draft.ButtonIndex = true, -1
+		raw, _ := json.Marshal(draft)
+		return s.promptToolInput(ctx, q.From.ID, q.From.ID, id, "welcome-button", string(raw))
+	case "button-cancel":
+		draft.ButtonInput, draft.ButtonIndex = false, -1
+		return s.showWelcomeDraft(ctx, q.From, acc.Chat, 0, draft, false)
 	case "preview", "back":
 	default:
-		return bad("按钮已过期，请直接在欢迎语中填写变量。")
+		kind, indexText, ok := strings.Cut(action, ":")
+		if !ok || (kind != "button-del" && kind != "button-edit") {
+			return bad("按钮已过期，请直接在欢迎语中填写变量。")
+		}
+		index, parseErr := strconv.Atoi(indexText)
+		if parseErr != nil || index < 0 || index >= len(draft.Buttons) {
+			return bad("按钮不存在，请重新打开欢迎设置")
+		}
+		if kind == "button-del" {
+			draft.Buttons = append(draft.Buttons[:index], draft.Buttons[index+1:]...)
+			return s.showWelcomeDraft(ctx, q.From, acc.Chat, mid, draft, false)
+		}
+		draft.ButtonInput, draft.ButtonIndex = true, index
+		raw, _ := json.Marshal(draft)
+		return s.promptToolInput(ctx, q.From.ID, q.From.ID, id, "welcome-button", string(raw))
 	}
 	return s.showWelcomeDraft(ctx, q.From, acc.Chat, mid, draft, action == "preview")
 }
 
 func (s *Service) welcomeInput(ctx context.Context, m *tg.Message, panel model.Panel) error {
+	if panel.ToolKind == "welcome-button" {
+		return s.welcomeButtonInput(ctx, m, panel)
+	}
 	draft, err := readWelcomeDraft(panel, m.From.ID, panel.SelectedChat, panel.MessageID)
 	if err != nil {
 		s.clearToolInput(m.From.ID)
@@ -200,6 +267,36 @@ func (s *Service) welcomeInput(ctx context.Context, m *tg.Message, panel model.P
 		draft.Append = false
 	} else {
 		draft.Text = m.Text
+	}
+	return s.showWelcomeDraft(ctx, *m.From, acc.Chat, 0, draft, false)
+}
+
+func (s *Service) welcomeButtonInput(ctx context.Context, m *tg.Message, panel model.Panel) error {
+	draft, err := readWelcomeDraft(panel, m.From.ID, panel.SelectedChat, panel.MessageID)
+	if err != nil {
+		return err
+	}
+	label, target, ok := strings.Cut(strings.TrimSpace(m.Text), "|")
+	if !ok {
+		return bad("格式应为：按钮文字 | https://example.com")
+	}
+	button := model.WelcomeButton{Text: strings.TrimSpace(label), URL: strings.TrimSpace(target)}
+	next := append([]model.WelcomeButton(nil), draft.Buttons...)
+	if draft.ButtonIndex < 0 {
+		next = append(next, button)
+	} else if draft.ButtonIndex >= len(next) {
+		return bad("按钮已变更，请重新打开欢迎设置")
+	} else {
+		next[draft.ButtonIndex] = button
+	}
+	draft.Buttons, err = normalizeWelcomeButtons(next)
+	if err != nil {
+		return err
+	}
+	draft.ButtonInput, draft.ButtonIndex = false, -1
+	acc, err := s.Access(ctx, m.From.ID, panel.SelectedChat, "settings")
+	if err != nil {
+		return err
 	}
 	return s.showWelcomeDraft(ctx, *m.From, acc.Chat, 0, draft, false)
 }

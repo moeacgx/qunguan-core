@@ -518,6 +518,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		ControlAccess                   *string                     `json:"control_access"`
 		ExpectedControlAccess           *string                     `json:"expected_control_access"`
 		WelcomeText                     *string                     `json:"welcome_text"`
+		WelcomeButtons                  *[]model.WelcomeButton      `json:"welcome_buttons"`
 		VerifyEnabled                   *bool                       `json:"verify_enabled"`
 		VerifyType                      *string                     `json:"verify_type"`
 		TurnstileSiteKey                json.RawMessage             `json:"turnstile_site_key"`
@@ -582,7 +583,8 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		StatisticsEnabled: body.StatisticsEnabled, ExpectedStatisticsEnabled: body.ExpectedStatisticsEnabled,
 		ControlAccess: body.ControlAccess, ExpectedControlAccess: body.ExpectedControlAccess,
 		WelcomeEnabled: body.WelcomeEnabled, WelcomeText: body.WelcomeText,
-		VerifyEnabled: body.VerifyEnabled, VerifyType: body.VerifyType,
+		WelcomeButtons: body.WelcomeButtons,
+		VerifyEnabled:  body.VerifyEnabled, VerifyType: body.VerifyType,
 		VerifyTimeoutSec: body.VerifyTimeoutSec, VerifyFailAction: body.VerifyFailAction,
 		QAQuestion: body.QAQuestion, QAAnswers: body.QAAnswers,
 		KeywordEnabled: body.KeywordEnabled, Keywords: body.Keywords,

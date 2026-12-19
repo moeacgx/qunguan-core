@@ -69,7 +69,7 @@ const catalog = computed(() => {
     } else if (f.verify_enabled) admission.push(verificationSummary(f));
     if (supergroup && f.verify_enabled && f.revival_enabled) admission.push(props.view.revival_problem || "小游戏复活");
     add("verify", "进群验证", "新成员", "defaults", "#39a773", verify, supergroup ? "管理入群申请、资料检查、私聊验证与小游戏复活" : "管理资料检查与私聊验证", admission.join("、") || "新成员可直接进群");
-    add("welcome", "进群欢迎", "新成员", "welcome", "#348af3", f.welcome_enabled, "新成员加入时发送欢迎消息", f.welcome_text || "编辑欢迎内容");
+    add("welcome", "进群欢迎", "新成员", "welcome", "#348af3", f.welcome_enabled, "新成员加入时发送欢迎消息", f.welcome_buttons?.length ? `消息按钮 ${f.welcome_buttons.length} 个` : (f.welcome_text || "编辑欢迎内容"));
     if (supergroup) {
       const limit = f.new_member_restriction;
       add("new", "新成员限制", "新成员", "clock", "#9165ea", limit.enabled, "设置入群后的禁言时长", limit.enabled ? (limit.minutes ? "禁言 " + limit.minutes + " 分钟" : "永久禁言") : "入群后不额外禁言");
