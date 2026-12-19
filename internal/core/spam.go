@@ -171,7 +171,7 @@ func (s *Service) checkSpamWithMember(ctx context.Context, m *tg.Message, edited
 		return false
 	}
 	if reason == "" && text != "" {
-		result, err := s.judgeContent(ctx, jev.Request{Kind: "ad", Text: text, ChatID: chat.ID, UserID: m.From.ID, Model: st.JEVModel})
+		result, err := s.judgeContent(ctx, jev.Request{Kind: "ad", Text: text, ChatID: chat.ID, UserID: m.From.ID})
 		if err != nil {
 			s.modlog(chat.ID, m.From.ID, "spam", "skipped_unavailable", judgmentError(err))
 			return false
