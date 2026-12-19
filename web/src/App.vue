@@ -34,38 +34,10 @@ const ArcadeGame = defineAsyncComponent(() => import("./ArcadeGame.vue"));
 const preview = ref("");
 const verifyPane = ref("");
 watch(verifyPane, () => { preview.value = ""; });
-const secret = ref("");
-const turnstile = computed(() => current.value?.settings.turnstile_status || {});
-const canSetKeys = computed(() => !readOnly.value && current.value?.can_set_turnstile);
-const hasSecret = computed(() => turnstile.value.secret_set && form.turnstile_site_key === current.value?.settings.turnstile_site_key);
-const turnstileProblem = computed(() => {
-  if (current.value?.chat.type !== "supergroup") return "Turnstile 需要限制新成员发言，仅支持超级群。";
-  const saved = current.value.settings;
-  if (saved.turnstile_site_key === form.turnstile_site_key && !secret.value.trim() && turnstile.value.problem) {
-    return turnstile.value.problem;
-  }
-  const missing = [];
-  if (!turnstile.value.hostname) missing.push("小程序 HTTPS 域名");
-  if (!turnstile.value.master_ready) missing.push("服务端主密钥");
-  if (!form.turnstile_site_key) missing.push("Site Key");
-  if (!hasSecret.value && !secret.value.trim()) missing.push("本群 Secret");
-  if (missing.length) return `缺少${missing.join("、")}`;
-  return "";
-});
 watch(() => current.value?.chat.id, () => {
   verifyPane.value = "";
-  secret.value = "";
   preview.value = "";
 });
-
-function selectVerification(mode) {
-  if (form.verify_type === mode) return;
-  form.verify_type = mode;
-  if (mode !== "turnstile") {
-    secret.value = "";
-    form.turnstile_site_key = current.value.settings.turnstile_site_key || "";
-  }
-}
 
 function setGameMode(mode) {
   form.revival_mode = mode;
@@ -124,7 +96,7 @@ const savedDraft = ref("");
 function snapshotDraft() {
   return JSON.stringify([form, penalties, joinScreening, nicknameWords.value, keywordText.value, answerText.value]);
 }
-const dirty = computed(() => !!current.value && (!!secret.value.trim() || savedDraft.value !== snapshotDraft()));
+const dirty = computed(() => !!current.value && savedDraft.value !== snapshotDraft());
 function clearFeedback() {
   error.value = "";
   notice.value = "";
@@ -205,6 +177,9 @@ const form = reactive({
 
 const aiAvailable = computed(() => current.value?.jev?.configured === true);
 const supergroup = computed(() => current.value?.chat.type === "supergroup");
+const turnstileAvailable = computed(() => supergroup.value && current.value?.settings.turnstile_available === true);
+const availableMethods = computed(() => Object.entries(verificationMethods).filter(([mode]) => mode !== "turnstile" || turnstileAvailable.value));
+const turnstileProblem = computed(() => turnstileAvailable.value ? "" : "人机验证暂不可用，可选择其他验证方式。");
 const verificationReminders = computed(() => {
   const keys = form.verify_enabled ? ["wrong", "result"] : [];
   if (supergroup.value && joinScreening.enabled) keys.push("approval");
@@ -309,9 +284,7 @@ function openTelegram() {
 }
 
 function fillForm(s) {
-  secret.value = "";
   preview.value = "";
-  form.turnstile_site_key = s.turnstile_site_key || "";
   form.revival_mode = s.revival_mode || "random";
   form.revival_games = [...(s.revival_games || Object.keys(games))];
   form.admin_approval = !!s.admin_approval;
@@ -452,15 +425,10 @@ function settingsBody(page) {
         body.revival_mode = form.revival_mode;
         body.revival_games = form.revival_games;
       }
-      if (form.verify_enabled && form.verify_type === "turnstile") {
-        if (form.turnstile_site_key !== (original.turnstile_site_key || "")) body.turnstile_site_key = form.turnstile_site_key;
-        if (secret.value.trim()) body.turnstile_secret = secret.value.trim();
-        const activating = !original.verify_enabled || original.verify_type !== "turnstile";
-        const changingKeys = Object.hasOwn(body, "turnstile_site_key") || !!body.turnstile_secret;
-        if ((activating || changingKeys) && turnstileProblem.value) {
-          verifyPane.value = "method";
-          throw new Error(`${turnstileProblem.value}，请补齐配置后再保存。`);
-        }
+      if (form.verify_enabled && form.verify_type === "turnstile" && !turnstileAvailable.value &&
+          (!original.verify_enabled || original.verify_type !== "turnstile")) {
+        verifyPane.value = "method";
+        throw new Error(turnstileProblem.value);
       }
       if (form.verify_type !== original.verify_type) body.verify_type = form.verify_type;
       if (validTimeout && form.verify_timeout_sec !== original.verify_timeout_sec) body.verify_timeout_sec = form.verify_timeout_sec;
@@ -723,25 +691,9 @@ function goList() {
               <label><input type="checkbox" v-model="form.verify_enabled" :disabled="readOnly" /> 入群后私聊验证</label>
               <template v-if="form.verify_enabled">
                 <div class="choices verification-modes" role="group" aria-label="验证方式">
-                  <button v-for="(label, mode) in verificationMethods" :key="mode" type="button" :disabled="readOnly || (mode === 'turnstile' && current.chat.type !== 'supergroup')" :aria-pressed="form.verify_type === mode" @click="selectVerification(mode)">{{ label }}</button>
+                  <button v-for="[mode, label] in availableMethods" :key="mode" type="button" :disabled="readOnly" :aria-pressed="form.verify_type === mode" @click="form.verify_type = mode">{{ label }}</button>
                 </div>
-                <template v-if="form.verify_type === 'turnstile'">
-                  <p v-if="turnstile.hostname" class="hint">小组件需允许域名 {{ turnstile.hostname }}</p>
-                  <label>Site Key
-                    <input v-model.trim="form.turnstile_site_key" :disabled="!canSetKeys" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="本群小组件的公开密钥" />
-                  </label>
-                  <label>Secret · {{ hasSecret ? '已加密保存' : '待配置' }}
-                    <input type="password" v-model="secret" :disabled="!canSetKeys || !turnstile.master_ready" autocomplete="new-password" :placeholder="hasSecret ? '留空保留原密钥' : '输入对应的 Secret'" />
-                  </label>
-                  <small v-if="!canSetKeys">需要限制成员权限才能管理密钥。</small>
-                  <small v-if="current.settings.turnstile_site_key && form.turnstile_site_key !== current.settings.turnstile_site_key">更换 Site Key 会清除旧 Secret，请一并填写新密钥。</small>
-                  <p v-if="turnstileProblem" class="hint" role="status">
-                    {{ turnstileProblem }}。
-                    <template v-if="current.settings.verify_type === 'turnstile' && current.settings.verify_enabled && turnstile.problem">验证策略已开启，故障期间暂停计时。修复后自动复查。</template>
-                    <template v-else>请补齐配置后再启用。</template>
-                  </p>
-                  <p v-else class="hint" role="status">{{ secret.trim() ? '保存后生效，密钥仅供服务端使用。' : '密钥已配置，验证结果以 Cloudflare 返回为准。' }}</p>
-                </template>
+                <p v-if="form.verify_type === 'turnstile' && turnstileProblem" class="hint" role="status">{{ turnstileProblem }}</p>
                 <label>验证时长（秒）
                   <input type="number" min="1" max="900" required v-model.number="form.verify_timeout_sec" :disabled="readOnly" />
                 </label>

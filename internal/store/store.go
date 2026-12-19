@@ -27,6 +27,7 @@ type State struct {
 	Chats            map[int64]*model.Chat            `json:"chats"`
 	Admins           map[string]*model.Admin          `json:"admins"`
 	Settings         map[int64]*model.Settings        `json:"settings"`
+	TurnstileConfig  model.TurnstileConfig            `json:"turnstile_config,omitzero"`
 	TurnstileSecrets map[int64]string                 `json:"turnstile_secrets,omitempty"`
 	Sessions         map[string]*model.WebSession     `json:"sessions"`
 	Verify           map[string]*model.Verification   `json:"verify"`
@@ -418,26 +419,7 @@ func (s *Store) updateSettingsLocked(chatID int64, fn func(*model.Settings) erro
 	cur.UpdatedAt = time.Now().UTC()
 	next := cloneSettings(cur)
 	s.st.Settings[chatID] = &next
-	// 公开设置的 JSON 永远不包含密文。密文和站点配置在同一次持久化中提交。
-	previousSecret, hadSecret := s.st.TurnstileSecrets[chatID]
-	var previousChecks map[*model.Verification]time.Time
-	if previousSecret != next.TurnstileSealed || had && prev.TurnstileSiteKey != next.TurnstileSiteKey {
-		previousChecks = s.suspendTurnstileLocked(chatID, cur.UpdatedAt)
-	}
-	if next.TurnstileSealed != "" {
-		s.st.TurnstileSecrets[chatID] = next.TurnstileSealed
-	} else {
-		delete(s.st.TurnstileSecrets, chatID)
-	}
 	if err := s.persist(); err != nil {
-		for v, recheck := range previousChecks {
-			v.RecheckAt = recheck
-		}
-		if hadSecret {
-			s.st.TurnstileSecrets[chatID] = previousSecret
-		} else {
-			delete(s.st.TurnstileSecrets, chatID)
-		}
 		if had {
 			s.st.Settings[chatID] = prev
 		} else {
@@ -550,8 +532,7 @@ func (s *Store) DeleteSession(token string) error {
 func (s *Store) PutVerify(v model.Verification) error {
 	return s.Update(func(st *State) error {
 		cp := v
-		// 发送入群入口期间也可能收到同群其他成员的密钥拒绝响应。
-		if cfg := st.Settings[v.ChatID]; v.Status == "pending" && v.Type == "turnstile" && cfg != nil && cfg.TurnstileRejected {
+		if v.Status == "pending" && v.Type == "turnstile" && st.turnstileConfig(v.ChatID).Rejected {
 			cp.RecheckAt = time.Now().UTC()
 		}
 		st.Verify[v.ID] = &cp
@@ -616,7 +597,7 @@ func (s *Store) ClaimVerify(expected model.Verification, next string) (model.Ver
 	if expired != (next == "timeout") {
 		return model.Verification{}, false
 	}
-	if cfg := s.st.Settings[v.ChatID]; v.Type == "turnstile" && (cfg == nil || cfg.TurnstileRejected) {
+	if v.Type == "turnstile" && (s.st.Settings[v.ChatID] == nil || s.st.turnstileConfig(v.ChatID).Rejected) {
 		return model.Verification{}, false
 	}
 	v.Status = next

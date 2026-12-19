@@ -56,6 +56,8 @@ func New(svc *core.Service, local bool, owner int64) http.Handler {
 	mux.HandleFunc("GET /api/owner/jev-config", s.getJEVConfig)
 	mux.HandleFunc("POST /api/owner/jev-test", s.testJEVConnectivity)
 	mux.HandleFunc("PUT /api/owner/jev-config", s.putJEVConfig)
+	mux.HandleFunc("GET /api/owner/turnstile-config", s.platformTurnstile)
+	mux.HandleFunc("PUT /api/owner/turnstile-config", s.platformTurnstile)
 	mux.HandleFunc("GET /api/chats", s.chats)
 	mux.HandleFunc("GET /api/chats/{id}", s.chat)
 	mux.HandleFunc("PUT /api/chats/{id}/settings", s.putSettings)
@@ -492,8 +494,8 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		WelcomeText                     *string                     `json:"welcome_text"`
 		VerifyEnabled                   *bool                       `json:"verify_enabled"`
 		VerifyType                      *string                     `json:"verify_type"`
-		TurnstileSiteKey                *string                     `json:"turnstile_site_key"`
-		TurnstileSecret                 *string                     `json:"turnstile_secret"`
+		TurnstileSiteKey                json.RawMessage             `json:"turnstile_site_key"`
+		TurnstileSecret                 json.RawMessage             `json:"turnstile_secret"`
 		VerifyTimeoutSec                *int                        `json:"verify_timeout_sec"`
 		VerifyFailAction                *string                     `json:"verify_fail_action"`
 		QAQuestion                      *string                     `json:"qa_question"`
@@ -525,6 +527,10 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, coreBad("设置无法解析"))
 		return
 	}
+	if body.TurnstileSiteKey != nil || body.TurnstileSecret != nil {
+		writeErr(w, coreDenied("人机验证由平台统一管理，请重新打开小程序。"))
+		return
+	}
 	var restriction *model.NewMemberRestriction
 	if value := body.NewMemberRestriction; value != nil {
 		if value.Enabled == nil || value.Minutes == nil {
@@ -550,7 +556,6 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		ControlAccess: body.ControlAccess, ExpectedControlAccess: body.ExpectedControlAccess,
 		WelcomeEnabled: body.WelcomeEnabled, WelcomeText: body.WelcomeText,
 		VerifyEnabled: body.VerifyEnabled, VerifyType: body.VerifyType,
-		TurnstileSiteKey: body.TurnstileSiteKey, TurnstileSecret: body.TurnstileSecret,
 		VerifyTimeoutSec: body.VerifyTimeoutSec, VerifyFailAction: body.VerifyFailAction,
 		QAQuestion: body.QAQuestion, QAAnswers: body.QAAnswers,
 		KeywordEnabled: body.KeywordEnabled, Keywords: body.Keywords,

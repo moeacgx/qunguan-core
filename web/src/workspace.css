@@ -129,6 +129,12 @@
 .ow-callout p { margin-top: 3px; color: var(--ow-muted); font-size: 13px; }
 .ow-default-grid, .ow-system-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
 .ow-form-panel { display: grid; gap: 13px; padding: 17px; }
+.ow-turnstile { grid-column: 1 / -1; }
+.ow-turnstile .ow-section-heading > div { min-width: 0; overflow-wrap: anywhere; }
+.ow-turnstile .ow-badge { margin-left: auto; }
+@media (max-width: 600px) {
+  .ow-turnstile .ow-field-grid { grid-template-columns: minmax(0, 1fr); }
+}
 .ow-form-panel > .ow-button, .ow-field-group > .ow-button { justify-self: start; }
 .ow-section-heading { display: flex; align-items: flex-start; gap: 11px; }
 .ow-section-heading p { margin-top: 4px; color: var(--ow-muted); font-size: 13px; }

@@ -12,8 +12,8 @@ import (
 
 // 迁移后主密钥可能未就绪。轮询和超时任务启动前暂停旧挑战，恢复配置后给成员完整作答时间。
 func (s *Service) pauseUnavailableTurnstile() {
-	err := s.store.SuspendUnavailableTurnstile(func(st model.Settings) bool {
-		status, _ := s.turnstileConfig(st)
+	err := s.store.SuspendUnavailableTurnstile(func(cfg model.TurnstileConfig) bool {
+		status, _ := s.turnstileConfig(cfg)
 		return status.Problem != ""
 	})
 	if err != nil {
@@ -21,7 +21,7 @@ func (s *Service) pauseUnavailableTurnstile() {
 	}
 }
 
-func (s *Service) verificationProblem(v model.Verification, st model.Settings) string {
+func (s *Service) verificationProblem(v model.Verification) string {
 	if v.Status != "pending" {
 		return ""
 	}
@@ -31,9 +31,8 @@ func (s *Service) verificationProblem(v model.Verification, st model.Settings) s
 	if v.Type == "arcade" && s.verifyURL() == "" {
 		return "小游戏缺少 HTTPS 入口"
 	}
-	if v.Type == "turnstile" {
-		status, _ := s.turnstileConfig(st)
-		return status.Problem
+	if v.Type == "turnstile" && !s.turnstileAvailable(v.ChatID) {
+		return "人机验证暂不可用，恢复后将自动复查。"
 	}
 	return ""
 }
@@ -96,8 +95,7 @@ func (s *Service) processDueVerification(ctx context.Context, v model.Verificati
 		s.manualVerification(ctx, v, "原验证身份或限制来源已变化。")
 		return
 	}
-	st := s.store.Settings(v.ChatID)
-	if problem := s.verificationProblem(v, st); problem != "" {
+	if problem := s.verificationProblem(v); problem != "" {
 		s.pauseVerification(ctx, v, problem)
 		return
 	}
@@ -109,7 +107,7 @@ func (s *Service) processDueVerification(ctx context.Context, v model.Verificati
 		return
 	}
 	if v.Status == "pending" && !v.RecheckAt.IsZero() {
-		s.resumeChallenge(ctx, v, st, user)
+		s.resumeChallenge(ctx, v, s.store.Settings(v.ChatID), user)
 		return
 	}
 	// 处罚处理中可能更换了成员限制。锁忙时下一轮重新查询，避免排队后沿用旧的远端状态。
@@ -117,7 +115,7 @@ func (s *Service) processDueVerification(ctx context.Context, v model.Verificati
 		return
 	}
 	defer s.revivalMu.Unlock()
-	if ctx.Err() != nil || !s.verificationStillCurrent(v, st) {
+	if ctx.Err() != nil || !s.verificationStillCurrent(v) {
 		return
 	}
 	if v.Status == verifyRestoreWaiting {
@@ -135,7 +133,7 @@ func (s *Service) processDueVerification(ctx context.Context, v model.Verificati
 	}
 }
 
-func (s *Service) verificationStillCurrent(v model.Verification, st model.Settings) bool {
+func (s *Service) verificationStillCurrent(v model.Verification) bool {
 	current, ok := s.store.Verify(v.ID)
 	if !ok || !store.SameVerification(current, v) || current.RecoveryBlocked || v.VerifyBot != 0 && v.VerifyBot != s.botIdentity().ID {
 		return false
@@ -147,9 +145,8 @@ func (s *Service) verificationStillCurrent(v model.Verification, st model.Settin
 	if v.Type != "turnstile" || v.Status == verifyRestoreWaiting {
 		return true
 	}
-	latest := s.store.Settings(v.ChatID)
-	return chat.Type == "supergroup" && latest.ChatID == v.ChatID && !latest.TurnstileRejected &&
-		latest.TurnstileSiteKey == st.TurnstileSiteKey && latest.TurnstileSealed == st.TurnstileSealed
+	// 平台轮换密钥会更新所有待验证记录的复查时间，前面的快照比较会拒绝旧记录。
+	return chat.Type == "supergroup" && s.store.Settings(v.ChatID).ChatID == v.ChatID && s.turnstileAvailable(v.ChatID)
 }
 
 func (s *Service) checkVerifyLock(ctx context.Context, v model.Verification) (tg.User, bool) {
@@ -196,7 +193,7 @@ func (s *Service) resumeChallenge(ctx context.Context, v model.Verification, st 
 		}
 	}
 	s.revivalMu.Lock()
-	if !s.verificationStillCurrent(v, st) || ctx.Err() != nil {
+	if !s.verificationStillCurrent(v) || ctx.Err() != nil {
 		s.revivalMu.Unlock()
 		s.scheduleCleanup(v.ChatID, msg.MessageID, 0)
 		return

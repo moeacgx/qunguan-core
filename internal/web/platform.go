@@ -89,6 +89,35 @@ func (s *Server) platform(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, s.svc.PlatformOverview())
 }
+
+func (s *Server) platformTurnstile(w http.ResponseWriter, r *http.Request) {
+	sess, err := s.ownerSession(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if !sess.IsOwner {
+		writeErr(w, coreDenied("仅平台所有者可管理人机验证"))
+		return
+	}
+	if r.Method == http.MethodPut {
+		var input struct {
+			SiteKey  string  `json:"site_key"`
+			Secret   string  `json:"secret"`
+			Revision *uint64 `json:"revision"`
+		}
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&input) != nil || input.Revision == nil {
+			writeErr(w, coreBad("请重新读取人机验证设置。"))
+			return
+		}
+		if err := s.svc.PutPlatformTurnstile(input.SiteKey, input.Secret, *input.Revision); err != nil {
+			writeErr(w, err)
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, s.svc.PlatformTurnstile())
+}
+
 func (s *Server) security(w http.ResponseWriter, r *http.Request) {
 	sess, err := s.ownerSession(r)
 	if err != nil {

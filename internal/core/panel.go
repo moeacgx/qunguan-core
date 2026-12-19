@@ -405,11 +405,10 @@ func renderQuiz(head, id string, st model.Settings, supergroup bool) (string, *t
 	for _, mode := range quizModes {
 		modes = append(modes, btn(mark(st.VerifyType == mode.key, mode.label), "vt:"+id+":"+mode.key))
 	}
-	if supergroup {
-		modes = append(modes, btn(mark(st.VerifyType == "turnstile", "人机"), "vt:"+id+":turnstile"))
-		if st.VerifyType == "turnstile" && st.TurnstileStatus != nil && st.TurnstileStatus.Problem != "" {
-			body += "\n" + esc(st.TurnstileStatus.Problem) + "，请在小程序配置。"
-		}
+	if supergroup && st.TurnstileAvailable {
+		modes = append(modes, btn(mark(st.VerifyType == "turnstile", "人机验证"), "vt:"+id+":turnstile"))
+	} else if st.VerifyType == "turnstile" && st.VerifyEnabled {
+		body += "\n人机验证暂不可用，已暂停计时。可切换到其他验证方式。"
 	}
 	times := row(rowLabel(id, "验证时长"))
 	for _, minutes := range []int{1, 5, 10} {

@@ -18,12 +18,13 @@ import (
 	"time"
 
 	"qunguan/internal/model"
+	"qunguan/internal/store"
 	"qunguan/internal/tglogin"
 )
 
 const siteverifyURL = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
 
-var errTurnstileSecret = errors.New("Cloudflare 已拒绝本群的 Turnstile 密钥，请管理员在进群验证设置中更新 Secret")
+var errTurnstileSecret = errors.New("Cloudflare 已拒绝密钥，请在平台后台更新 Secret")
 
 // 只接受正式小组件的键，避免把测试凭据或粘贴到公钥栏的 Secret 暴露给成员。
 var turnstileSiteKey = regexp.MustCompile(`^0x[A-Za-z0-9_-]{22}$`)
@@ -72,93 +73,93 @@ func newTurnstile(master string) turnstileService {
 	}
 }
 
-func turnstileBinding(st model.Settings) []byte {
-	return []byte(fmt.Sprintf("turnstile:v1:%d:%s", st.ChatID, st.TurnstileSiteKey))
+func turnstileBinding(cfg model.TurnstileConfig) []byte {
+	if cfg.LegacyChatID != 0 {
+		return []byte(fmt.Sprintf("turnstile:v1:%d:%s", cfg.LegacyChatID, cfg.SiteKey))
+	}
+	return []byte("turnstile:platform:v1:" + cfg.SiteKey)
 }
 
-func (s *Service) turnstileConfig(st model.Settings) (model.TurnstileStatus, string) {
-	status := model.TurnstileStatus{MasterReady: s.turnstile.box != nil}
+// 这里也会在存储锁内调用，只读取传入的配置快照。
+func (s *Service) turnstileConfig(cfg model.TurnstileConfig) (model.TurnstileStatus, string) {
+	status := model.TurnstileStatus{MasterReady: s.turnstile.box != nil, Revision: cfg.Revision}
 	if endpoint, err := url.Parse(s.miniURL("/verify")); err == nil {
 		status.Hostname = strings.ToLower(strings.TrimSuffix(endpoint.Hostname(), "."))
 	}
-	var missing []string
-	if status.Hostname == "" {
-		missing = append(missing, "小程序 HTTPS 域名")
+	if turnstileSiteKey.MatchString(cfg.SiteKey) {
+		status.SiteKey = cfg.SiteKey
 	}
-	if !status.MasterReady {
-		missing = append(missing, "有效的服务端主密钥 QG_TURNSTILE_MASTER_KEY")
-	}
-	if !turnstileSiteKey.MatchString(st.TurnstileSiteKey) {
-		missing = append(missing, "Site Key")
-	}
-	var secret string
-	if st.TurnstileSealed == "" {
-		missing = append(missing, "Secret")
-	} else if status.MasterReady {
-		if data, err := base64.StdEncoding.DecodeString(st.TurnstileSealed); err == nil {
-			if plain, err := s.turnstile.box.Open(nil, nil, data, turnstileBinding(st)); err == nil && turnstileSecret.Match(plain) {
+	switch {
+	case status.Hostname == "":
+		status.Problem = "请先配置小程序 HTTPS 域名。"
+	case !status.MasterReady:
+		status.Problem = "请先配置服务端加密主密钥。"
+	case cfg.Rejected:
+		status.Problem = errTurnstileSecret.Error()
+	case status.SiteKey == "" || cfg.Sealed == "":
+		status.Problem = "请填写小组件的 Site Key 和 Secret。"
+	default:
+		if data, err := base64.StdEncoding.DecodeString(cfg.Sealed); err == nil {
+			plain, err := s.turnstile.box.Open(nil, nil, data, turnstileBinding(cfg))
+			if err == nil && turnstileSecret.Match(plain) {
 				status.SecretSet = true
-				secret = string(plain)
+				return status, string(plain)
 			}
 		}
-		if !status.SecretSet {
-			missing = append(missing, "可解密的 Secret（请核对主密钥或重新填写）")
-		}
+		status.Problem = "无法读取已保存的 Secret，请核对加密主密钥或重新填写。"
 	}
-	if st.TurnstileRejected {
-		status.SecretSet = false
-		status.Problem = errTurnstileSecret.Error()
-		return status, ""
-	}
-	if len(missing) > 0 {
-		status.Problem = "Turnstile 缺少" + strings.Join(missing, "、")
-	}
-	return status, secret
+	return status, ""
 }
 
-// 只在读接口的副本上附加状态，密文也不交给客户端。
-func (s *Service) publicSettings(st model.Settings) model.Settings {
-	status, _ := s.turnstileConfig(st)
-	st.TurnstileStatus = &status
-	st.TurnstileSealed = ""
-	return st
+func (s *Service) PlatformTurnstile() model.TurnstileStatus {
+	status, _ := s.turnstileConfig(s.store.TurnstileConfig(0))
+	return status
 }
 
-func (s *Service) configureTurnstile(st *model.Settings, p SettingsPatch) error {
-	if p.TurnstileSiteKey != nil || p.TurnstileSecret != nil {
-		if p.ExpectedUpdatedAt == nil {
+func (s *Service) PutPlatformTurnstile(siteKey, secret string, revision uint64) error {
+	siteKey, secret = strings.TrimSpace(siteKey), strings.TrimSpace(secret)
+	s.revivalMu.Lock()
+	defer s.revivalMu.Unlock()
+	current := s.PlatformTurnstile()
+	if revision != current.Revision {
+		return settingsConflict()
+	}
+	if !current.MasterReady || current.Hostname == "" {
+		return bad(current.Problem)
+	}
+	if !turnstileSiteKey.MatchString(siteKey) {
+		return bad("请填写正式小组件的 Site Key。")
+	}
+	if secret == "" && current.SecretSet && current.SiteKey == siteKey {
+		return nil
+	}
+	if !turnstileSecret.MatchString(secret) {
+		return bad("请填写与 Site Key 配对的正式 Secret。")
+	}
+	binding := turnstileBinding(model.TurnstileConfig{SiteKey: siteKey})
+	sealed := s.turnstile.box.Seal(nil, nil, []byte(secret), binding)
+	if err := s.store.PutTurnstileConfig(siteKey, base64.StdEncoding.EncodeToString(sealed), revision); err != nil {
+		if errors.Is(err, store.ErrTurnstileChanged) {
 			return settingsConflict()
 		}
-		if p.TurnstileSiteKey != nil {
-			key := strings.TrimSpace(*p.TurnstileSiteKey)
-			if key != "" && !turnstileSiteKey.MatchString(key) {
-				return bad("请填写正式小组件的 Site Key。")
-			}
-			if key != st.TurnstileSiteKey {
-				st.TurnstileSealed = ""
-				st.TurnstileRejected = false
-				st.TurnstileSiteKey = key
-			}
-		}
-		if p.TurnstileSecret != nil && strings.TrimSpace(*p.TurnstileSecret) != "" {
-			secret := strings.TrimSpace(*p.TurnstileSecret)
-			if s.turnstile.box == nil {
-				return bad("请先配置服务端主密钥 QG_TURNSTILE_MASTER_KEY。")
-			}
-			if !turnstileSecret.MatchString(secret) || !turnstileSiteKey.MatchString(st.TurnstileSiteKey) {
-				return bad("请核对正式小组件的 Site Key 和 Secret。")
-			}
-			sealed := s.turnstile.box.Seal(nil, nil, []byte(secret), turnstileBinding(*st))
-			st.TurnstileSealed = base64.StdEncoding.EncodeToString(sealed)
-			st.TurnstileRejected = false
-		}
+		return bad("人机验证配置保存失败，请检查数据文件写入权限。")
 	}
-	if st.VerifyType == "turnstile" && st.VerifyEnabled {
-		if status, _ := s.turnstileConfig(*st); status.Problem != "" {
-			return bad(status.Problem + "，无法启用。")
-		}
-	}
+	s.PlatformAudit("更新平台人机验证配置")
 	return nil
+}
+
+func (s *Service) turnstileAvailable(chatID int64) bool {
+	status, _ := s.turnstileConfig(s.store.TurnstileConfig(chatID))
+	return status.SecretSet
+}
+
+// 群管理只需要知道人机验证能否使用，旧群的配置也不能回传。
+func (s *Service) publicSettings(st model.Settings) model.Settings {
+	st.TurnstileAvailable = s.turnstileAvailable(st.ChatID)
+	st.TurnstileSiteKey = ""
+	st.TurnstileSealed = ""
+	st.TurnstileRejected = false
+	return st
 }
 
 type TurnstileInput struct {
@@ -284,18 +285,17 @@ func siteverify(ctx context.Context, secret, token, host, binding string) error 
 	return nil
 }
 
-func (s *Service) turnstileSession(user int64, id string) (model.Verification, model.Settings, error) {
+func (s *Service) turnstileSession(user int64, id string) (model.Verification, error) {
 	v, err := s.activeVerify(user, id)
 	if err != nil {
-		return v, model.Settings{}, err
+		return v, err
 	}
 	chat, ok := s.store.Chat(v.ChatID)
-	st := s.store.Settings(v.ChatID)
 	// 验证方式由入群记录固定。切换群模式只影响下一位成员，换密钥时用新配置重新出题。
-	if !ok || chat.Removed || chat.Type != "supergroup" || st.ChatID != v.ChatID || v.Type != "turnstile" || !v.PrivateOnly || v.PrivateMessageID <= 0 || v.VerifyBot <= 0 || v.VerifyBot != s.botIdentity().ID {
-		return v, st, denied("请通过本次私聊验证按钮进入。")
+	if !ok || chat.Removed || chat.Type != "supergroup" || s.store.Settings(v.ChatID).ChatID != v.ChatID || v.Type != "turnstile" || !v.PrivateOnly || v.PrivateMessageID <= 0 || v.VerifyBot <= 0 || v.VerifyBot != s.botIdentity().ID {
+		return v, denied("请通过本次私聊验证按钮进入。")
 	}
-	return v, st, nil
+	return v, nil
 }
 
 func (s *Service) Turnstile(ctx context.Context, in TurnstileInput) (any, error) {
@@ -304,17 +304,18 @@ func (s *Service) Turnstile(ctx context.Context, in TurnstileInput) (any, error)
 	if !ok {
 		return nil, unauth("请从机器人私聊重新打开验证。")
 	}
-	v, st, err := s.turnstileSession(uid, in.ID)
+	v, err := s.turnstileSession(uid, in.ID)
 	if err != nil {
 		return nil, err
 	}
-	status, secret := s.turnstileConfig(st)
+	cfg := s.store.TurnstileConfig(v.ChatID)
+	status, secret := s.turnstileConfig(cfg)
 	if status.Problem != "" {
-		return nil, bad("本群验证配置不可用，请联系管理员。")
+		return nil, bad("人机验证暂不可用，请稍后重试。")
 	}
 	binding := fmt.Sprintf("%s_%d", v.ID, v.PrivateMessageID)
 	if in.Action == "open" {
-		return map[string]any{"site_key": st.TurnstileSiteKey, "binding": binding, "seconds": max(1, int(time.Until(v.ExpiresAt).Seconds()))}, nil
+		return map[string]any{"site_key": status.SiteKey, "binding": binding, "seconds": max(1, int(time.Until(v.ExpiresAt).Seconds()))}, nil
 	}
 	if in.Action != "submit" || len(in.Token) == 0 || len(in.Token) > 2048 || strings.TrimSpace(in.Token) != in.Token {
 		return nil, bad("请获取新的验证令牌后再提交。")
@@ -326,17 +327,19 @@ func (s *Service) Turnstile(ctx context.Context, in TurnstileInput) (any, error)
 	defer release()
 	err = siteverify(ctx, secret, in.Token, status.Hostname, binding)
 	if errors.Is(err, errTurnstileSecret) {
-		changed, saveErr := s.store.RejectTurnstileSecret(st)
+		s.revivalMu.Lock()
+		changed, saveErr := s.store.RejectTurnstileSecret(cfg)
+		s.revivalMu.Unlock()
 		if saveErr != nil {
 			s.modlog(v.ChatID, 0, "verify", "save_failed", "Turnstile 暂停状态保存失败，请核对数据文件权限。")
 		}
 		if changed {
-			s.modlog(v.ChatID, 0, "verify", "paused", errTurnstileSecret.Error())
-			s.notice(ctx, v.ChatID, "result", errTurnstileSecret.Error()+"。本群人机验证已暂停计时。")
-		} else if !s.store.Settings(v.ChatID).TurnstileRejected {
+			s.modlog(v.ChatID, 0, "verify", "paused", "人机验证暂不可用，已暂停计时。")
+			s.notice(ctx, v.ChatID, "result", "人机验证暂不可用，已暂停计时。恢复后会重新发送验证入口。")
+		} else if !s.store.TurnstileConfig(v.ChatID).Rejected {
 			return nil, bad("验证配置已更新，请使用群内最新入口。")
 		}
-		return nil, bad("本次验证配置不可用，请等待管理员更新后重新打开验证。")
+		return nil, bad("人机验证已暂停，请等待新的验证入口。")
 	}
 	if err != nil {
 		return nil, err
@@ -349,7 +352,7 @@ func (s *Service) Turnstile(ctx context.Context, in TurnstileInput) (any, error)
 	defer s.tokenMu.Unlock()
 	s.revivalMu.Lock()
 	defer s.revivalMu.Unlock()
-	if token != s.tokenManager.GetCurrentToken() || !s.verificationStillCurrent(v, st) {
+	if token != s.tokenManager.GetCurrentToken() || cfg != s.store.TurnstileConfig(v.ChatID) || !s.verificationStillCurrent(v) {
 		return nil, denied("本次验证已失效，请重新打开私聊验证。")
 	}
 	if err := s.passVerifyLocked(ctx, v); err != nil {

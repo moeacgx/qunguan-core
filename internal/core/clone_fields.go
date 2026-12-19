@@ -73,7 +73,7 @@ func cloneValue(st model.Settings, key string) string {
 		return onOff(st.VerifyEnabled)
 	case "mode":
 		if st.VerifyType == "turnstile" {
-			return "Cloudflare Turnstile"
+			return "人机验证"
 		}
 		for _, mode := range quizModes {
 			if st.VerifyType == mode.key {

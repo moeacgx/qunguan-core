@@ -1,5 +1,5 @@
 export const verificationMethods = {
-  math: "算术题", image: "图片", grid: "网格", qa: "自定义问答", arcade: "随机小游戏", turnstile: "Cloudflare Turnstile",
+  math: "算术题", image: "图片", grid: "网格", qa: "自定义问答", arcade: "随机小游戏", turnstile: "人机验证",
 };
 
 export function duration(seconds) {

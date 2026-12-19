@@ -130,12 +130,11 @@ func (s *Service) sendPrivateVerifyPrompt(ctx context.Context, v model.Verificat
 		})))
 	case "turnstile":
 		if chat.Type != "supergroup" {
-			return bad("Turnstile 仅支持超级群，请联系管理员。")
+			return bad("人机验证仅支持超级群，请联系管理员。")
 		}
 		address := s.miniURL("/verify")
-		status, _ := s.turnstileConfig(s.store.Settings(v.ChatID))
-		if status.Problem != "" {
-			return bad("本群人机验证暂不可用，请联系管理员。")
+		if !s.turnstileAvailable(v.ChatID) {
+			return bad("人机验证暂不可用，请稍后重试。")
 		}
 		msg, err = s.tg.SendMessage(ctx, v.UserID, prompt, keyboard(row(tg.InlineButton{
 			Text: "打开人机验证", WebApp: &tg.WebAppInfo{URL: address + "?id=" + url.QueryEscape(v.ID)},
