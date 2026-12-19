@@ -2,6 +2,10 @@ export const verificationMethods = {
   math: "算术题", image: "图片", grid: "网格", qa: "自定义问答", arcade: "随机小游戏", turnstile: "人机验证",
 };
 
+export const restrictionLabels = {
+  ban: "已封禁", mute: "已禁言", restrict: "已禁言", limited: "部分权限受限",
+};
+
 export function duration(seconds) {
   if (!seconds) return "保留";
   if (seconds % 60 === 0) return seconds / 60 + " 分钟";

@@ -433,12 +433,12 @@ func (s *Server) chats(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	list, err := s.svc.VisibleChats(r.Context(), u.ID)
-	if err != nil {
-		writeErr(w, err)
+	list := s.svc.ChatDirectory(r.Context(), u.ID)
+	if miniRequest(r) {
+		writeJSON(w, http.StatusOK, list)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"chats": list})
+	writeJSON(w, http.StatusOK, map[string]any{"chats": list.Chats})
 }
 
 func (s *Server) chat(w http.ResponseWriter, r *http.Request) {

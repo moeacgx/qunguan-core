@@ -193,6 +193,8 @@ func renderPenaltyKind(head, id, kind string, st model.Settings) (string, *tg.In
 		text = head + "\n\n超时或答错次数用尽时执行。\n<b>当前处理：</b>" + verifyPenaltyText(st)
 		if st.RevivalEnabled && kicksAfterVerification(st) {
 			text += "\n⚠️ 踢出后可重新加入，不触发复活。"
+		} else if st.RevivalEnabled && cur != nil && cur.Action == model.PenaltyBan {
+			text += "\n🎮 本次验证封禁经确认后可通过小游戏解除，解封后需重新入群。"
 		}
 	}
 	kb := keyboard(

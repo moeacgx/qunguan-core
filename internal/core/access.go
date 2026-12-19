@@ -49,9 +49,25 @@ func (s *Service) Access(ctx context.Context, userID, chatID int64, need string)
 			return s.authorize(cached, need)
 		}
 	}
+	acc, err := s.liveMembership(ctx, userID, chat)
+	if err != nil {
+		return Access{}, err
+	}
+	if !acc.Member.IsManager() {
+		return Access{}, denied("你已没有该聊天的管理权限")
+	}
+	if a != nil && a.user == userID && (need == "settings" || need == "view") {
+		a.access[chatID] = acc
+	}
+	return s.authorize(acc, need)
+}
+
+// 管理列表和本人受限列表共用一次实时查询。只有管理员能获得群设置。
+func (s *Service) liveMembership(ctx context.Context, userID int64, chat model.Chat) (Access, error) {
+	chatID := chat.ID
 	identity := s.botIdentity()
 	botMember, botErr := s.tg.GetChatMember(ctx, chatID, identity.ID)
-	if botErr != nil {
+	if botErr != nil || identity.ID <= 0 || botMember.User.ID != identity.ID {
 		slog.Warn("bot membership lookup failed", "chat", chatID, "err", botErr)
 		return Access{}, denied("无法确认机器人权限，已拒绝")
 	}
@@ -65,7 +81,7 @@ func (s *Service) Access(ctx context.Context, userID, chatID int64, need string)
 	}
 
 	member, memErr := s.tg.GetChatMember(ctx, chatID, userID)
-	if memErr != nil {
+	if memErr != nil || userID <= 0 || member.User.ID != userID {
 		slog.Warn("actor membership lookup failed", "chat", chatID, "user", userID, "err", memErr)
 		return Access{}, denied("无法确认你的权限，已拒绝")
 	}
@@ -73,22 +89,14 @@ func (s *Service) Access(ctx context.Context, userID, chatID int64, need string)
 	_ = s.store.PutAdmin(model.Admin{
 		ChatID: chatID, UserID: userID, Status: member.Status, Flags: member.Flags(),
 	})
-	if !member.IsManager() {
-		if had && prev.IsManager() {
-			_ = s.store.AddAudit(chatID, userID, "admin_revoked", "实时校验已不是管理员")
-		}
-		return Access{}, denied("你已没有该聊天的管理权限")
-	}
-	if !had || !prev.IsManager() {
+	if !member.IsManager() && had && prev.IsManager() {
+		_ = s.store.AddAudit(chatID, userID, "admin_revoked", "实时校验已不是管理员")
+	} else if member.IsManager() && (!had || !prev.IsManager()) {
 		_ = s.store.AddAudit(chatID, userID, "admin_granted", "实时校验为管理员")
 	}
-
-	acc := Access{Chat: chat, Bot: botMember, Member: member}
-	if a != nil && a.user == userID && (need == "settings" || need == "view") {
-		a.access[chatID] = acc
-	}
-	return s.authorize(acc, need)
+	return Access{Chat: chat, Bot: botMember, Member: member}, nil
 }
+
 func (s *Service) authorize(acc Access, need string) (Access, error) {
 	chat, member, botMember := acc.Chat, acc.Member, acc.Bot
 	if need == "settings" && !controlAllowed(member, s.store.Settings(chat.ID).ControlAccess) {
@@ -124,26 +132,37 @@ func (s *Service) authorize(acc Access, need string) (Access, error) {
 }
 
 func (s *Service) VisibleChats(ctx context.Context, userID int64) ([]ChatView, error) {
+	return s.ChatDirectory(ctx, userID).Chats, nil
+}
+
+func (s *Service) ChatDirectory(ctx context.Context, userID int64) ChatDirectory {
 	chats := s.store.Chats()
 	sort.Slice(chats, func(i, j int) bool { return chats[i].ID < chats[j].ID })
-	out := []ChatView{}
+	out := ChatDirectory{Chats: []ChatView{}, Restricted: []revivalChoice{}}
+	records := s.recoveryRecords(userID)
 	for _, c := range chats {
+		if ctx.Err() != nil {
+			out.Incomplete = true
+			break
+		}
 		if c.Type == "private" || c.Removed {
 			continue
 		}
-		acc, err := s.Access(ctx, userID, c.ID, "view")
+		acc, err := s.liveMembership(ctx, userID, c)
 		if err != nil {
+			previous, _ := s.store.Admin(c.ID, userID)
+			if _, ok := records[c.ID]; ok || previous.Status == "kicked" || previous.Status == "restricted" {
+				out.Incomplete = true
+			}
 			continue
 		}
-		if acc.ReadOnly || !acc.Member.IsManager() {
-			continue
+		if acc.Member.IsManager() {
+			out.Chats = append(out.Chats, s.viewOf(acc))
+		} else if item, restricted := s.restrictionFor(acc, records[c.ID]); restricted {
+			out.Restricted = append(out.Restricted, item)
 		}
-		out = append(out, s.viewOf(acc))
 	}
-	if out == nil {
-		out = []ChatView{}
-	}
-	return out, nil
+	return out
 }
 
 func (s *Service) ChatDetail(ctx context.Context, userID, chatID int64) (ChatView, error) {

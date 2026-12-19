@@ -170,9 +170,12 @@ func (s *Service) sendVerifyEntry(ctx context.Context, v model.Verification, use
 	username := s.botUsername()
 	text := mention(user) + fmt.Sprintf(" 请在 %d 秒内私聊机器人完成入群验证。", v.TimeoutSec)
 	kb := keyboard(row(tg.InlineButton{Text: "🤖 去私聊验证", URL: "https://t.me/" + username + "?start=" + verifyStartPrefix + v.ID}))
-	canRevive := v.FailPenalty != nil && v.FailPenalty.Action == model.PenaltyMute || v.FailPenalty == nil && v.FailAction == "restrict"
+	canRevive := v.FailPenalty == nil && v.FailAction == "restrict"
+	if v.FailPenalty != nil {
+		canRevive = v.FailPenalty.Action == model.PenaltyMute || v.FailPenalty.Action == model.PenaltyBan
+	}
 	if canRevive && st.RevivalEnabled && s.revivalURL() != "" && !v.PriorRestricted {
-		text += "\n验证失败后可私聊发送 /revive 查看复活资格。"
+		text += "\n🎮 验证失败后，私聊发送 /revive 查看受限群聊和复活资格。"
 	}
 	if st.AdminApproval {
 		kb.InlineKeyboard = append(kb.InlineKeyboard, row(btn("✅ 管理员直接放行", "vf:"+v.ID+":approve")))
@@ -541,7 +544,7 @@ func (s *Service) applyVerifyFailLocked(ctx context.Context, v model.Verificatio
 			return
 		}
 		s.modlog(v.ChatID, v.UserID, "verify", "punished_ban", status)
-		s.notice(ctx, v.ChatID, "result", "验证未通过，已移出群并禁止再次加入。封禁只能由管理员解除。")
+		s.offerRecovery(ctx, v, "ban", 0, "验证未通过，已移出群并封禁。")
 	case model.PenaltyMute:
 		minutes := clampMuteMinutes(p.MuteMinutes)
 		if err := s.muteAfterVerify(ctx, v, minutes); err != nil {

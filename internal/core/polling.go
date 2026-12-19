@@ -63,6 +63,9 @@ func (s *Service) poll(ctx context.Context) {
 	menus := s.newMenuQueue(ctx)
 	defer s.pages.Clear()
 	defer menus.wg.Wait()
+	if api, ok := s.tg.(tg.PrivateCommandAPI); ok {
+		menus.wg.Go(func() { syncPrivateCommands(ctx, api) })
+	}
 	for ctx.Err() == nil {
 		updates, err := s.tg.GetUpdates(ctx, s.pollOffset, 25)
 		if ctx.Err() != nil {
@@ -83,6 +86,27 @@ func (s *Service) poll(ctx context.Context) {
 			if !menus.offer(ctx, s, u) {
 				s.HandleUpdate(ctx, u)
 			}
+		}
+	}
+}
+
+// 轮询启动和切换机器人时同步私聊指令，覆盖原有默认及中文菜单。
+func syncPrivateCommands(ctx context.Context, api tg.PrivateCommandAPI) {
+	commands := []tg.BotCommand{
+		{Command: "start", Description: "打开群管助手"},
+		{Command: "revive", Description: "查看受限群聊，挑战小游戏复活"},
+		{Command: "manage", Description: "打开群管小程序"},
+	}
+	for _, language := range []string{"", "zh"} {
+		request, cancel := context.WithTimeout(ctx, 8*time.Second)
+		err := api.SetPrivateCommands(request, language, commands)
+		cancel()
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			category, status := tg.ClassifyError(err)
+			slog.Warn("同步私聊指令失败", "language", language, "category", category, "status", status)
 		}
 	}
 }

@@ -128,7 +128,7 @@ func (s *sim) botAPI(w http.ResponseWriter, r *http.Request) {
 		s.sendMessage(w, payload, "text")
 	case "editMessageText":
 		writeOK(w, tg.Message{MessageID: intNum(payload["message_id"]), Chat: tg.Chat{ID: int64Num(payload["chat_id"])}, Text: str(payload["text"])})
-	case "answerCallbackQuery":
+	case "answerCallbackQuery", "setMyCommands":
 		writeOK(w, true)
 	case "restrictChatMember":
 		s.restrict(payload)

@@ -302,6 +302,7 @@ type Verification struct {
 	TimeoutSec      int       `json:"timeout_sec,omitempty"`
 	RecoveryBlocked bool      `json:"recovery_blocked,omitempty"`
 	RecoveryKind    string    `json:"recovery_kind,omitempty"`
+	RecoveryBanAt   int64     `json:"recovery_ban_at,omitempty"`
 	RecoveryUntil   int64     `json:"recovery_until,omitempty"`
 	RecoveryExpires int64     `json:"recovery_expires,omitempty"`
 	RecoveryTries   int       `json:"recovery_tries,omitempty"`

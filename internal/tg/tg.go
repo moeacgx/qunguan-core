@@ -189,6 +189,15 @@ type JoinRequestAPI interface {
 	DeclineChatJoinRequest(ctx context.Context, chatID, userID int64) error
 }
 
+type BotCommand struct {
+	Command     string `json:"command"`
+	Description string `json:"description"`
+}
+
+type PrivateCommandAPI interface {
+	SetPrivateCommands(ctx context.Context, language string, commands []BotCommand) error
+}
+
 type Update struct {
 	EditedMessage   *Message           `json:"edited_message"`
 	UpdateID        int64              `json:"update_id"`
@@ -337,6 +346,13 @@ func (c *Client) GetMe(ctx context.Context) (User, error) {
 	var u User
 	err := c.call(ctx, "getMe", map[string]any{}, &u)
 	return u, err
+}
+
+func (c *Client) SetPrivateCommands(ctx context.Context, language string, commands []BotCommand) error {
+	return c.call(ctx, "setMyCommands", map[string]any{
+		"scope":         map[string]string{"type": "all_private_chats"},
+		"language_code": language, "commands": commands,
+	}, nil)
 }
 
 type ProfilePhotoAPI interface {

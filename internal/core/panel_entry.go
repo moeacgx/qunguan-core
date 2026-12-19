@@ -82,6 +82,9 @@ func (s *Service) showMiniEntry(ctx context.Context, userID int64, messageID int
 
 func (s *Service) listKeyboard(chats []tg.InlineButton) *tg.InlineKeyboard {
 	rows := [][]tg.InlineButton{row(s.miniButton(0))}
+	if address := s.miniURL("/revive"); address != "" {
+		rows = append(rows, row(tg.InlineButton{Text: "🔒 我的受限群聊 · 复活", WebApp: &tg.WebAppInfo{URL: address}}))
+	}
 	if kb := two(chats...); kb != nil {
 		rows = append(rows, kb.InlineKeyboard...)
 	}

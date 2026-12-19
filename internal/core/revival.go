@@ -9,11 +9,15 @@ import (
 	"time"
 
 	"qunguan/internal/model"
+	"qunguan/internal/store"
 	"qunguan/internal/tg"
 	"qunguan/internal/tglogin"
 )
 
-const revivalLife = time.Minute
+const (
+	revivalLife    = time.Minute
+	recoveryWindow = 24 * time.Hour
+)
 
 type RevivalInput struct {
 	InitData string   `json:"init_data"`
@@ -23,14 +27,6 @@ type RevivalInput struct {
 	Choice   string   `json:"choice"`
 	Frame    int      `json:"frame"`
 	Moves    [][2]int `json:"moves"`
-}
-
-type revivalChoice struct {
-	ID        string   `json:"id"`
-	Title     string   `json:"title"`
-	Kind      string   `json:"kind"`
-	Remaining int      `json:"remaining"`
-	Choices   []string `json:"choices,omitempty"`
 }
 
 func (s *Service) revivalURL() string {
@@ -44,60 +40,28 @@ func revivalButton(address string) tg.InlineButton {
 	return tg.InlineButton{Text: "🎮 打开复活小游戏", WebApp: &tg.WebAppInfo{URL: address}}
 }
 
-func (s *Service) recoveryChoices(user int64) []revivalChoice {
-	list := []revivalChoice{}
-	for _, v := range s.store.Recoveries(s.botIdentity().ID, user) {
-		chat, ok := s.store.Chat(v.ChatID)
-		st := s.store.Settings(v.ChatID)
-		if !ok || chat.Removed || chat.Type != "supergroup" || st.GroupClosed || !st.RevivalEnabled || !recoverySource(v) {
-			continue
-		}
-		if v.RecoveryKind == "mute" {
-			if _, ok := s.recoveryMute(v); !ok {
-				continue
-			}
-		}
-		item := revivalChoice{ID: v.ID, Title: chat.Title, Kind: v.RecoveryKind, Remaining: max(0, model.MaxRevivalTries-v.RecoveryTries)}
-		if st.RevivalMode == "choice" {
-			item.Choices = revivalPool(st)
-		}
-		list = append(list, item)
-	}
-	return list
-}
-
-func (s *Service) hasRevival(user int64) bool { return len(s.recoveryChoices(user)) > 0 }
-
-func (s *Service) showRevival(ctx context.Context, user int64) {
-	address := s.revivalURL()
-	text := "仅限本次入群验证禁言。封禁请联系管理员。"
-	var kb *tg.InlineKeyboard
-	if address == "" {
-		text = "小游戏暂未配置，请联系管理员。"
-	} else if s.hasRevival(user) {
-		text = "🎮 验证复活\n\n每次验证失败最多挑战 3 次，开局即计次。仅可解除本次入群验证禁言。"
-		kb = keyboard(row(revivalButton(address)))
-	} else {
-		text += "当前没有可复活的记录。"
-	}
-	_, _ = s.tg.SendMessage(ctx, user, text, kb)
-}
-
 // 仅在验证处罚已实际执行时发放资格，历史记录、叠加禁言、踢出和其他处罚均不补发。
 func (s *Service) offerRecovery(ctx context.Context, v model.Verification, kind string, until int64, notice string) {
 	defer func() { s.notice(ctx, v.ChatID, "result", notice) }()
-	if (kind != "mute" && kind != "restrict") || until <= 0 || !s.store.Settings(v.ChatID).RevivalEnabled || !v.PriorKnown || v.PriorRestricted || v.NewMemberMuted {
+	if !s.store.Settings(v.ChatID).RevivalEnabled || !v.PriorKnown || v.PriorRestricted || v.NewMemberMuted {
+		return
+	}
+	if kind == "ban" {
+		if v.VerifyBot <= 0 || v.FailPenalty == nil || v.FailPenalty.Action != model.PenaltyBan || until != 0 {
+			return
+		}
+	} else if (kind != "mute" && kind != "restrict") || until <= 0 {
 		return
 	}
 	bot := s.botIdentity()
 	if bot.ID <= 0 || v.VerifyBot != 0 && bot.ID != v.VerifyBot || s.revivalURL() == "" {
 		return
 	}
-	expires := time.Now().Add(24 * time.Hour).Unix()
+	expires := time.Now().Add(recoveryWindow).Unix()
 	if until > 0 && until < expires {
 		expires = until
 	}
-	if err := s.store.ChangeVerification(v.ID, func(current *model.Verification) error {
+	if err := s.store.ChangeCurrentVerification(v, func(current *model.Verification) error {
 		if current.RecoveryBlocked || current.RecoveryBot != 0 || (current.Status != "timeout" && current.Status != "failed") {
 			return bad("复活资格已失效")
 		}
@@ -110,11 +74,13 @@ func (s *Service) offerRecovery(ctx context.Context, v model.Verification, kind 
 		s.modlog(v.ChatID, v.UserID, "revive", "save_failed", "复活资格保存失败")
 		return
 	}
-	if bot.Username != "" {
-		notice += "\n<a href=\"https://t.me/" + esc(bot.Username) + "?start=revive\">🎮 私聊机器人申请复活</a>"
+	if name := s.botUsername(); name != "" {
+		notice += "\n<a href=\"https://t.me/" + name + "?start=revive\">🎮 查看受限群聊与复活资格</a>"
 	}
 	if v.PrivateMessageID > 0 {
-		_, _ = s.tg.SendMessage(ctx, v.UserID, "入群验证未通过。可在限制有效期内挑战复活小游戏，最多 3 次。", keyboard(row(revivalButton(s.revivalURL()))))
+		chat, _ := s.store.Chat(v.ChatID)
+		text := "👥 <b>" + esc(chat.Title) + "</b>\n入群验证未通过。私聊发送 /revive 查看受限群聊。\n🎮 限制生效后 24 小时内最多挑战 3 次，限制到期后资格结束。"
+		_, _ = s.tg.SendMessage(ctx, v.UserID, text, keyboard(row(revivalButton(s.revivalURL()))))
 	}
 }
 
@@ -128,6 +94,9 @@ func (s *Service) invalidateRecovery(chat, user int64) error {
 
 func (s *Service) observeRestriction(ev *tg.ChatMemberUpdated) {
 	if ev.From.ID == s.botIdentity().ID {
+		if ev.Chat.Type == "supergroup" && ev.NewChatMember.Status == "kicked" && ev.NewChatMember.UntilDate == 0 {
+			s.confirmVerificationBan(ev)
+		}
 		return
 	}
 	if ev.NewChatMember.Status != "restricted" && ev.NewChatMember.Status != "kicked" && ev.OldChatMember.Status != "restricted" && ev.OldChatMember.Status != "kicked" {
@@ -140,7 +109,29 @@ func (s *Service) observeRestriction(ev *tg.ChatMemberUpdated) {
 	}
 }
 
-// 永久封禁没有唯一截止时间，历史事件无法证明当前封禁来源。仅接受可比对的两类禁言。
+// 永久封禁没有唯一截止时间。只认本机器人将本轮验证锁直接改为封禁的成员事件。
+func (s *Service) confirmVerificationBan(ev *tg.ChatMemberUpdated) {
+	user := ev.NewChatMember.User.ID
+	if user <= 0 || ev.OldChatMember.User.ID != user || ev.Date <= 0 {
+		return
+	}
+	s.revivalMu.Lock()
+	defer s.revivalMu.Unlock()
+	v := s.recoveryRecords(user)[ev.Chat.ID]
+	if v.RecoveryKind != "ban" || v.RecoveryBanAt != 0 || v.VerifyBot != ev.From.ID || !stillOurLock(v, ev.OldChatMember) {
+		return
+	}
+	if err := s.store.ChangeCurrentVerification(v, func(current *model.Verification) error {
+		current.RecoveryBanAt = ev.Date
+		if !recoverySource(*current) {
+			return store.ErrVerificationChanged
+		}
+		return nil
+	}); err != nil {
+		s.modlog(ev.Chat.ID, user, "revive", "save_failed", "无法确认本次验证封禁来源")
+	}
+}
+
 func recoverySource(v model.Verification) bool {
 	if v.RecoveryBot <= 0 || v.VerifyBot != 0 && v.RecoveryBot != v.VerifyBot || v.RecoveryTries < 0 || v.RecoveryTries > model.MaxRevivalTries {
 		return false
@@ -149,6 +140,12 @@ func recoverySource(v model.Verification) bool {
 		return false
 	}
 	switch v.RecoveryKind {
+	case "ban":
+		// Telegram 的事件时间取自请求完成前，给网络往返和时钟偏差留出一分钟。
+		issued := time.Unix(v.RecoveryExpires, 0).Add(-recoveryWindow)
+		return v.VerifyBot == v.RecoveryBot && v.RecoveryUntil == 0 && v.RecoveryBanAt > 0 &&
+			v.RecoveryBanAt >= issued.Add(-time.Minute).Unix() && v.RecoveryBanAt <= issued.Add(time.Minute).Unix() &&
+			v.FailPenalty != nil && v.FailPenalty.Action == model.PenaltyBan
 	case "mute":
 		return v.RecoveryUntil >= v.RecoveryExpires && v.FailPenalty != nil && v.FailPenalty.Action == model.PenaltyMute
 	case "restrict":
@@ -162,10 +159,29 @@ func (s *Service) recoveryMute(v model.Verification) (model.MuteLock, bool) {
 	return lock, ok && lock.VerificationID == v.ID && !lock.PriorRestricted && !lock.NewMember && lock.AppliedUntil == v.RecoveryUntil
 }
 
+func (s *Service) matchesRecovery(v model.Verification, member tg.ChatMember) bool {
+	if member.User.ID != v.UserID {
+		return false
+	}
+	switch v.RecoveryKind {
+	case "ban":
+		return v.RecoveryBanAt > 0 && member.Status == "kicked" && member.UntilDate == 0
+	case "mute":
+		lock, ok := s.recoveryMute(v)
+		return ok && ownsMute(lock, member)
+	case "restrict":
+		return stillOurLock(v, member)
+	}
+	return false
+}
+
 func (s *Service) checkRecovery(ctx context.Context, id string, user int64) (model.Verification, error) {
 	v, ok := s.store.Verify(id)
 	unavailable := denied("当前限制不符合复活条件，请联系管理员。")
 	if !ok || v.UserID != user || v.RecoveryBot != s.botIdentity().ID || v.RecoveryBot <= 0 || !recoverySource(v) {
+		return v, unavailable
+	}
+	if s.recoveryRecords(user)[v.ChatID].ID != id {
 		return v, unavailable
 	}
 	chat, found := s.store.Chat(v.ChatID)
@@ -187,17 +203,7 @@ func (s *Service) checkRecovery(ctx context.Context, id string, user int64) (mod
 	if err != nil || member.User.ID != user {
 		return v, denied("暂时无法核对当前限制。")
 	}
-	switch v.RecoveryKind {
-	case "mute":
-		lock, exists := s.recoveryMute(v)
-		if !exists || !ownsMute(lock, member) {
-			return v, unavailable
-		}
-	case "restrict":
-		if !stillOurLock(v, member) {
-			return v, unavailable
-		}
-	default:
+	if !s.matchesRecovery(v, member) {
 		return v, unavailable
 	}
 	return v, nil
@@ -301,8 +307,15 @@ func (s *Service) Revival(ctx context.Context, in RevivalInput) (any, error) {
 	token := s.tokenManager.GetCurrentToken()
 	uid, ok := tglogin.MiniAppUser(token, in.InitData, time.Now())
 	isJoin := strings.HasPrefix(in.Action, "verify-")
-	if !ok || isJoin && s.verifyURL() == "" || !isJoin && s.revivalURL() == "" {
+	if !ok || isJoin && s.verifyURL() == "" || !isJoin && s.miniURL("/revive") == "" {
 		return nil, unauth("请从机器人私聊中重新打开小游戏。")
+	}
+	if in.Action == "list" {
+		list := s.ChatDirectory(ctx, uid)
+		if token != s.tokenManager.GetCurrentToken() {
+			return nil, unauth("请重新打开小游戏。")
+		}
+		return map[string]any{"groups": list.Restricted, "incomplete": list.Incomplete}, nil
 	}
 	s.tokenMu.Lock()
 	defer s.tokenMu.Unlock()
@@ -311,9 +324,6 @@ func (s *Service) Revival(ctx context.Context, in RevivalInput) (any, error) {
 	}
 	if isJoin {
 		return s.verifyArcade(ctx, uid, in)
-	}
-	if in.Action == "list" {
-		return map[string]any{"groups": s.recoveryChoices(uid)}, nil
 	}
 	s.revivalMu.Lock()
 	defer s.revivalMu.Unlock()
@@ -386,7 +396,7 @@ func (s *Service) Revival(ctx context.Context, in RevivalInput) (any, error) {
 		record, exists := s.store.Verify(game.verification)
 		if !exists || record.UserID != uid || !recoverySource(record) {
 			delete(s.games, in.ID)
-			return nil, denied("本次验证禁言已失效，封禁请联系管理员。")
+			return nil, denied("本次限制已变化，请返回受限群聊重新查看。")
 		}
 		checkpoint := in.Action == "checkpoint"
 		if !game.advance(now, in.Frame, in.Moves, checkpoint) {
@@ -417,6 +427,13 @@ func (s *Service) Revival(ctx context.Context, in RevivalInput) (any, error) {
 		}
 		text := "已解除本次验证禁言。"
 		switch v.RecoveryKind {
+		case "ban":
+			member, lookupErr := s.tg.GetChatMember(ctx, v.ChatID, uid)
+			if lookupErr != nil || !s.matchesRecovery(v, member) {
+				return nil, denied("当前封禁已变化，请联系群管理员核对。")
+			}
+			err = s.tg.UnbanChatMember(ctx, v.ChatID, uid)
+			text = "已解除本次验证封禁，请通过原群链接重新加入。"
 		case "mute":
 			err = s.releaseMute(ctx, v.ChatID, uid, v.PriorPerms, v.ID)
 		case "restrict":
@@ -431,7 +448,7 @@ func (s *Service) Revival(ctx context.Context, in RevivalInput) (any, error) {
 			return nil, bad("解限结果待核实，请联系管理员。")
 		}
 		s.modlog(v.ChatID, uid, "revive", "recovered", fmt.Sprintf("验证 %s · %s", v.ID, v.RecoveryKind))
-		s.notice(ctx, v.ChatID, "revival", "成员已通过复活挑战。"+text)
+		s.notice(ctx, v.ChatID, "revival", "🎮 "+mention(s.verificationUser(uid))+" 已通过复活挑战。"+text)
 		return map[string]string{"result": text}, nil
 	default:
 		return nil, bad("无效的挑战操作")
