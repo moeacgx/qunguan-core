@@ -17,3 +17,7 @@ export function verificationSummary(form) {
 export const reminderLabels = {
   wrong: "答错提示", result: "验证结果", approval: "审批结果", revival: "复活结果", welcome: "欢迎消息",
 };
+
+export function reminderSeconds(settings, key) {
+  return settings.cleanup?.[key] ?? (key === "welcome" || key === "result" ? 30 : 0);
+}

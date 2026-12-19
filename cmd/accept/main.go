@@ -750,7 +750,7 @@ func privateChallenge(user int64, name string) model.Verification {
 	joinMember(user, name)
 	entry := waitCall("sendMessage", func(m map[string]any) bool {
 		rows := keyboard(m)
-		return num(m["chat_id"]) == g1 && len(rows) > 0 && len(rows[0]) > 0 && rows[0][0].Text == "去私聊验证"
+		return num(m["chat_id"]) == g1 && len(rows) > 0 && len(rows[0]) > 0 && rows[0][0].Text == "🤖 去私聊验证"
 	}, 8*time.Second)
 	_, payload, ok := strings.Cut(keyboard(entry)[0][0].URL, "?start=")
 	if !ok || !strings.HasPrefix(payload, "vf_") {

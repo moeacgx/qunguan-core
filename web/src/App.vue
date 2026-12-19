@@ -5,7 +5,7 @@ import MiniWorkspace from "./MiniWorkspace.vue";
 import WelcomeEditor from "./WelcomeEditor.vue";
 import VerificationMenu from "./VerificationMenu.vue";
 import ReminderDuration from "./ReminderDuration.vue";
-import { verificationMethods, reminderLabels } from "./verification.js";
+import { verificationMethods, reminderLabels, reminderSeconds } from "./verification.js";
 import { games } from "./arcade.js";
 import "./mini.css";
 import { copyRules, rulePatch } from "./rule-baseline.js";
@@ -149,6 +149,7 @@ const form = reactive({
   welcome_enabled: false,
   welcome_text: "",
   verify_enabled: false,
+  verify_result_disabled: false,
   verify_type: "math",
   verify_timeout_sec: 60,
   verify_fail_action: "kick",
@@ -289,10 +290,11 @@ function fillForm(s) {
   form.revival_games = [...(s.revival_games || Object.keys(games))];
   form.admin_approval = !!s.admin_approval;
   form.revival_enabled = !!s.revival_enabled;
-  form.cleanup = Object.fromEntries(Object.keys(reminderLabels).map(key => [key, s.cleanup?.[key] ?? 0]));
+  form.cleanup = Object.fromEntries(Object.keys(reminderLabels).map(key => [key, reminderSeconds(s, key)]));
   form.welcome_enabled = !!s.welcome_enabled;
   form.welcome_text = s.welcome_text || "";
   form.verify_enabled = !!s.verify_enabled;
+  form.verify_result_disabled = !!s.verify_result_disabled;
   form.verify_type = s.verify_type || "math";
   form.verify_timeout_sec = s.verify_timeout_sec || 60;
   form.verify_fail_action = s.verify_fail_action || "kick";
@@ -388,12 +390,13 @@ function settingsBody(page) {
     const reminders = {};
     const keys = page === "verify" ? verificationReminders.value : ["welcome"];
     for (const key of keys) {
+      if (key === "result" && form.verify_result_disabled) continue;
       const seconds = form.cleanup[key];
       if (!Number.isInteger(seconds) || seconds < 0 || seconds > 86400) {
         if (page === "verify") verifyPane.value = "cleanup";
         throw new Error(reminderLabels[key] + "保留时间需为 0 到 86400 秒。");
       }
-      if (seconds !== (original.cleanup?.[key] ?? 0)) reminders[key] = seconds;
+      if (seconds !== reminderSeconds(original, key)) reminders[key] = seconds;
     }
     if (Object.keys(reminders).length) body.reminder_seconds = reminders;
   }
@@ -409,7 +412,7 @@ function settingsBody(page) {
   }
   switch (page) {
     case "verify": {
-      toggles("admin_approval", "revival_enabled", "verify_enabled", "nickname_enabled", "bio_enabled", "nickname_direct_only", "bio_direct_only");
+      toggles("admin_approval", "revival_enabled", "verify_enabled", "verify_result_disabled", "nickname_enabled", "bio_enabled", "nickname_direct_only", "bio_direct_only");
       Object.assign(body, joinPatch(joinScreening, chatJoinBaseline.value));
       const validTimeout = Number.isInteger(form.verify_timeout_sec) && form.verify_timeout_sec >= 1 && form.verify_timeout_sec <= 900;
       if (form.verify_enabled && !validTimeout) {
@@ -746,7 +749,13 @@ function goList() {
             <fieldset v-else-if="verifyPane === 'cleanup'">
               <legend>消息清理</legend>
               <small>输入 0 表示一直保留，最长可设 86400 秒。</small>
-              <ReminderDuration v-for="kind in verificationReminders" :key="kind" v-model="form.cleanup[kind]" :kind="kind" :disabled="readOnly" />
+              <template v-for="kind in verificationReminders" :key="kind">
+                <template v-if="kind === 'result'">
+                  <label><input type="checkbox" v-model="form.verify_result_disabled" :true-value="false" :false-value="true" :disabled="readOnly" /> 在群里发送验证结果</label>
+                  <small v-if="form.verify_result_disabled">已关闭验证结果，进群欢迎仍按本群设置发送。</small>
+                </template>
+                <ReminderDuration v-if="kind !== 'result' || !form.verify_result_disabled" v-model="form.cleanup[kind]" :kind="kind" :disabled="readOnly" />
+              </template>
             </fieldset>
           </template>
 

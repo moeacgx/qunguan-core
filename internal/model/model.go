@@ -210,7 +210,7 @@ type TurnstileStatus struct {
 
 type Settings struct {
 	TemplateRevision uint64   `json:"template_revision,omitempty"`
-	Cleanup          Cleanup  `json:"cleanup,omitzero"`
+	Cleanup          Cleanup  `json:"cleanup"`
 	AdminApproval    bool     `json:"admin_approval,omitempty"`
 	RevivalEnabled   bool     `json:"revival_enabled,omitempty"`
 	RevivalMode      string   `json:"revival_mode,omitempty"`
@@ -229,6 +229,7 @@ type Settings struct {
 	WelcomeEnabled          bool                  `json:"welcome_enabled"`
 	WelcomeText             string                `json:"welcome_text"`
 	VerifyEnabled           bool                  `json:"verify_enabled"`
+	VerifyResultDisabled    bool                  `json:"verify_result_disabled,omitempty"`
 	VerifyType              string                `json:"verify_type"`
 	TurnstileSiteKey        string                `json:"turnstile_site_key,omitempty"`
 	TurnstileSealed         string                `json:"-"`
@@ -260,6 +261,7 @@ const DefaultWelcomeText = "欢迎加入。请先看群规；若开启了入群�
 
 func DefaultSettings(chatID int64) Settings {
 	return Settings{
+		Cleanup:              defaultCleanup(),
 		AntiSpam:             DefaultAntiSpam(),
 		RateLimit:            DefaultRateLimit(),
 		NightMode:            DefaultNightMode(),

@@ -86,7 +86,8 @@ func (s *Service) sendPrivateVerifyPrompt(ctx context.Context, v model.Verificat
 		return bad("原验证群不可用")
 	}
 	remaining := max(1, int(time.Until(v.ExpiresAt).Seconds()))
-	prompt := fmt.Sprintf("群：%s · 剩余 %d 秒\n%s", esc(chat.Title), remaining, esc(v.Prompt))
+	header := fmt.Sprintf("👥 <b>%s</b>\n⏳ 剩余 <b>%d 秒</b>\n\n", esc(chat.Title), remaining)
+	prompt := header + esc(v.Prompt)
 	var msg tg.Message
 	var err error
 	switch v.Type {
@@ -124,7 +125,7 @@ func (s *Service) sendPrivateVerifyPrompt(ctx context.Context, v model.Verificat
 		if address == "" {
 			return bad("验证小程序暂未配置 HTTPS 入口")
 		}
-		prompt = fmt.Sprintf("群：%s · 剩余 %d 秒\n打开小程序，完成随机小游戏。", esc(chat.Title), remaining)
+		prompt = header + "🎮 <b>小游戏验证</b>\n点下方按钮开始，完成 5 个目标即可通过。\n倒计时内可以重试，通关后请返回群聊。"
 		msg, err = s.tg.SendMessage(ctx, v.UserID, prompt, keyboard(row(tg.InlineButton{
 			Text: "🎮 打开验证小程序", WebApp: &tg.WebAppInfo{URL: address + "?id=" + url.QueryEscape(v.ID)},
 		})))
@@ -136,8 +137,9 @@ func (s *Service) sendPrivateVerifyPrompt(ctx context.Context, v model.Verificat
 		if !s.turnstileAvailable(v.ChatID) {
 			return bad("人机验证暂不可用，请稍后重试。")
 		}
+		prompt = header + "🛡️ <b>人机验证</b>\n点下方按钮，在小程序里完成验证后返回群聊。"
 		msg, err = s.tg.SendMessage(ctx, v.UserID, prompt, keyboard(row(tg.InlineButton{
-			Text: "打开人机验证", WebApp: &tg.WebAppInfo{URL: address + "?id=" + url.QueryEscape(v.ID)},
+			Text: "🛡️ 打开人机验证", WebApp: &tg.WebAppInfo{URL: address + "?id=" + url.QueryEscape(v.ID)},
 		})))
 	default:
 		return bad("验证方式已变更，请联系管理员。")

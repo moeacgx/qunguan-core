@@ -35,7 +35,8 @@ const afterJoin = computed(() => {
   if (f.verify_enabled || (props.supergroup && props.screening.enabled)) {
     const seconds = f.verify_enabled ? f.cleanup.result : f.cleanup.approval;
     const name = f.verify_enabled ? "验证结果" : "审批结果";
-    entries.push({ key: "cleanup", name: "消息清理", value: name + (seconds ? " " + duration(seconds) + "后删除" : "保留") });
+    const status = f.verify_enabled && f.verify_result_disabled ? "已关闭" : seconds ? " " + duration(seconds) + "后删除" : "保留";
+    entries.push({ key: "cleanup", name: "消息清理", value: name + status });
   }
   return entries;
 });

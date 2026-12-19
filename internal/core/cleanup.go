@@ -100,7 +100,9 @@ func optionRow(id, label, key string, enabled bool) []tg.InlineButton {
 
 func cleanupButton(id, key string, st model.Settings) tg.InlineButton {
 	duration := "保留"
-	if seconds := *reminderField(&st, key); seconds > 0 {
+	if key == "result" && st.VerifyResultDisabled {
+		duration = "关闭"
+	} else if seconds := *reminderField(&st, key); seconds > 0 {
 		duration = durationText(seconds)
 	}
 	return btn("♻️ "+cleanupNames[key]+" · "+duration, "clean:"+id+":"+key+":edit")
@@ -145,12 +147,24 @@ func (s *Service) cbCleanup(ctx context.Context, q *tg.CallbackQuery, privateID 
 			}
 			return btn(mark(*n == seconds, label), prefix+strconv.Itoa(seconds))
 		}
+		back := btn("🔙 返回", "nav:"+itoa(chatID)+":"+reminderScreens[key])
 		kb := keyboard(
 			row(choice(0), choice(10), choice(30)),
 			row(choice(60), choice(300), choice(600)),
-			row(btn("自定义秒数", prefix+"custom"), btn("🔙 返回", "nav:"+itoa(chatID)+":"+reminderScreens[key])),
+			row(btn("自定义秒数", prefix+"custom"), back),
 		)
-		s.present(ctx, q.From.ID, privateID, mid, "<b>♻️ "+cleanupNames[key]+"</b>\n\n当前设置 · "+reminderText(*n), kb, chatID)
+		setting := reminderText(*n)
+		if key == "result" {
+			toggle := optionRow(itoa(chatID), "群内通知", "result-toggle", !st.VerifyResultDisabled)
+			if st.VerifyResultDisabled {
+				setting = "关闭"
+				kb = keyboard(toggle, row(back))
+			} else {
+				kb.InlineKeyboard = append([][]tg.InlineButton{toggle}, kb.InlineKeyboard...)
+			}
+			setting += "\n关闭后，进群欢迎仍按本群设置发送。"
+		}
+		s.present(ctx, q.From.ID, privateID, mid, "<b>♻️ "+cleanupNames[key]+"</b>\n\n当前设置 · "+setting, kb, chatID)
 		return nil
 	}
 	if n := reminderField(&st, key); n != nil {
@@ -177,6 +191,11 @@ func (s *Service) cbCleanup(ctx context.Context, q *tg.CallbackQuery, privateID 
 	var screen string
 	var patch SettingsPatch
 	switch key {
+	case "result-toggle":
+		disabled := !on
+		patch.VerifyResultDisabled = &disabled
+		patch.ExpectedUpdatedAt = &st.UpdatedAt
+		screen = "quiz"
 	case "approval-toggle":
 		patch.AdminApproval = &on
 		screen = "quiz"
@@ -199,6 +218,9 @@ func (s *Service) cbCleanup(ctx context.Context, q *tg.CallbackQuery, privateID 
 
 func (s *Service) notice(ctx context.Context, id int64, key, text string) {
 	st := s.store.Settings(id)
+	if key == "result" && st.VerifyResultDisabled {
+		return
+	}
 	s.sendModerationNotice(ctx, id, text, *reminderField(&st, key))
 }
 
