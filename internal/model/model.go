@@ -228,6 +228,7 @@ type Settings struct {
 	ChatID                  int64                 `json:"chat_id"`
 	WelcomeEnabled          bool                  `json:"welcome_enabled"`
 	WelcomeText             string                `json:"welcome_text"`
+	WelcomeButtons          []WelcomeButton       `json:"welcome_buttons,omitempty"`
 	VerifyEnabled           bool                  `json:"verify_enabled"`
 	VerifyResultDisabled    bool                  `json:"verify_result_disabled,omitempty"`
 	VerifyType              string                `json:"verify_type"`
@@ -255,6 +256,12 @@ type Settings struct {
 	GroupClosed          bool                 `json:"group_closed"`
 	MemberPerms          Permissions          `json:"member_perms"`
 	UpdatedAt            time.Time            `json:"updated_at"`
+}
+
+// WelcomeButton 是欢迎消息下方的 HTTPS 行内按钮。
+type WelcomeButton struct {
+	Text string `json:"text"`
+	URL  string `json:"url"`
 }
 
 const DefaultWelcomeText = "欢迎加入。请先看群规；若开启了入群验证，通过之前不能发言。"

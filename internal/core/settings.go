@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -41,6 +42,7 @@ type SettingsPatch struct {
 	ExpectedControlAccess           *string
 	WelcomeEnabled                  *bool
 	WelcomeText                     *string
+	WelcomeButtons                  *[]model.WelcomeButton
 	VerifyEnabled                   *bool
 	VerifyType                      *string
 	VerifyTimeoutSec                *int
@@ -86,6 +88,7 @@ func (p SettingsPatch) groupOnly() bool {
 		p.NewMemberRestriction != nil || p.AntiSpam != nil || p.SpeechChecks != nil || p.NightMode != nil ||
 		p.MemberStatisticsEnabled != nil || p.StatisticsEnabled != nil || p.ControlAccess != nil ||
 		p.ModerationRules != nil || p.WelcomeEnabled != nil || p.WelcomeText != nil || p.VerifyEnabled != nil ||
+		p.WelcomeButtons != nil ||
 		p.VerifyType != nil || p.VerifyTimeoutSec != nil || p.VerifyFailAction != nil ||
 		p.QAQuestion != nil || p.QAAnswers != nil || p.NicknameEnabled != nil ||
 		p.BioEnabled != nil || p.MessageCheckEnabled != nil || p.RequireAvatar != nil ||
@@ -393,6 +396,13 @@ func applyPatch(st *model.Settings, p SettingsPatch) error {
 		}
 		st.WelcomeText = *p.WelcomeText
 	}
+	if p.WelcomeButtons != nil {
+		buttons, err := normalizeWelcomeButtons(*p.WelcomeButtons)
+		if err != nil {
+			return err
+		}
+		st.WelcomeButtons = buttons
+	}
 	if p.VerifyEnabled != nil {
 		st.VerifyEnabled = *p.VerifyEnabled
 	}
@@ -463,6 +473,32 @@ func applyPatch(st *model.Settings, p SettingsPatch) error {
 		st.ModerationRules = rules
 	}
 	return nil
+}
+
+const maxWelcomeButtons = 8
+
+func validWelcomeButtonURL(raw string) bool {
+	parsed, err := url.Parse(raw)
+	return err == nil && parsed.Scheme == "https" && parsed.Host != "" && parsed.User == nil
+}
+
+func normalizeWelcomeButtons(in []model.WelcomeButton) ([]model.WelcomeButton, error) {
+	if len(in) > maxWelcomeButtons {
+		return nil, bad("欢迎消息最多添加 8 个按钮")
+	}
+	out := make([]model.WelcomeButton, 0, len(in))
+	for _, button := range in {
+		button.Text = strings.TrimSpace(button.Text)
+		button.URL = strings.TrimSpace(button.URL)
+		if button.Text == "" || utf8.RuneCountInString(button.Text) > 64 {
+			return nil, bad("按钮文字不能为空且最多 64 个字符")
+		}
+		if len(button.URL) > 2048 || !validWelcomeButtonURL(button.URL) {
+			return nil, bad("按钮链接必须是有效的 HTTPS 地址")
+		}
+		out = append(out, button)
+	}
+	return out, nil
 }
 
 func cleanList(in []string, maxItems, maxRunes int) []string {

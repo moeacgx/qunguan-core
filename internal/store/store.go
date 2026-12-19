@@ -346,6 +346,7 @@ func (s *Store) Settings(chatID int64) model.Settings {
 
 func cloneSettings(in model.Settings) model.Settings {
 	in.RevivalGames = append([]string(nil), in.RevivalGames...)
+	in.WelcomeButtons = append([]model.WelcomeButton(nil), in.WelcomeButtons...)
 	if in.RateLimit.WindowSeconds == 0 {
 		in.RateLimit = model.DefaultRateLimit()
 	}

@@ -73,6 +73,7 @@ func (s *Service) promptToolInput(ctx context.Context, userID, privateID, chatID
 		"rate-limit-mute":     "输入超限后的禁言时长（1–40000 分钟）。",
 		"rate-limit-reminder": "输入提醒保留时长（0–86400 秒），0 表示一直保留。",
 		"new-member-minutes":  "输入新成员禁言时长（0–40000 分钟）。\n输入 0 表示永久禁言。",
+		"welcome-button":      "输入按钮文字和 HTTPS 链接，格式：按钮文字 | https://example.com。",
 	}[kind]
 	if strings.HasPrefix(kind, "cleanup-") {
 		label := cleanupNames[strings.TrimPrefix(kind, "cleanup-")]
@@ -93,6 +94,9 @@ func (s *Service) promptToolInput(ctx context.Context, userID, privateID, chatID
 		keyboard = two(btn("🔒 永久", prefix+"forever"+suffix), btn("❌ 取消", prefix+"cancel"+suffix))
 	} else {
 		prompt = "<b>请回复这条消息</b>\n\n" + prompt
+		if kind == "welcome-button" {
+			keyboard = oneEach(btn("❌ 取消", "wc:"+itoa(chatID)+":button-cancel"))
+		}
 		if key, ok := strings.CutPrefix(kind, "cleanup-"); ok {
 			keyboard = oneEach(btn("❌ 取消", "nav:"+itoa(chatID)+":"+reminderScreens[key]))
 		}
@@ -138,6 +142,12 @@ func (s *Service) handleToolInput(ctx context.Context, m *tg.Message) bool {
 	}
 	if p.ToolKind == welcomeTool {
 		if err := s.welcomeInput(ctx, m, p); err != nil {
+			s.menuNotice(ctx, m.Chat.ID, err.Error())
+		}
+		return true
+	}
+	if p.ToolKind == "welcome-button" {
+		if err := s.welcomeButtonInput(ctx, m, p); err != nil {
 			s.menuNotice(ctx, m.Chat.ID, err.Error())
 		}
 		return true

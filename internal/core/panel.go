@@ -290,7 +290,7 @@ func (s *Service) renderScreen(acc Access, screen string, st model.Settings) (st
 		}
 		return body, keyboard(
 			statusRow(id, screen, st.WelcomeEnabled),
-			row(btn("✏️ 编辑欢迎消息", "wc:"+id+":edit")),
+			row(btn("✏️ 编辑欢迎消息", "wc:"+id+":edit"), btn("🔘 设置消息按钮", "wc:"+id+":edit-buttons")),
 			row(cleanupButton(id, "welcome", st), btn("🔄 恢复默认", "tg:"+id+":welcome_reset")),
 			row(back),
 		)

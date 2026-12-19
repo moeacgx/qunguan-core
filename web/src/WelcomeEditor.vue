@@ -18,6 +18,7 @@ const variables = {
 const pattern = /(@\{NAME\}|\{(?:昵称|NAME|用户名|USERNAME|提及|MENTION|用户ID|USERID|群名|GROUPNAME)\})/;
 const plainText = computed(() => props.draft.welcome_text.trim() && !pattern.test(props.draft.welcome_text));
 const length = computed(() => Array.from(props.draft.welcome_text).length);
+const buttons = computed(() => props.draft.welcome_buttons || []);
 const example = computed(() => ({
   "{昵称}": "小林", "{用户名}": hasUsername.value ? "@lin" : "小林", "{提及}": "小林",
   "@{NAME}": "@小林", "{用户ID}": "1720386", "{群名}": props.title,
@@ -49,6 +50,7 @@ const preview = computed(() => {
   }
   return parts;
 });
+const previewButtons = computed(() => buttons.value.filter(button => button.text.trim() && /^https:\/\/[^\s]+$/i.test(button.url.trim())));
 
 async function insert(token) {
   const field = editor.value;
@@ -56,6 +58,14 @@ async function insert(token) {
   props.draft.welcome_text = field.value;
   await nextTick();
   field.focus();
+}
+function addButton() {
+  if (props.disabled) return;
+  if (!props.draft.welcome_buttons) props.draft.welcome_buttons = [];
+  if (props.draft.welcome_buttons.length < 8) props.draft.welcome_buttons.push({ text: "", url: "" });
+}
+function removeButton(index) {
+  if (!props.disabled) props.draft.welcome_buttons.splice(index, 1);
 }
 </script>
 
@@ -81,6 +91,21 @@ async function insert(token) {
     <textarea id="welcome-body" ref="editor" aria-label="欢迎内容" aria-describedby="welcome-help" v-model="draft.welcome_text" :disabled="disabled" rows="4" placeholder="欢迎@{NAME}加入{GROUPNAME}！" />
     <small :class="{ error: length > 1000 }">{{ length }} / 1000 字</small>
     <small v-if="plainText">纯文本沿用原有欢迎称呼。插入变量后按模板排版。</small>
+    <section class="welcome-buttons" aria-labelledby="welcome-buttons-title">
+      <div class="welcome-line">
+        <strong id="welcome-buttons-title">消息按钮</strong>
+        <button v-if="!disabled && buttons.length < 8" type="button" @click="addButton">➕ 添加按钮</button>
+      </div>
+      <small>按钮显示在欢迎消息下方。每个按钮填写文字和 HTTPS 链接，最多 8 个。</small>
+      <div v-if="buttons.length" class="welcome-button-list">
+        <div v-for="(button, index) in buttons" :key="index" class="welcome-button-row">
+          <input v-model="button.text" :disabled="disabled" maxlength="64" placeholder="按钮文字" />
+          <input v-model="button.url" :disabled="disabled" maxlength="2048" placeholder="https://example.com" inputmode="url" />
+          <button type="button" :disabled="disabled" @click="removeButton(index)">删除</button>
+        </div>
+      </div>
+      <small v-if="buttons.some(button => !button.text.trim() || !/^https:\/\/[^\s]+$/i.test(button.url.trim()))" class="error">每个按钮都需要填写文字和 HTTPS 链接。</small>
+    </section>
     <div class="greeting-preview">
       <div class="welcome-line">
         <small>消息预览</small>
@@ -93,6 +118,9 @@ async function insert(token) {
         </template>
       </p>
       <p v-else>正文为空，跳过发送。</p>
+      <div v-if="previewButtons.length" class="preview-buttons">
+        <span v-for="button in previewButtons" :key="button.text + button.url">{{ button.text }}</span>
+      </div>
       <small v-if="showMember && preview.some(part => part.mention)">示例成员 · 小林 · {{ hasUsername ? '@lin' : '无用户名' }} · 1720386</small>
     </div>
     <ReminderDuration v-if="draft.welcome_enabled" v-model="draft.cleanup.welcome" kind="welcome" :disabled="disabled" />
@@ -109,4 +137,16 @@ async function insert(token) {
 .welcome-help button { line-height: 1.9; font-size: 13px; }
 .welcome-help button:disabled { opacity: 1; color: inherit; }
 .greeting-preview p { overflow-wrap: anywhere; }
+.welcome-buttons { margin-top: 14px; }
+.welcome-buttons > small { display: block; margin-bottom: 8px; }
+.welcome-button-list { display: grid; gap: 8px; }
+.welcome-button-row { display: grid; grid-template-columns: minmax(90px, 0.8fr) minmax(150px, 1.5fr) auto; gap: 8px; align-items: center; }
+.welcome-button-row button { padding: 6px 9px; }
+.preview-buttons { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.preview-buttons span { padding: 6px 12px; border-radius: 8px; background: #e4efff; color: #1267bd; }
+.error { color: #c53939; }
+@media (max-width: 560px) {
+  .welcome-button-row { grid-template-columns: 1fr auto; }
+  .welcome-button-row input:nth-child(2) { grid-column: 1 / -1; }
+}
 </style>
