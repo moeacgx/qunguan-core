@@ -145,6 +145,17 @@ func (s *Service) setBotIdentity(bot tg.User) {
 	s.botMu.Unlock()
 }
 
+func (s *Service) ChatAvatar(ctx context.Context, userID, chatID int64) ([]byte, error) {
+	if _, err := s.ChatDetail(ctx, userID, chatID); err != nil {
+		return nil, err
+	}
+	api, ok := s.tg.(tg.ChatAvatarAPI)
+	if !ok {
+		return nil, missing("群聊头像暂不可用")
+	}
+	return api.GetChatAvatar(ctx, chatID)
+}
+
 func New(st *store.Store, api tg.API, judge jev.Judge, opt Options) (*Service, error) {
 	if judge == nil {
 		judge = jev.Disabled{}

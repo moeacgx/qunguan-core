@@ -147,6 +147,7 @@ const confirmAction = ref(null); // { type, params, label }
 const miniLoading = ref(true);
 
 const miniSearch = ref("");
+const avatarErrors = reactive({});
 const restrictedMatches = computed(() => restricted.value.filter(group => group.title.toLowerCase().includes(miniSearch.value.trim().toLowerCase())));
 const selectable = computed(() => chats.value.filter(view => `${view.chat.title} ${view.chat.id}`.toLowerCase().includes(miniSearch.value.trim().toLowerCase())));
 const form = reactive({
@@ -292,6 +293,10 @@ function openTelegram() {
   const botUsername = config.value.bot_username;
   const start = config.value.mini_configured ? "?start=manage" : "";
   window.open(`https://t.me/${botUsername}${start}`, "_blank", "noopener,noreferrer");
+}
+
+function avatarFailed(chatID) {
+  avatarErrors[chatID] = true;
 }
 
 function fillForm(s) {
@@ -683,7 +688,10 @@ function goList() {
       </section>
       <h2 v-if="restrictedMatches.length && selectable.length">我管理的群组与频道</h2>
       <button type="button" class="mini-item" :disabled="loadingChats" v-for="view in selectable" :key="view.chat.id" @click="openChat(view.chat.id)">
-        <span class="mini-mark">{{view.chat.type==='channel'?'频':'群'}}</span>
+        <span class="mini-avatar">
+          <img v-if="view.avatar_url && !avatarErrors[view.chat.id]" :src="view.avatar_url" alt="" @error="avatarFailed(view.chat.id)" />
+          <span v-else>{{view.chat.type==='channel'?'频':'群'}}</span>
+        </span>
         <span><b>{{view.chat.title || view.chat.id}}</b><small>{{typeLabel(view.chat.type)}} · {{view.can_manage?'可管理':'只读'}}</small></span>›
       </button>
       <button type="button" class="btn-secondary" :disabled="loadingChats" @click="refreshChats">刷新列表</button>

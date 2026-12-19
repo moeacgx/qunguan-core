@@ -59,6 +59,7 @@ func New(svc *core.Service, local bool, owner int64) http.Handler {
 	mux.HandleFunc("GET /api/owner/turnstile-config", s.platformTurnstile)
 	mux.HandleFunc("PUT /api/owner/turnstile-config", s.platformTurnstile)
 	mux.HandleFunc("GET /api/chats", s.chats)
+	mux.HandleFunc("GET /api/chats/{id}/avatar", s.chatAvatar)
 	mux.HandleFunc("GET /api/chats/{id}", s.chat)
 	mux.HandleFunc("PUT /api/chats/{id}/settings", s.putSettings)
 	mux.HandleFunc("POST /api/chats/{id}/mute", s.mute)
@@ -453,6 +454,30 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, view)
+}
+
+func (s *Server) chatAvatar(w http.ResponseWriter, r *http.Request) {
+	u, id, err := s.userChat(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	avatar, err := s.svc.ChatAvatar(r.Context(), u.ID, id)
+	if err != nil {
+		if op := new(core.OpError); errors.As(err, &op) && op.Status == http.StatusNotFound {
+			http.NotFound(w, r)
+			return
+		}
+		writeErr(w, err)
+		return
+	}
+	if len(avatar) == 0 {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Cache-Control", "private, max-age=300")
+	w.Header().Set("Content-Type", http.DetectContentType(avatar))
+	_, _ = w.Write(avatar)
 }
 
 func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {

@@ -37,8 +37,8 @@ func (s *Service) botUsername() string {
 	return name
 }
 
-// addTargetRow holds the two official Telegram pickers. The admin list asks only for
-// what the bot uses: deleting messages, plus restricting members in groups.
+// addTargetRow holds the two official Telegram pickers. The private home page uses
+// these as the temporary setup entry points for groups and channels.
 func (s *Service) addTargetRow() []tg.InlineButton {
 	name := s.botUsername()
 	if name == "" {
@@ -46,8 +46,8 @@ func (s *Service) addTargetRow() []tg.InlineButton {
 	}
 	base := "https://t.me/" + name
 	return []tg.InlineButton{
-		{Text: "👥 添加到群组", URL: base + "?startgroup=" + startGroupPayload + "&admin=delete_messages+restrict_members"},
-		{Text: "📢 添加到频道", URL: base + "?startchannel&admin=delete_messages"},
+		{Text: "👥 设置群组", URL: base + "?startgroup=" + startGroupPayload + "&admin=delete_messages+restrict_members"},
+		{Text: "📢 设置频道", URL: base + "?startchannel&admin=delete_messages"},
 	}
 }
 
@@ -80,13 +80,10 @@ func (s *Service) showMiniEntry(ctx context.Context, userID int64, messageID int
 	s.present(ctx, userID, userID, messageID, text, keyboard(rows...), chatID)
 }
 
-func (s *Service) listKeyboard(chats []tg.InlineButton) *tg.InlineKeyboard {
+func (s *Service) listKeyboard() *tg.InlineKeyboard {
 	rows := [][]tg.InlineButton{row(s.miniButton(0))}
 	if address := s.miniURL("/revive"); address != "" {
 		rows = append(rows, row(tg.InlineButton{Text: "🔒 我的受限群聊 · 复活", WebApp: &tg.WebAppInfo{URL: address}}))
-	}
-	if kb := two(chats...); kb != nil {
-		rows = append(rows, kb.InlineKeyboard...)
 	}
 	if add := s.addTargetRow(); add != nil && !s.store.Policy().PauseJoins {
 		rows = append(rows, add)

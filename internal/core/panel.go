@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"qunguan/internal/model"
 	"qunguan/internal/tg"
@@ -110,60 +109,22 @@ func (s *Service) showList(ctx context.Context, userID, privateChat int64, messa
 }
 
 func (s *Service) listView(ctx context.Context, userID int64) (string, *tg.InlineKeyboard) {
-	list := s.ChatDirectory(ctx, userID)
-	text, kb := s.renderList(userID, list.Chats)
-	if len(list.Restricted) > 0 {
-		if len(list.Chats) == 0 {
-			text = "<b>群管助手就绪</b>"
-		}
-		text += fmt.Sprintf("\n\n🔒 你在 %d 个群受到限制，发送 /revive 查看详情和复活资格。", len(list.Restricted))
-	}
-	if list.Incomplete {
-		text += "\n部分群暂时无法核对，请稍后刷新。"
-	}
-	return text, kb
+	return s.renderList(userID, nil)
 }
 
 // renderList draws the first screen from an already resolved chat set.
 func (s *Service) renderList(userID int64, chats []ChatView) (string, *tg.InlineKeyboard) {
-	var b []tg.InlineButton
 	intro := "<b>群管助手就绪</b>"
 	if s.store.Policy().PauseJoins {
 		intro += "\n平台已暂停新群和频道接入。"
 	}
-	if len(chats) == 0 {
-		intro += "\n暂无可管理的群组或频道。"
-		if !s.store.Policy().PauseJoins {
-			intro += "请添加机器人并设为管理员。"
-		}
-		return intro, s.listKeyboard(nil)
+	if len(chats) > 0 {
+		intro += "\n已接入的聊天请从群管小程序进入管理。"
+	} else if !s.store.Policy().PauseJoins {
+		intro += "\n请先设置群组或频道。"
 	}
-	intro += "\n选择要管理的群组或频道："
-	for _, c := range chats {
-		if c.Chat.Removed {
-			continue
-		}
-		label := "👥 群 "
-		if c.Chat.IsChannel() {
-			label = "📢 频道 "
-		}
-		title := c.Chat.Title
-		if title == "" {
-			title = itoa(c.Chat.ID)
-		}
-		if utf8.RuneCountInString(title) > 16 {
-			title = string([]rune(title)[:16])
-		}
-		if c.ReadOnly {
-			if c.Chat.IsChannel() {
-				label = "👁 只读频道 "
-			} else {
-				label = "👁 只读群 "
-			}
-		}
-		b = append(b, btn(label+title, "sel:"+itoa(c.Chat.ID)))
-	}
-	return intro, s.listKeyboard(b)
+	intro += "\n从下方入口选择要设置的对象："
+	return intro, s.listKeyboard()
 }
 
 func (s *Service) showScreen(ctx context.Context, userID, privateChat int64, messageID int, chatID int64, screen string) error {

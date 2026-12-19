@@ -34,7 +34,13 @@ type Chat struct {
 	Title       string             `json:"title"`
 	Username    string             `json:"username"`
 	Bio         string             `json:"bio"`
+	Photo       *ChatPhoto         `json:"photo"`
 	Permissions *model.Permissions `json:"permissions"`
+}
+
+type ChatPhoto struct {
+	SmallFileID string `json:"small_file_id"`
+	BigFileID   string `json:"big_file_id"`
 }
 
 type ChatMember struct {
@@ -363,6 +369,11 @@ type MemberCountAPI interface {
 	GetChatMemberCount(ctx context.Context, chatID int64) (int, error)
 }
 
+// ChatAvatarAPI 是可选能力，轻量测试客户端可以继续只实现基础 Bot API。
+type ChatAvatarAPI interface {
+	GetChatAvatar(ctx context.Context, chatID int64) ([]byte, error)
+}
+
 func (c *Client) GetChatMemberCount(ctx context.Context, chatID int64) (int, error) {
 	var count *int
 	if err := c.call(ctx, "getChatMemberCount", map[string]any{"chat_id": chatID}, &count); err != nil {
@@ -392,6 +403,66 @@ func (c *Client) GetChat(ctx context.Context, chatID int64) (Chat, error) {
 	var ch Chat
 	err := c.call(ctx, "getChat", map[string]any{"chat_id": chatID}, &ch)
 	return ch, err
+}
+
+type File struct {
+	FilePath string `json:"file_path"`
+}
+
+func (c *Client) GetFile(ctx context.Context, fileID string) (File, error) {
+	var file File
+	err := c.call(ctx, "getFile", map[string]any{"file_id": fileID}, &file)
+	return file, err
+}
+
+func (c *Client) downloadFile(ctx context.Context, filePath string) ([]byte, error) {
+	c.mu.RLock()
+	token := c.token
+	c.mu.RUnlock()
+	url := c.base + "/file/bot" + token + "/" + strings.TrimLeft(filePath, "/")
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, &clientError{Method: "downloadFile", Category: "request_build"}
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, &clientError{Method: "downloadFile", Category: "transport"}
+	}
+	defer resp.Body.Close()
+	const maxAvatarBytes = 4 << 20
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxAvatarBytes+1))
+	if err != nil {
+		return nil, &clientError{Method: "downloadFile", Category: "response_read", Status: resp.StatusCode}
+	}
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		return nil, &clientError{Method: "downloadFile", Category: "http_status", Status: resp.StatusCode}
+	}
+	if len(raw) > maxAvatarBytes {
+		return nil, &clientError{Method: "downloadFile", Category: "response_too_large", Status: resp.StatusCode}
+	}
+	return raw, nil
+}
+
+func (c *Client) GetChatAvatar(ctx context.Context, chatID int64) ([]byte, error) {
+	chat, err := c.GetChat(ctx, chatID)
+	if err != nil || chat.Photo == nil {
+		return nil, err
+	}
+	fileID := chat.Photo.BigFileID
+	if fileID == "" {
+		fileID = chat.Photo.SmallFileID
+	}
+	if fileID == "" {
+		return nil, nil
+	}
+	file, err := c.GetFile(ctx, fileID)
+	if err != nil {
+		return nil, err
+	}
+	if file.FilePath == "" {
+		return nil, &clientError{Method: "getFile", Category: "response_payload"}
+	}
+	return c.downloadFile(ctx, file.FilePath)
 }
 
 func (c *Client) GetChatMember(ctx context.Context, chatID, userID int64) (ChatMember, error) {
