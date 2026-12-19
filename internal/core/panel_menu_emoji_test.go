@@ -121,7 +121,7 @@ func TestPrivatePanelSubmenuActionsShowSelectedValues(t *testing.T) {
 		{"✅ 算术", "图片", "网格", "问答", "小游戏", "人机"},
 		{"验证时长：", "✅ 1分钟", "5分钟", "10分钟"},
 		{"管理员放行：", "开启", "✅ 关闭"},
-		{"♻️ 答错提示 · 保留", "♻️ 验证结果 · 保留"},
+		{"♻️ 答错提示 · 保留", "♻️ 验证结果 · 30 秒"},
 		{"🔙 返回进群验证"},
 	})
 	assertMenuButton(t, quiz.Markup, "开启", "tg:-1005001:verify:1")
@@ -134,6 +134,7 @@ func TestPrivatePanelSubmenuActionsShowSelectedValues(t *testing.T) {
 		{"♻️ 复活结果 · 保留"}, {"🔙 返回进群验证"},
 	})
 	welcome := show("welcome")
+	assertMenuButton(t, welcome.Markup, "♻️ 欢迎消息 · 30 秒", "clean:-1005001:welcome:edit")
 	assertMenuButton(t, welcome.Markup, "🔄 恢复默认", "tg:-1005001:welcome_reset")
 	spam := show("spam")
 	assertMenuButtonPrefix(t, spam.Markup, "跟随反垃圾", "sp:-1005001:ads-spam:")

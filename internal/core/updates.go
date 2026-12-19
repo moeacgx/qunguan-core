@@ -77,6 +77,9 @@ func (s *Service) onPrivate(ctx context.Context, m *tg.Message) {
 	s.store.PutUser(m.From.Model())
 	name, args, isCmd := parseCommand(m.Text)
 	if name == "revive" || name == "start" && args == "revive" {
+		if m.Chat.ID != m.From.ID || m.SenderChat != nil {
+			return
+		}
 		s.showRevival(ctx, m.From.ID)
 		return
 	}
@@ -105,7 +108,7 @@ func (s *Service) onPrivate(ctx context.Context, m *tg.Message) {
 		return
 	}
 	if !isCmd || (name != "start" && name != "panel") {
-		_, _ = s.tg.SendMessage(ctx, m.Chat.ID, "发送 /start 打开管理面板。", nil)
+		_, _ = s.tg.SendMessage(ctx, m.Chat.ID, "发送 /start 打开管理面板，或发送 /revive 查看受限群聊和复活资格。", nil)
 		return
 	}
 	s.clearRuleState(m.From.ID)

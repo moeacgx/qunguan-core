@@ -19,8 +19,8 @@ const feedback = ref("");
 const banner = ref("");
 const sound = ref(false);
 let round, draw, animation, startAt, audio, expires, pointer, feedbackUntil;
-let waitingAt = 0;
-let checkpoint;
+let waiting = false;
+let lastPaint = -Infinity;
 let disposed = false;
 
 function tone(hz) {
@@ -48,7 +48,7 @@ function start() {
   round = createRound(props.kind, props.challenge?.steps || practiceSteps(props.kind));
   startAt = performance.now() + countdown;
   expires = performance.now() + (props.challenge?.seconds || 60) * 1000;
-  waitingAt = 0;
+  waiting = false;
   pointer = null;
   score.value = 0;
   lives.value = 3;
@@ -63,15 +63,17 @@ function takeMoves() {
   return { frame: round.frame, moves: round.moves.splice(0) };
 }
 
-// 固定在第二个目标完成的那一帧，等待服务端返回后半程。
+// 第 2 个目标结算时截取输入，等待响应期间继续使用开局已下发的第 3、4 个目标。
 async function getNextSteps() {
   try {
     const result = await props.request("checkpoint", props.challenge.id, takeMoves());
     if (disposed || !active.value) return;
+    if (!Array.isArray(result.steps) || result.steps.length !== 3) throw new Error("游戏进度未能同步，请重新挑战。");
     round.steps.push(...result.steps);
-    if (waitingAt) {
-      startAt += performance.now() - waitingAt;
-      waitingAt = 0;
+    if (waiting) {
+      // 仅在网络延迟耗尽已知目标时暂停模拟，实际验证截止时间照常生效。
+      startAt = performance.now() - round.frame * 1000 / fps;
+      waiting = false;
       banner.value = "";
     }
   } catch (error) {
@@ -96,8 +98,6 @@ async function finish(passed, reason) {
       if (!disposed) emit("result", false, reason || "本局未通过。");
       return;
     }
-    await checkpoint;
-    if (disposed) return;
     const result = await props.request("finish", props.challenge.id, takeMoves());
     if (!disposed) emit("result", true, result.result);
   } catch (error) {
@@ -109,15 +109,19 @@ function tick(now) {
   if (disposed) return;
   animation = requestAnimationFrame(tick);
   if (!active.value) {
-    if (!round) draw(props.kind, now / 1000);
+    if (!round && now - lastPaint >= 1000 / 30 - 1) {
+      draw(props.kind, now / 1000);
+      lastPaint = now;
+    }
     return;
   }
   if (now >= expires) return finish(false, "本局已超时。");
-  if (waitingAt) return;
+  if (waiting) return;
   const elapsed = now - startAt;
+  const targetFrame = Math.floor((elapsed * fps) / 1000);
+  if (elapsed >= 0 && targetFrame === round.frame) return;
   banner.value = elapsed < -470 ? "准备" : elapsed < 0 ? "出发！" : "";
   if (now > feedbackUntil) feedback.value = "";
-  const targetFrame = Math.floor((elapsed * fps) / 1000);
   while (round.frame < targetFrame) {
     const hit = advance(round);
     if (hit === undefined) continue;
@@ -127,10 +131,10 @@ function tick(now) {
     feedbackUntil = now + 470;
     tone(hit ? 630 : 165);
     if (round.score >= 5 || !round.lives) return finish(round.score >= 5);
-    if (props.challenge && round.index === 2) {
-      waitingAt = now;
-      checkpoint = getNextSteps();
-      banner.value = "同步赛道中…";
+    if (props.challenge && round.index === 2) void getNextSteps();
+    if (round.index === round.steps.length) {
+      waiting = true;
+      banner.value = "正在同步进度…";
       return;
     }
   }
@@ -138,7 +142,7 @@ function tick(now) {
 }
 
 function input(action) {
-  if (!active.value || (waitingAt && props.kind !== "flight")) return;
+  if (!active.value || (waiting && props.kind !== "flight")) return;
   if (props.kind === "orbit" && (performance.now() < startAt || round.inputs.length)) return;
   if (props.kind === "flight") {
     const held = round.inputs.length ? round.inputs.at(-1) === 1 : round.lifting;

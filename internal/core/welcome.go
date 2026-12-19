@@ -14,7 +14,7 @@ import (
 
 const welcomeTool = "welcome-template"
 
-var welcomeVariable = regexp.MustCompile("[{](昵称|用户名|提及|用户ID|群名)[}]")
+var welcomeVariable = regexp.MustCompile("@[{]NAME[}]|[{](昵称|NAME|用户名|USERNAME|提及|MENTION|用户ID|USERID|群名|GROUPNAME)[}]")
 
 // 只解析模板本身。用户昵称和群名中的花括号、标签和换行按原文显示。
 func renderWelcome(template, title string, user tg.User) string {
@@ -29,8 +29,14 @@ func renderWelcome(template, title string, user tg.User) string {
 	if user.Username != "" {
 		handle = "@" + user.Username
 	}
+	userID := itoa(user.ID)
 	values := map[string]string{
-		"{昵称}": name, "{提及}": name, "{用户名}": handle, "{用户ID}": itoa(user.ID), "{群名}": title,
+		"{昵称}": name, "{NAME}": name,
+		"{用户名}": handle, "{USERNAME}": handle,
+		"{提及}": name, "{MENTION}": name,
+		"{用户ID}": userID, "{USERID}": userID,
+		"{群名}": title, "{GROUPNAME}": title,
+		"@{NAME}": "@" + strings.TrimLeft(name, "@"),
 	}
 	// 为私聊预览的标题留出空间，变量展开过长时只截取可见文本，保持链接完整。
 	remaining := 3900
@@ -40,7 +46,7 @@ func renderWelcome(template, title string, user tg.User) string {
 			return
 		}
 		if link {
-			out.WriteString("<a href=\"tg://user?id=" + itoa(user.ID) + "\">")
+			out.WriteString("<a href=\"tg://user?id=" + userID + "\">")
 		}
 		for i, r := range text {
 			remaining--
@@ -61,7 +67,7 @@ func renderWelcome(template, title string, user tg.User) string {
 	for _, match := range welcomeVariable.FindAllStringIndex(template, -1) {
 		write(template[pos:match[0]], false)
 		key := template[match[0]:match[1]]
-		link := key == "{提及}" && !mentioned
+		link := !mentioned && (key == "{提及}" || key == "{MENTION}" || key == "@{NAME}")
 		write(values[key], link)
 		mentioned = mentioned || link
 		pos = match[1]
@@ -101,16 +107,26 @@ func (s *Service) showWelcomeDraft(ctx context.Context, user tg.User, chat model
 		text = "<b>消息预览 · 以你为例</b>\n" + renderWelcome(draft.Text, chat.Title, user)
 		kb = keyboard(row(button("✏️ 继续编辑", "back")), row(save, cancel))
 	} else {
-		text = "<b>编辑欢迎消息 · " + esc(chat.Title) + "</b>\n\n<code>" + esc(draft.Text) + "</code>\n\n"
+		text = "<b>编辑欢迎消息 · " + esc(chat.Title) + "</b>\n"
 		if draft.Append {
-			text += "下一条文字将追加到末尾。"
+			text += "下一条消息将追加到草稿末尾。"
 		} else {
-			text += "发送文字替换正文，或点击变量追加到末尾。"
+			text += "直接发送完整欢迎语，可换行。"
 		}
-		text += "\n昵称示例为小林，用户名示例为 @lin，缺失时用昵称。提及可点击，用户 ID 为数字，群名取当前群。\n纯文本沿用原有欢迎称呼。"
+		text += "点「保存」后生效。\n\n" +
+			"<b>可用变量</b>（点按复制）\n" +
+			"<code>{NAME}</code> 或 <code>{昵称}</code> → 小林\n" +
+			"<code>{GROUPNAME}</code> 或 <code>{群名}</code> → 当前群名\n" +
+			"<code>{USERNAME}</code> 或 <code>{用户名}</code> → @lin，缺少时用昵称\n" +
+			"<code>{USERID}</code> 或 <code>{用户ID}</code> → 1720386\n" +
+			"<code>{MENTION}</code> 或 <code>{提及}</code> → 小林\n" +
+			"<code>@{NAME}</code> → @小林。仅首处提及可点击。\n\n" +
+			"<b>示例</b>\n<code>欢迎@{NAME}加入{GROUPNAME}！\n请先阅读群规，禁止广告🚫。</code>\n" +
+			"纯文本会自动加上欢迎称呼。"
+		if trim(draft.Text) != "" {
+			text += "\n\n<b>当前草稿</b>\n<code>" + esc(draft.Text) + "</code>"
+		}
 		kb = keyboard(
-			row(button("{昵称}", "{昵称}"), button("{用户名}", "{用户名}"), button("{提及}", "{提及}")),
-			row(button("{用户ID}", "{用户ID}"), button("{群名}", "{群名}")),
 			row(button(mark(draft.Append, "追加文字"), "append"), button("👁 预览", "preview")),
 			row(save, cancel),
 		)
@@ -161,10 +177,7 @@ func (s *Service) welcomeCallback(ctx context.Context, q *tg.CallbackQuery, mid 
 		draft.Append = !draft.Append
 	case "preview", "back":
 	default:
-		if welcomeVariable.FindString(action) != action || action == "" {
-			return bad("欢迎变量无效")
-		}
-		draft.Text += action
+		return bad("按钮已过期，请直接在欢迎语中填写变量。")
 	}
 	return s.showWelcomeDraft(ctx, q.From, acc.Chat, mid, draft, action == "preview")
 }

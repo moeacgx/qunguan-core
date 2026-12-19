@@ -169,10 +169,13 @@ func (s *Service) startVerify(ctx context.Context, chat model.Chat, user tg.User
 func (s *Service) sendVerifyEntry(ctx context.Context, v model.Verification, user tg.User, st model.Settings) (tg.Message, error) {
 	username := s.botUsername()
 	text := mention(user) + fmt.Sprintf(" 请在 %d 秒内私聊机器人完成入群验证。", v.TimeoutSec)
-	kb := keyboard(row(tg.InlineButton{Text: "去私聊验证", URL: "https://t.me/" + username + "?start=" + verifyStartPrefix + v.ID}))
-	canRevive := v.FailPenalty != nil && v.FailPenalty.Action == model.PenaltyMute || v.FailPenalty == nil && v.FailAction == "restrict"
+	kb := keyboard(row(tg.InlineButton{Text: "🤖 去私聊验证", URL: "https://t.me/" + username + "?start=" + verifyStartPrefix + v.ID}))
+	canRevive := v.FailPenalty == nil && v.FailAction == "restrict"
+	if v.FailPenalty != nil {
+		canRevive = v.FailPenalty.Action == model.PenaltyMute || v.FailPenalty.Action == model.PenaltyBan
+	}
 	if canRevive && st.RevivalEnabled && s.revivalURL() != "" && !v.PriorRestricted {
-		text += "\n验证失败后可私聊发送 /revive 查看复活资格。"
+		text += "\n🎮 验证失败后，私聊发送 /revive 查看受限群聊和复活资格。"
 	}
 	if st.AdminApproval {
 		kb.InlineKeyboard = append(kb.InlineKeyboard, row(btn("✅ 管理员直接放行", "vf:"+v.ID+":approve")))
@@ -410,10 +413,18 @@ func (s *Service) passVerifyLocked(ctx context.Context, v model.Verification) er
 	}
 	s.clearVerificationPrompt(claimed)
 	if remaining := v.PriorUntil - time.Now().Unix(); v.PriorRestricted && remaining > 0 && remaining < 40 {
-		s.notice(ctx, v.ChatID, "result", "验证已通过。原有限制到期后将恢复发言权限。")
+		s.notice(ctx, v.ChatID, "result", "✅ "+mention(s.verificationUser(v.UserID))+" 验证已通过。原有限制到期后将恢复发言权限。")
 		return nil
 	}
 	return s.completeVerifyPass(ctx, claimed)
+}
+
+func (s *Service) verificationUser(id int64) tg.User {
+	u, ok := s.store.User(id)
+	if !ok {
+		return tg.User{ID: id, FirstName: itoa(id)}
+	}
+	return tg.User{ID: id, FirstName: u.FirstName, LastName: u.LastName, Username: u.Username}
 }
 
 func (s *Service) completeVerifyPass(ctx context.Context, claimed model.Verification) error {
@@ -429,20 +440,21 @@ func (s *Service) completeVerifyPass(ctx context.Context, claimed model.Verifica
 	}); err != nil {
 		return bad("权限恢复结果未能保存，请联系管理员核对。")
 	}
+	user := s.verificationUser(claimed.UserID)
+	prefix := "✅ " + mention(user) + " "
 	if !speak && claimed.NewMemberMuted {
 		s.modlog(claimed.ChatID, claimed.UserID, "verify", "passed", "通过验证，仍受发言限制")
-		s.notice(ctx, claimed.ChatID, "result", "验证已通过，当前仍在禁言期。")
+		s.notice(ctx, claimed.ChatID, "result", prefix+"验证已通过，当前仍在禁言期。")
 	} else if !speak {
 		s.modlog(claimed.ChatID, claimed.UserID, "verify", "passed", "原有或管理员限制仍在，没有额外放宽")
-		s.notice(ctx, claimed.ChatID, "result", "验证已通过，但还有其他限制，没有放宽发言。")
+		s.notice(ctx, claimed.ChatID, "result", prefix+"验证已通过，但还有其他限制，没有放宽发言。")
 		return nil
 	} else {
-		s.notice(ctx, claimed.ChatID, "result", "验证通过，可以发言了。")
+		s.notice(ctx, claimed.ChatID, "result", prefix+"验证通过，可以发言了。")
 		s.modlog(claimed.ChatID, claimed.UserID, "verify", "passed", claimed.Type)
 	}
-	if u, ok := s.store.User(claimed.UserID); ok {
-		chat, _ := s.store.Chat(claimed.ChatID)
-		s.sendWelcome(ctx, chat, tg.User{ID: u.ID, FirstName: u.FirstName, LastName: u.LastName, Username: u.Username}, s.store.Settings(claimed.ChatID))
+	if chat, ok := s.store.Chat(claimed.ChatID); ok {
+		s.sendWelcome(ctx, chat, user, s.store.Settings(claimed.ChatID))
 	}
 	return nil
 }
@@ -532,7 +544,7 @@ func (s *Service) applyVerifyFailLocked(ctx context.Context, v model.Verificatio
 			return
 		}
 		s.modlog(v.ChatID, v.UserID, "verify", "punished_ban", status)
-		s.notice(ctx, v.ChatID, "result", "验证未通过，已移出群并禁止再次加入。封禁只能由管理员解除。")
+		s.offerRecovery(ctx, v, "ban", 0, "验证未通过，已移出群并封禁。")
 	case model.PenaltyMute:
 		minutes := clampMuteMinutes(p.MuteMinutes)
 		if err := s.muteAfterVerify(ctx, v, minutes); err != nil {

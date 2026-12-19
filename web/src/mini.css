@@ -27,6 +27,11 @@ body { margin: 0; background: #edf1f7; color: #142232; font: 14px/1.55 Inter, 'M
 .mini-intro .mini-mark { margin: 0 auto 16px; }
 .mini-intro button,.picker > .btn-secondary { width: 100%; min-height: 42px; }
 .picker > p { padding: 16px 0; }
+.picker h2 { margin: 16px 0 4px; font-size: 15px; }
+.restricted-group { display: flex; align-items: center; gap: 10px; padding: 13px 0; border-bottom: 1px solid var(--line); }
+.restricted-group > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.restricted-group small { margin-top: 3px; }
+.restricted-group button { flex: none; }
 .picker > .btn-secondary { margin-top: 12px; }
 .mini-root .mini-item { width: 100%; text-align: left; padding: 14px 3px; border-radius: 0; border-bottom: 1px solid var(--line); color: #192c42; background: white; }
 .mini-item span:nth-child(2), .mini-profile > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }

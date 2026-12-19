@@ -433,12 +433,12 @@ func (s *Server) chats(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	list, err := s.svc.VisibleChats(r.Context(), u.ID)
-	if err != nil {
-		writeErr(w, err)
+	list := s.svc.ChatDirectory(r.Context(), u.ID)
+	if miniRequest(r) {
+		writeJSON(w, http.StatusOK, list)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"chats": list})
+	writeJSON(w, http.StatusOK, map[string]any{"chats": list.Chats})
 }
 
 func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
@@ -464,6 +464,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		ExpectedAIAvailable  *bool               `json:"expected_ai_available"`
 		ReminderSeconds      map[string]int      `json:"reminder_seconds"`
+		VerifyResultDisabled *bool               `json:"verify_result_disabled"`
 		AdminApproval        *bool               `json:"admin_approval"`
 		RevivalEnabled       *bool               `json:"revival_enabled"`
 		RevivalMode          *string             `json:"revival_mode"`
@@ -540,9 +541,10 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		restriction = &model.NewMemberRestriction{Enabled: *value.Enabled, Minutes: *value.Minutes}
 	}
 	st, err := s.svc.PatchSettings(r.Context(), u.ID, id, core.SettingsPatch{
-		ExpectedAIAvailable: body.ExpectedAIAvailable,
-		ReminderSeconds:     body.ReminderSeconds,
-		AdminApproval:       body.AdminApproval, RevivalEnabled: body.RevivalEnabled,
+		ExpectedAIAvailable:  body.ExpectedAIAvailable,
+		ReminderSeconds:      body.ReminderSeconds,
+		VerifyResultDisabled: body.VerifyResultDisabled,
+		AdminApproval:        body.AdminApproval, RevivalEnabled: body.RevivalEnabled,
 		RevivalMode: body.RevivalMode, RevivalGames: body.RevivalGames,
 		ExpectedUpdatedAt:  body.ExpectedUpdatedAt,
 		NicknameDirectOnly: body.NicknameDirectOnly, BioDirectOnly: body.BioDirectOnly,

@@ -17,7 +17,10 @@ async function request(action, id, fields = {}) {
   const response = await fetch("/api/revive", {
     method: "POST",
     headers: { "Content-Type": "application/json", "X-QG-Client": "mini" },
+    signal: AbortSignal.timeout(15000),
     body: JSON.stringify({ action: `verify-${action}`, id, init_data: initData, protocol: 2, ...fields }),
+  }).catch(() => {
+    throw new Error("连接中断，请返回私聊重新打开验证小程序。");
   });
   const data = await response.json().catch(() => null);
   if (!response.ok || !data) throw new Error(data?.error || "验证已结束，请返回群组。 ");

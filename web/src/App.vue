@@ -5,7 +5,7 @@ import MiniWorkspace from "./MiniWorkspace.vue";
 import WelcomeEditor from "./WelcomeEditor.vue";
 import VerificationMenu from "./VerificationMenu.vue";
 import ReminderDuration from "./ReminderDuration.vue";
-import { verificationMethods, reminderLabels } from "./verification.js";
+import { verificationMethods, reminderLabels, reminderSeconds, restrictionLabels } from "./verification.js";
 import { games } from "./arcade.js";
 import "./mini.css";
 import { copyRules, rulePatch } from "./rule-baseline.js";
@@ -24,7 +24,11 @@ import { copyPenalties, penaltyDraft, penaltyPatch, penaltyErrors, joinDraft, jo
 const config = ref({});
 const me = ref(null);
 const chats = ref([]);
+const restricted = ref([]);
+const restrictionsIncomplete = ref(false);
+const revivalGroup = ref(null);
 const current = ref(null);
+const Revival = defineAsyncComponent(() => import("./Revival.vue"));
 const CloneSettings = defineAsyncComponent(() => import("./CloneSettings.vue"));
 const DeletedMembers = defineAsyncComponent(() => import("./DeletedMembers.vue"));
 const cloneApplying = ref(false);
@@ -143,12 +147,14 @@ const confirmAction = ref(null); // { type, params, label }
 const miniLoading = ref(true);
 
 const miniSearch = ref("");
+const restrictedMatches = computed(() => restricted.value.filter(group => group.title.toLowerCase().includes(miniSearch.value.trim().toLowerCase())));
 const selectable = computed(() => chats.value.filter(view => `${view.chat.title} ${view.chat.id}`.toLowerCase().includes(miniSearch.value.trim().toLowerCase())));
 const form = reactive({
   cleanup: {},
   welcome_enabled: false,
   welcome_text: "",
   verify_enabled: false,
+  verify_result_disabled: false,
   verify_type: "math",
   verify_timeout_sec: 60,
   verify_fail_action: "kick",
@@ -236,6 +242,8 @@ async function refreshChats() {
     if (generation !== chatsGeneration) return;
     if (!Array.isArray(data.chats)) throw new Error("服务器未返回有效的群组列表");
     chats.value = data.chats;
+    restricted.value = data.restricted ?? [];
+    restrictionsIncomplete.value = !!data.incomplete;
     if (current.value && !chats.value.some(view => view.chat.id === current.value.chat.id)) {
       chatGeneration++;
       chatController?.abort();
@@ -264,6 +272,9 @@ async function logout() {
   chatController?.abort();
   me.value = null;
   chats.value = [];
+  restricted.value = [];
+  restrictionsIncomplete.value = false;
+  revivalGroup.value = null;
   current.value = null;
   logs.value = [];
   audits.value = [];
@@ -289,10 +300,11 @@ function fillForm(s) {
   form.revival_games = [...(s.revival_games || Object.keys(games))];
   form.admin_approval = !!s.admin_approval;
   form.revival_enabled = !!s.revival_enabled;
-  form.cleanup = Object.fromEntries(Object.keys(reminderLabels).map(key => [key, s.cleanup?.[key] ?? 0]));
+  form.cleanup = Object.fromEntries(Object.keys(reminderLabels).map(key => [key, reminderSeconds(s, key)]));
   form.welcome_enabled = !!s.welcome_enabled;
   form.welcome_text = s.welcome_text || "";
   form.verify_enabled = !!s.verify_enabled;
+  form.verify_result_disabled = !!s.verify_result_disabled;
   form.verify_type = s.verify_type || "math";
   form.verify_timeout_sec = s.verify_timeout_sec || 60;
   form.verify_fail_action = s.verify_fail_action || "kick";
@@ -388,12 +400,13 @@ function settingsBody(page) {
     const reminders = {};
     const keys = page === "verify" ? verificationReminders.value : ["welcome"];
     for (const key of keys) {
+      if (key === "result" && form.verify_result_disabled) continue;
       const seconds = form.cleanup[key];
       if (!Number.isInteger(seconds) || seconds < 0 || seconds > 86400) {
         if (page === "verify") verifyPane.value = "cleanup";
         throw new Error(reminderLabels[key] + "保留时间需为 0 到 86400 秒。");
       }
-      if (seconds !== (original.cleanup?.[key] ?? 0)) reminders[key] = seconds;
+      if (seconds !== reminderSeconds(original, key)) reminders[key] = seconds;
     }
     if (Object.keys(reminders).length) body.reminder_seconds = reminders;
   }
@@ -409,7 +422,7 @@ function settingsBody(page) {
   }
   switch (page) {
     case "verify": {
-      toggles("admin_approval", "revival_enabled", "verify_enabled", "nickname_enabled", "bio_enabled", "nickname_direct_only", "bio_direct_only");
+      toggles("admin_approval", "revival_enabled", "verify_enabled", "verify_result_disabled", "nickname_enabled", "bio_enabled", "nickname_direct_only", "bio_direct_only");
       Object.assign(body, joinPatch(joinScreening, chatJoinBaseline.value));
       const validTimeout = Number.isInteger(form.verify_timeout_sec) && form.verify_timeout_sec >= 1 && form.verify_timeout_sec <= 900;
       if (form.verify_enabled && !validTimeout) {
@@ -602,6 +615,7 @@ onMounted(() => {
 });
 function goList() {
   if (chatSaving.value) return;
+  revivalGroup.value = null;
   chatGeneration++;
   chatController?.abort();
   current.value = null;
@@ -613,7 +627,8 @@ function goList() {
 }
 </script>
 <template>
-  <main class="mini-root">
+  <Revival v-if="revivalGroup" :group="revivalGroup" @back="goList" />
+  <main v-else class="mini-root">
     <div v-if="!current && me" class="mini-top">
       <strong>我的群组与频道</strong>
       <button v-if="me" class="mini-back" @click="logout">退出</button>
@@ -642,7 +657,7 @@ function goList() {
         </div>
       </div>
 
-    <section v-if="miniLoading || chatLoading && !current" class="sheet loading" role="status">正在核对 Telegram 管理权限…</section>
+    <section v-if="miniLoading || chatLoading && !current" class="sheet loading" role="status">正在核对群聊和权限…</section>
     <section v-else-if="!me" class="sheet mini-intro">
       <div class="mini-mark">N</div><h1>群管小程序</h1>
       <p v-if="config.mini_configured">在机器人私聊里发送 /manage，点「📱 打开群管小程序」。</p>
@@ -654,7 +669,19 @@ function goList() {
       <input v-model="miniSearch" placeholder="搜索群组或频道" aria-label="搜索群组或频道" />
       <p v-if="loadingChats">正在刷新权限…</p>
       <p v-else-if="chatsError" class="error">{{chatsError}}</p>
-      <p v-else-if="!selectable.length">暂无有权管理的匹配群组或频道。</p>
+      <p v-else-if="!selectable.length && !restrictedMatches.length && !restrictionsIncomplete">{{ miniSearch.trim() ? '没有匹配的群组或频道。' : '暂无可管理的群组、频道或受限群聊。' }}</p>
+      <section v-if="restrictedMatches.length || restrictionsIncomplete" class="restricted-groups" aria-label="我的受限群聊">
+        <h2>我的受限群聊</h2>
+        <p v-if="restrictionsIncomplete" class="hint" role="status">部分群暂时无法核对，请稍后刷新。</p>
+        <div v-for="(group, index) in restrictedMatches" :key="group.id || index" class="restricted-group">
+          <div>
+            <b>{{ group.title }}</b> · {{ restrictionLabels[group.kind] }}
+            <small>{{ group.reason || ('小游戏复活 · 剩余 ' + group.remaining + ' 次') }}</small>
+          </div>
+          <button v-if="group.id && group.remaining && !group.reason" type="button" :disabled="loadingChats || !!chatsError" @click="revivalGroup = group">去复活</button>
+        </div>
+      </section>
+      <h2 v-if="restrictedMatches.length && selectable.length">我管理的群组与频道</h2>
       <button type="button" class="mini-item" :disabled="loadingChats" v-for="view in selectable" :key="view.chat.id" @click="openChat(view.chat.id)">
         <span class="mini-mark">{{view.chat.type==='channel'?'频':'群'}}</span>
         <span><b>{{view.chat.title || view.chat.id}}</b><small>{{typeLabel(view.chat.type)}} · {{view.can_manage?'可管理':'只读'}}</small></span>›
@@ -720,12 +747,12 @@ function goList() {
             <fieldset v-else-if="verifyPane === 'games' && supergroup">
               <legend>小游戏验证与复活</legend>
               <label><input type="checkbox" v-model="form.revival_enabled" :disabled="readOnly || !current.can_set_new_member_restriction" /> 允许成员私聊 /revive 复活</label>
-              <small v-if="form.revival_enabled">每次失败最多 3 局，仅解除该次验证禁言。所有封禁、违禁词处罚和额外禁言均不可复活。</small>
+              <small v-if="form.revival_enabled">每次入群验证失败后 24 小时内最多挑战 3 次，可解除本次验证造成的禁言或封禁。管理员和其他规则的处罚由群管理员处理。</small>
               <template v-if="form.revival_enabled || form.verify_type === 'arcade'">
                 <small v-if="form.verify_type === 'arcade'">入群验证从下方游戏池随机出题。分配方式用于失败后的复活。</small>
                 <p v-if="form.revival_enabled && current.revival_problem" class="hint">{{ current.revival_problem }}</p>
                 <p v-else-if="form.revival_enabled && (penalties.verify_failure.action || form.verify_fail_action) === 'kick'" class="hint">当前处置为踢出，成员可重新入群，无需复活。</p>
-                <p v-else-if="form.revival_enabled && penalties.verify_failure.action === 'ban'" class="hint">当前处置为封禁，解封请联系管理员。</p>
+                <p v-else-if="form.revival_enabled && penalties.verify_failure.action === 'ban'" class="hint">验证封禁需核对来源，通关解封后需通过原群链接重新加入。</p>
                 <div v-if="form.revival_enabled" class="choices" role="group" aria-label="分配方式">
                   <button v-for="[mode, label] in [['fixed','固定'],['random','随机分配'],['choice','成员自选']]" :key="mode" type="button" :disabled="readOnly || !current.can_set_new_member_restriction" :aria-pressed="form.revival_mode === mode" @click="setGameMode(mode)">{{ label }}</button>
                 </div>
@@ -746,7 +773,13 @@ function goList() {
             <fieldset v-else-if="verifyPane === 'cleanup'">
               <legend>消息清理</legend>
               <small>输入 0 表示一直保留，最长可设 86400 秒。</small>
-              <ReminderDuration v-for="kind in verificationReminders" :key="kind" v-model="form.cleanup[kind]" :kind="kind" :disabled="readOnly" />
+              <template v-for="kind in verificationReminders" :key="kind">
+                <template v-if="kind === 'result'">
+                  <label><input type="checkbox" v-model="form.verify_result_disabled" :true-value="false" :false-value="true" :disabled="readOnly" /> 在群里发送验证结果</label>
+                  <small v-if="form.verify_result_disabled">已关闭验证结果，进群欢迎仍按本群设置发送。</small>
+                </template>
+                <ReminderDuration v-if="kind !== 'result' || !form.verify_result_disabled" v-model="form.cleanup[kind]" :kind="kind" :disabled="readOnly" />
+              </template>
             </fieldset>
           </template>
 

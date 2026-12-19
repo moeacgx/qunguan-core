@@ -106,18 +106,22 @@ func reminderText(seconds int) string {
 
 func (s *Service) showList(ctx context.Context, userID, privateChat int64, messageID int) {
 	text, kb := s.listView(ctx, userID)
-	if url := s.revivalURL(); url != "" && s.hasRevival(userID) {
-		if kb == nil {
-			kb = keyboard()
-		}
-		kb.InlineKeyboard = append(kb.InlineKeyboard, row(revivalButton(url)))
-	}
 	s.present(ctx, userID, privateChat, messageID, text, kb, 0)
 }
 
 func (s *Service) listView(ctx context.Context, userID int64) (string, *tg.InlineKeyboard) {
-	chats, _ := s.VisibleChats(ctx, userID)
-	return s.renderList(userID, chats)
+	list := s.ChatDirectory(ctx, userID)
+	text, kb := s.renderList(userID, list.Chats)
+	if len(list.Restricted) > 0 {
+		if len(list.Chats) == 0 {
+			text = "<b>群管助手就绪</b>"
+		}
+		text += fmt.Sprintf("\n\n🔒 你在 %d 个群受到限制，发送 /revive 查看详情和复活资格。", len(list.Restricted))
+	}
+	if list.Incomplete {
+		text += "\n部分群暂时无法核对，请稍后刷新。"
+	}
+	return text, kb
 }
 
 // renderList draws the first screen from an already resolved chat set.
@@ -431,7 +435,7 @@ func (s *Service) renderRevival(head, id string, st model.Settings) (string, *tg
 		names = append(names, arcadeNames[kind])
 	}
 	body := head + "\n\n本群游戏 · " + strings.Join(names, "、")
-	body += "\n仅解除本次验证造成的禁言。封禁需由管理员处理。每次验证失败最多挑战 3 次。"
+	body += "\n成员可私聊发送 /revive 查看受限群聊。每次验证失败后 24 小时内最多挑战 3 次。\n通关可解除本次验证造成的禁言或封禁，解封后需重新入群。管理员及其他规则的处罚由管理员处理。"
 	if st.RevivalMode == "choice" {
 		body += "\n由成员自选游戏。"
 	} else if len(names) > 1 {

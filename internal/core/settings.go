@@ -14,6 +14,7 @@ import (
 type SettingsPatch struct {
 	ExpectedAIAvailable             *bool
 	ReminderSeconds                 map[string]int
+	VerifyResultDisabled            *bool
 	CleanupChange                   *cleanupChange
 	AdminApproval                   *bool
 	RevivalEnabled                  *bool
@@ -78,7 +79,7 @@ func sameRules(a, b []model.ModerationRule) bool {
 }
 
 func (p SettingsPatch) groupOnly() bool {
-	if len(p.ReminderSeconds) > 0 || p.CleanupChange != nil || p.AdminApproval != nil || p.RevivalEnabled != nil || p.RevivalMode != nil || p.RevivalGames != nil {
+	if len(p.ReminderSeconds) > 0 || p.CleanupChange != nil || p.VerifyResultDisabled != nil || p.AdminApproval != nil || p.RevivalEnabled != nil || p.RevivalMode != nil || p.RevivalGames != nil {
 		return true
 	}
 	return p.NicknameDirectOnly != nil || p.BioDirectOnly != nil || p.RateLimit != nil ||
@@ -274,8 +275,11 @@ func applyPatch(st *model.Settings, p SettingsPatch) error {
 		return settingsConflict()
 	}
 	// 小程序一次保存本页改动，沿用私聊的字段与时长限制。
-	if len(p.ReminderSeconds) > 0 && p.ExpectedUpdatedAt == nil {
+	if (len(p.ReminderSeconds) > 0 || p.VerifyResultDisabled != nil) && p.ExpectedUpdatedAt == nil {
 		return settingsConflict()
+	}
+	if p.VerifyResultDisabled != nil {
+		st.VerifyResultDisabled = *p.VerifyResultDisabled
 	}
 	for key, seconds := range p.ReminderSeconds {
 		if !validRuleChoice(key, "wrong", "result", "approval", "revival", "welcome") {

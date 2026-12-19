@@ -6,10 +6,13 @@ const mod = (n, d) => ((n % d) + d) % d;
 const mix = (a, b, f) => a + (b - a) * f;
 const random = (a, b) => mix(a, b, Math.random());
 
-// 三款游戏共用逻辑画布坐标，按两倍像素绘制。
+// 物理坐标固定，绘图分辨率按设备像素比调整，最多两倍。
 export function createArcadeScenes(canvas) {
-  let ctx = canvas.getContext("2d");
-  ctx.scale(2, 2);
+  const density = clamp(window.devicePixelRatio || 1, 1, 2);
+  canvas.width = Math.round(width * density);
+  canvas.height = Math.round(height * density);
+  let ctx = canvas.getContext("2d", { alpha: false });
+  ctx.scale(canvas.width / width, canvas.height / height);
   function rect(x, y, w, h, color, radius = 0) {
     ctx.fillStyle = color;
     if (!radius) {
@@ -60,20 +63,23 @@ export function createArcadeScenes(canvas) {
     ctx.lineWidth = size;
     ctx.stroke();
   }
-  // 场景中固定的远景先绘制一次，避免每帧重复生成城市和星空。
-  function layer(paint) {
-    const image = document.createElement("canvas");
-    image.width = 800;
-    image.height = 832;
-    const previous = ctx;
-    ctx = image.getContext("2d");
-    ctx.scale(2, 2);
-    paint();
-    ctx = previous;
-    return image;
-  }
-  function background(image) {
-    ctx.drawImage(image, 0, 0, width, height);
+  // 按需缓存本局用到的远景和重复图形，移动、旋转和缩放仍由每帧决定。
+  function layer(paint, x = 0, y = 0, w = width, h = height) {
+    let image;
+    return () => {
+      if (!image) {
+        image = document.createElement("canvas");
+        image.width = Math.ceil(w * density);
+        image.height = Math.ceil(h * density);
+        const previous = ctx;
+        ctx = image.getContext("2d");
+        ctx.scale(image.width / w, image.height / h);
+        ctx.translate(-x, -y);
+        paint();
+        ctx = previous;
+      }
+      ctx.drawImage(image, x, y, w, h);
+    };
   }
   function stars(amount, skyHeight) {
     for (let i = 0; i < amount; i++) {
@@ -133,10 +139,7 @@ export function createArcadeScenes(canvas) {
     rect(0, 151, 400, 265, shade(151, 416, "#75427a", "#362b60", "#172343"));
     glow(214, 151, 68, "#ff9978a3");
   });
-  function palm(x, y, scale, side) {
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.scale(scale * side, scale);
+  const palm = layer(() => {
     poly([-4, 0, 3, 0, -10, -48, -10, -92, -14, -93, -16, -50], "#211937");
     line(-4, -4, -15, -47, "#ba517a", 1.2);
     ctx.translate(-12, -91);
@@ -157,22 +160,21 @@ export function createArcadeScenes(canvas) {
       ctx.fill();
       ctx.restore();
     }
-    ctx.restore();
-  }
+  }, -60, -140, 96, 144);
   const horizon = 151;
   const roadDepth = height - horizon;
   const carDepth = 0.768;
   const roadY = (z) => horizon + roadDepth * z;
   const roadHalf = (z) => 15 + 209 * z;
-  function bend(z, t) {
-    return 200 + (Math.sin(t * 0.87) * 47 + 13 * Math.sin(t * 1.63)) * (1 - z) * (1 - z);
+  function bend(z, curve) {
+    return 200 + curve * (1 - z) * (1 - z);
   }
-  function laneX(lane, z, t) {
-    return bend(z, t) + (lane * roadHalf(z) * 2) / 3;
+  function laneX(lane, z, curve) {
+    return bend(z, curve) + (lane * roadHalf(z) * 2) / 3;
   }
-  function ribbon(left, right, near, far, t, color) {
-    const x1 = bend(far, t),
-      x2 = bend(near, t),
+  function ribbon(left, right, near, far, curve, color) {
+    const x1 = bend(far, curve),
+      x2 = bend(near, curve),
       w1 = roadHalf(far),
       w2 = roadHalf(near);
     poly(
@@ -189,27 +191,34 @@ export function createArcadeScenes(canvas) {
       color,
     );
   }
-  function freeway(t) {
-    background(sunset);
+  // 道路中心为二次曲线，宽度线性变化，每条连续色带只需绘制一个闭合路径。
+  function roadBand(left, right, curve, color) {
+    ctx.beginPath();
+    ctx.moveTo(bend(0, curve) + left * roadHalf(0), horizon);
+    ctx.quadraticCurveTo(200 + left * roadHalf(0.5), roadY(0.5), 200 + left * roadHalf(1), height);
+    ctx.lineTo(200 + right * roadHalf(1), height);
+    ctx.quadraticCurveTo(200 + right * roadHalf(0.5), roadY(0.5), bend(0, curve) + right * roadHalf(0), horizon);
+    ctx.closePath();
+    ctx.fillStyle = color;
+    ctx.fill();
+  }
+  function freeway(t, curve) {
+    sunset();
     const road = shade(151, 416, "#6a517d", "#363452", "#22233f", "#252744");
-    for (let i = 0; i < 41; i++) {
-      const z = i / 40,
-        next = (i + 1) / 40;
-      ribbon(-1, 1, next, z, t, road);
-      for (const side of [-1, 1]) {
-        ribbon(0.976 * side, 1.012 * side, next, z, t, "#f5e0c8");
-        ribbon(1.012 * side, 1.105 * side, next, z, t, "#ea4067");
-        ribbon(0.31 * side, 0.36 * side, next, z, t, "#fff2fa10");
-      }
+    roadBand(-1, 1, curve, road);
+    for (const side of [-1, 1]) {
+      roadBand(0.976 * side, 1.012 * side, curve, "#f5e0c8");
+      roadBand(1.012 * side, 1.105 * side, curve, "#ea4067");
+      roadBand(0.31 * side, 0.36 * side, curve, "#fff2fa10");
     }
     for (let i = 19; i >= 0; i--) {
       const distance = i - mod(t * 3.4, 1) + 1;
       const z = 1.26 / (1 + distance * 0.57),
         far = 1.26 / (1 + (distance + 0.55) * 0.57);
       for (const side of [-1, 1]) {
-        ribbon(0.322 * side, 0.349 * side, z, far, t, "#e9e3ffdc");
-        ribbon(1.012 * side, 1.105 * side, z, far, t, "#ffe2ec");
-        const x = bend(z, t) + roadHalf(z) * 1.19 * side;
+        ribbon(0.322 * side, 0.349 * side, z, far, curve, "#e9e3ffdc");
+        ribbon(1.012 * side, 1.105 * side, z, far, curve, "#ffe2ec");
+        const x = bend(z, curve) + roadHalf(z) * 1.19 * side;
         rect(x - 2 * z, roadY(z) - 25 * z, 4 * z, 25 * z, "#231934");
         rect(x - 2 * z, roadY(z) - 25 * z, 4 * z, 6 * z, "#77fbf5");
       }
@@ -217,17 +226,22 @@ export function createArcadeScenes(canvas) {
     for (const side of [-1, 1]) {
       for (let j = 8; j >= 0; j--) {
         const z = 1 / (1 + (j + 1 - mod(t * 0.74 + (side === 1 ? 0.4 : 0), 1)) * 1.18);
-        const x = bend(z, t) + side * (roadHalf(z) * 1.37 + 26);
-        palm(x, roadY(z), 0.27 + 1.91 * z, side);
+        const x = bend(z, curve) + side * (roadHalf(z) * 1.37 + 26);
+        const scale = 0.27 + 1.91 * z;
+        ctx.save();
+        ctx.translate(x, roadY(z));
+        ctx.scale(scale * side, scale);
+        palm();
+        ctx.restore();
       }
       for (const distance of [1.12, 1.24]) {
         for (let j = 0; j < 20; j++) {
           const a = j / 20,
             b = (j + 1) / 20;
           line(
-            bend(a, t) + side * distance * roadHalf(a),
+            bend(a, curve) + side * distance * roadHalf(a),
             roadY(a) - a * 13,
-            bend(b, t) + side * distance * roadHalf(b),
+            bend(b, curve) + side * distance * roadHalf(b),
             roadY(b) - b * 13,
             distance > 1.2 ? "#ffc2aa" : "#f369a5",
             0.75 + 3 * a,
@@ -236,11 +250,7 @@ export function createArcadeScenes(canvas) {
       }
     }
   }
-  function car(x, y, size, body, hero, tilt = 0) {
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(tilt);
-    ctx.scale(size, size);
+  function paintCar(body, hero) {
     ellipse(0, 0, 45, 8, "#090e28a8");
     if (hero) {
       glow(0, 4, 39, "#40efff7a");
@@ -284,12 +294,19 @@ export function createArcadeScenes(canvas) {
       ctx.textAlign = "center";
       ctx.fillText("NX", 0, -10);
     }
-    ctx.restore();
   }
-  function gateway(x, y, scale, t) {
+  const playerCar = layer(() => paintCar("#ffba37", true), -54, -60, 108, 108);
+  const purpleCar = layer(() => paintCar("#bd92ff", false), -54, -60, 108, 80);
+  const blueCar = layer(() => paintCar("#51bced", false), -54, -60, 108, 80);
+  function car(x, y, size, sprite, tilt = 0) {
     ctx.save();
     ctx.translate(x, y);
-    ctx.scale(scale, scale);
+    ctx.rotate(tilt);
+    ctx.scale(size, size);
+    sprite();
+    ctx.restore();
+  }
+  const gate = layer(() => {
     rect(-51, -89, 102, 90, shade(-89, 0, "#3effdb73", "#1dfadb16", "#70ffcc69"));
     ctx.shadowColor = "#20ffca";
     ctx.shadowBlur = 12;
@@ -300,25 +317,32 @@ export function createArcadeScenes(canvas) {
     }
     rect(-56, -92, 112, 8, "#70feda", 2);
     rect(-48, -91, 96, 3, "#f3fff2");
+  }, -78, -112, 156, 134);
+  function gateway(x, y, scale, t) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(scale, scale);
+    gate();
     ctx.translate(0, Math.sin(t * 7) * 3);
     for (const dy of [0, 14])
       poly([-17, -65 + dy, 0, -56 + dy, 17, -65 + dy, 17, -57 + dy, 0, -47 + dy, -17, -57 + dy], "#d0fff1");
     ctx.restore();
   }
   function raceScene(t, player, rows, steer) {
-    freeway(t);
+    const curve = Math.sin(t * 0.87) * 47 + 13 * Math.sin(t * 1.63);
+    freeway(t, curve);
     for (const row of rows.slice().reverse()) {
       if (row.wait > 3.65 || row.wait < -0.28) continue;
       const z = carDepth / (1 + row.wait * 0.95),
         size = z / carDepth;
       for (const lane of [-1, 0, 1]) {
-        const x = laneX(lane, z, t),
+        const x = laneX(lane, z, curve),
           y = roadY(z);
         if (lane === row.target) gateway(x, y, size, t);
-        else car(x, y, size * 0.84, lane === row.rival ? "#bd92ff" : "#51bced", false);
+        else car(x, y, size * 0.84, lane === row.rival ? purpleCar : blueCar);
       }
     }
-    car(laneX(player, carDepth, t), roadY(carDepth), 1.05, "#ffba37", true, steer * 0.11);
+    car(laneX(player, carDepth, curve), roadY(carDepth), 1.05, playerCar, steer * 0.11);
   }
   const sky = layer(() => {
     rect(0, 0, 400, 416, shade(0, 416, "#2576c3", "#5acced", "#fceabf", "#ffbd9b"));
@@ -383,7 +407,7 @@ export function createArcadeScenes(canvas) {
     ctx.restore();
   }
   function flightScene(t, altitude, rows, pitch) {
-    background(sky);
+    sky();
     for (let i = 0; i < 7; i++)
       cloud(530 - mod(i * 101 + t * 11, 700), 110 + ((i * 71) % 101), 0.62 + (i % 3) * 0.28, "#fffdf2aa");
     balloon(465 - mod(t * 19 + 210, 540), 95 + 12 * Math.sin(t * 0.9), 0.77);
@@ -457,7 +481,7 @@ export function createArcadeScenes(canvas) {
     glow(200, 210, 136, "#9c72fe75");
   });
   function orbitScene(t, angle, center, half, direction) {
-    background(space);
+    space();
     for (let i = 0; i < 19; i++) {
       const x = mod(i * 83 - t * (7 + (i % 3) * 4), 441),
         y = mod(i * 97 + t * (2 + (i % 3)), 441);
