@@ -261,7 +261,7 @@ const DefaultWelcomeText = "欢迎加入。请先看群规；若开启了入群�
 
 func DefaultSettings(chatID int64) Settings {
 	return Settings{
-		Cleanup:              defaultCleanup(),
+		Cleanup:              Cleanup{Welcome: 30, Result: 30},
 		AntiSpam:             DefaultAntiSpam(),
 		RateLimit:            DefaultRateLimit(),
 		NightMode:            DefaultNightMode(),

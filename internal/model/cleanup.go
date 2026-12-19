@@ -1,7 +1,5 @@
 package model
 
-import "encoding/json"
-
 // 发言与反垃圾沿用原有的提醒时长，其他提醒分别保存。零秒表示保留。
 type Cleanup struct {
 	Rules    int  `json:"rules,omitempty"`
@@ -20,18 +18,5 @@ type Cleanup struct {
 	Title    bool `json:"title,omitempty"`
 }
 
-func defaultCleanup() Cleanup {
-	return Cleanup{Welcome: 30, Result: 30}
-}
-
-// 旧存档可能缺少整个 cleanup 或仅缺少某一项。显式写入的 0 表示一直保留。
-func (s *Settings) UnmarshalJSON(data []byte) error {
-	type stored Settings
-	next := stored(*s)
-	next.Cleanup = defaultCleanup()
-	if err := json.Unmarshal(data, &next); err != nil {
-		return err
-	}
-	*s = Settings(next)
-	return nil
-}
+// 新群由 DefaultSettings 写入 30 秒。旧存档缺少 welcome 或 result 字段时，
+// 保留历史的 0 秒设置，避免把“保留”迁移成自动删除。
