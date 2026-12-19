@@ -428,10 +428,6 @@ func (s *Service) Revival(ctx context.Context, in RevivalInput) (any, error) {
 		text := "已解除本次验证禁言。"
 		switch v.RecoveryKind {
 		case "ban":
-			member, lookupErr := s.tg.GetChatMember(ctx, v.ChatID, uid)
-			if lookupErr != nil || !s.matchesRecovery(v, member) {
-				return nil, denied("当前封禁已变化，请联系群管理员核对。")
-			}
 			err = s.tg.UnbanChatMember(ctx, v.ChatID, uid)
 			text = "已解除本次验证封禁，请通过原群链接重新加入。"
 		case "mute":
