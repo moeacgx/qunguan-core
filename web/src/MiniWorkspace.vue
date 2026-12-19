@@ -23,7 +23,7 @@ const content = ref(null);
 const menuButton = ref(null);
 const searchInput = ref(null);
 const stayButton = ref(null);
-const activeTab = ref(null);
+const tabBar = ref(null);
 const narrow = window.matchMedia("(max-width: 870px)");
 const mobile = ref(narrow.matches);
 const chat = computed(() => props.view.chat);
@@ -120,6 +120,19 @@ function toggleMenu() {
   drawer.value = !drawer.value;
   nextTick(() => (drawer.value ? searchInput : menuButton).value?.focus());
 }
+function removeTab(id) {
+  tabs.value = tabs.value.filter(tab => tab !== id);
+}
+function closeTab(id) {
+  if (id === "overview" || props.busy || pending.value) return;
+  if (id === page.value) {
+    // 关闭当前页先走已有的草稿确认，选择继续编辑时保留标签。
+    go("close");
+    return;
+  }
+  removeTab(id);
+  nextTick(() => tabBar.value?.querySelector('[aria-current="page"]')?.focus({ preventScroll: true }));
+}
 function go(next) {
   if (props.busy || pending.value) return;
   drawer.value = false;
@@ -140,6 +153,11 @@ function visit(next) {
     emit(next);
     return;
   }
+  if (next === "close") {
+    const index = tabItems.value.findIndex(item => item.id === page.value);
+    next = tabItems.value[index - 1]?.id ?? "overview";
+    removeTab(page.value);
+  }
   search.value = "";
   page.value = next;
   if (!tabs.value.includes(next)) tabs.value.push(next);
@@ -147,7 +165,7 @@ function visit(next) {
   nextTick(() => {
     content.value?.scrollTo(0, 0);
     content.value?.focus({ preventScroll: true });
-    activeTab.value?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    tabBar.value?.querySelector(".mini-tab.current")?.scrollIntoView({ block: "nearest", inline: "nearest" });
   });
 }
 function discardAndLeave() {
@@ -199,8 +217,13 @@ onUnmounted(() => narrow.removeEventListener("change", updateWidth));
         <strong>{{ title }}</strong>
         <button class="mini-switch" :disabled="busy" @click="go('switch')"><WorkspaceIcon name="refresh" />切换</button>
       </div>
-      <nav ref="activeTab" class="mini-tabs" aria-label="最近打开">
-        <button v-for="item in tabItems" :key="item.id" :aria-current="page === item.id ? 'page' : undefined" :disabled="busy" @click="go(item.id)">{{ item.name }}</button>
+      <nav ref="tabBar" class="mini-tabs" aria-label="最近打开">
+        <div v-for="item in tabItems" :key="item.id" class="mini-tab" :class="{ current: page === item.id }">
+          <button type="button" :aria-current="page === item.id ? 'page' : undefined" :disabled="busy" @click="go(item.id)">{{ item.name }}</button>
+          <button v-if="item.id !== 'overview'" type="button" class="mini-tab-close" :aria-label="'关闭' + item.name + '标签'" :disabled="busy" @click="closeTab(item.id)">
+            <WorkspaceIcon name="close" />
+          </button>
+        </div>
       </nav>
       <div ref="content" class="mini-content" tabindex="-1">
         <slot name="feedback" />
