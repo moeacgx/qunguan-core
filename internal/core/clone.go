@@ -443,10 +443,9 @@ func (s *Service) checkCloneField(ctx context.Context, acc Access, src, dst mode
 	if reflect.DeepEqual(dst, next) {
 		return dst, nil
 	}
-	if (key == "mode" || key == "verify") && next.VerifyType == "turnstile" && next.VerifyEnabled {
-		status, _ := s.turnstileConfig(dst)
-		if status.Problem != "" {
-			return dst, bad("目标群需先配置自己的 Turnstile")
+	if next.VerifyType == "turnstile" && (key == "mode" || key == "verify" && next.VerifyEnabled) {
+		if err := checkTurnstileMode(acc, s.turnstileAvailable(dst.ChatID)); err != nil {
+			return dst, err
 		}
 	}
 	if key == "screening" && acc.Chat.Type != "supergroup" {
@@ -523,11 +522,6 @@ func (s *Service) applyClone(ctx context.Context, owner cloneOwner, source model
 			return bad("小游戏需要配置 HTTPS 入口")
 		}
 	}
-	if next.VerifyEnabled && next.VerifyType == "turnstile" && (slices.Contains(keys, "mode") || slices.Contains(keys, "verify")) {
-		if err := s.configureTurnstile(&next, SettingsPatch{}); err != nil {
-			return err
-		}
-	}
 	if slices.Contains(keys, "night") {
 		s.groupPermissionMu.Lock()
 		defer s.groupPermissionMu.Unlock()
@@ -535,6 +529,11 @@ func (s *Service) applyClone(ctx context.Context, owner cloneOwner, source model
 	if slices.Contains(keys, "mode") || slices.Contains(keys, "verify") || slices.Contains(keys, "games") || slices.Contains(keys, "revival") {
 		s.revivalMu.Lock()
 		defer s.revivalMu.Unlock()
+	}
+	if next.VerifyType == "turnstile" && (slices.Contains(keys, "mode") || next.VerifyEnabled && slices.Contains(keys, "verify")) {
+		if err := checkTurnstileMode(acc, s.turnstileAvailable(t.ID)); err != nil {
+			return err
+		}
 	}
 	if s.aiAvailable() != available {
 		return settingsConflict()

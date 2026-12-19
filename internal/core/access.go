@@ -22,7 +22,6 @@ type ChatView struct {
 	JEV                        JEVStatus      `json:"jev"`
 	CanSetNewMemberRestriction bool           `json:"can_set_new_member_restriction"`
 	CanScheduleNight           bool           `json:"can_schedule_night"`
-	CanSetTurnstile            bool           `json:"can_set_turnstile"`
 	RevivalProblem             string         `json:"revival_problem,omitempty"`
 	Chat                       model.Chat     `json:"chat"`
 	Settings                   model.Settings `json:"settings"`
@@ -177,7 +176,6 @@ func (s *Service) viewOf(acc Access) ChatView {
 		JEV:                        JEVStatus{Configured: available},
 		CanSetNewMemberRestriction: acc.Chat.Type == "supergroup" && !acc.ReadOnly && acc.Member.Flags().CanRestrictMembers && controlAllowed(acc.Member, st.ControlAccess) && acc.Bot.IsManager(),
 		CanScheduleNight:           !acc.ReadOnly && acc.Member.Flags().CanRestrictMembers,
-		CanSetTurnstile:            acc.Chat.Type == "supergroup" && !acc.ReadOnly && acc.Member.Flags().CanRestrictMembers && controlAllowed(acc.Member, st.ControlAccess) && acc.Bot.IsManager(),
 		RevivalProblem:             revivalProblem,
 		Chat:                       acc.Chat,
 		Settings:                   groupSettings(s.publicSettings(st), available),

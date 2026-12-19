@@ -120,7 +120,7 @@ onUnmounted(() => window.removeEventListener("hashchange",syncPage));
               <span class="nx-tile"><WorkspaceIcon :name="ic" /></span><small>{{name}}</small><strong>{{count==null?'—':count.toLocaleString('zh-CN')}}</strong>
             </button>
           </div>
-          <div class="nx-two"><button class="nx-panel nx-shortcut" @click="navigate('system')"><span class="nx-tile"><WorkspaceIcon name="system" /></span><div><h2>全局设置</h2><small>接入策略、机器人与 AI 服务</small></div><WorkspaceIcon name="arrow" /></button>
+          <div class="nx-two"><button class="nx-panel nx-shortcut" @click="navigate('system')"><span class="nx-tile"><WorkspaceIcon name="system" /></span><div><h2>全局设置</h2><small>接入策略、人机验证、机器人与 AI 服务</small></div><WorkspaceIcon name="arrow" /></button>
             <button class="nx-panel nx-shortcut" @click="navigate('defaults')"><span class="nx-tile"><WorkspaceIcon name="defaults" /></span><div><h2>新群默认模板</h2><small>仅首次接入时复制 · v{{data.template}}</small></div><WorkspaceIcon name="arrow" /></button></div>
           <section class="nx-panel"><h2>服务状态</h2>
             <button class="nx-line" @click="navigate('system')"><span>{{data.status.bot_username?'@'+data.status.bot_username:'机器人'}}</span><b>{{data.status.polling_running?'轮询中':data.status.bot_configured?'已停止':'待配置'}}</b></button>

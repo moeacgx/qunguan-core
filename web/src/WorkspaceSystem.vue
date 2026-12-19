@@ -16,11 +16,17 @@ const jev = reactive({ base_url: "", key: "", model: "", timeout_ms: 1500 });
 const savedJev = ref(null);
 const jevBusy = ref("");
 const jevFeedback = ref(null);
+const turnstile = ref(null);
+const siteKey = ref("");
+const secret = ref("");
+const turnstileBusy = ref("");
+const turnstileFeedback = ref(null);
+const keepSecret = computed(() => turnstile.value?.secret_set && turnstile.value.site_key === siteKey.value.trim());
 const tokenLabel = computed(() => ({ running: "运行中", unconfigured: "未配置", unknown: "状态未知" })[props.status?.bot_state] || (props.statusError ? "读取失败" : "待确认"));
 const cleanedUrl = computed(() => jev.base_url.trim().replace(/\/+$/, ""));
 const canReuseKey = computed(() => savedJev.value?.configured === true && cleanedUrl.value === savedJev.value.base_url);
 
-watch([tokenBusy, jevBusy], () => emit("busy", Boolean(tokenBusy.value || jevBusy.value)), { flush: "sync" });
+watch([tokenBusy, jevBusy, turnstileBusy], () => emit("busy", Boolean(tokenBusy.value || jevBusy.value || turnstileBusy.value)), { flush: "sync" });
 watch(() => [jev.base_url, jev.key, jev.model, jev.timeout_ms], () => {
   if (jevFeedback.value?.test) jevFeedback.value = null;
 }, { flush: "sync" });
@@ -115,11 +121,85 @@ async function submitJev(mode, form) {
   }
 }
 
+async function loadTurnstile() {
+  if (turnstileBusy.value) return;
+  turnstileBusy.value = "load";
+  turnstileFeedback.value = null;
+  try {
+    const result = await props.api("/api/owner/turnstile-config");
+    if (!Number.isInteger(result.revision)) throw new Error("无法读取人机验证设置。");
+    turnstile.value = result;
+    siteKey.value = result.site_key;
+    secret.value = "";
+  } catch (error) {
+    setFeedback(turnstileFeedback, "error", error.message);
+  } finally {
+    turnstileBusy.value = "";
+  }
+}
+
+async function saveTurnstile() {
+  if (!turnstile.value || turnstileBusy.value) return;
+  turnstileBusy.value = "save";
+  turnstileFeedback.value = null;
+  try {
+    const result = await props.api("/api/owner/turnstile-config", {
+      method: "PUT",
+      body: JSON.stringify({ site_key: siteKey.value.trim(), secret: secret.value.trim(), revision: turnstile.value.revision }),
+    });
+    if (!result.secret_set || !Number.isInteger(result.revision)) throw new Error("请重新读取人机验证设置。");
+    turnstile.value = result;
+    siteKey.value = result.site_key;
+    secret.value = "";
+    setFeedback(turnstileFeedback, "success", "已保存，所有启用人机验证的群将使用此小组件。");
+    emit("refresh");
+  } catch (error) {
+    if (error.status === 409) {
+      turnstile.value = null;
+      secret.value = "";
+    }
+    setFeedback(turnstileFeedback, "error", error.message);
+  } finally {
+    turnstileBusy.value = "";
+  }
+}
+
 onMounted(loadJev);
+onMounted(loadTurnstile);
 </script>
 
 <template>
   <div class="ow-system-grid">
+    <section class="ow-panel ow-form-panel ow-turnstile" aria-labelledby="ow-turnstile-title">
+      <div class="ow-section-heading">
+        <span class="ow-icon-tile"><WorkspaceIcon name="defaults" /></span>
+        <div>
+          <h2 id="ow-turnstile-title">Cloudflare Turnstile</h2>
+          <p v-if="turnstile?.hostname">入群人机验证共用此小组件。请允许域名 <strong>{{ turnstile.hostname }}</strong>。</p>
+        </div>
+        <span v-if="turnstile" class="ow-badge" :class="{ 'ow-badge-good': turnstile.secret_set }">{{ turnstile.secret_set ? '已配置' : '待配置' }}</span>
+      </div>
+      <p v-if="turnstileBusy === 'load'" role="status">正在读取人机验证配置…</p>
+      <button v-else-if="!turnstile" type="button" class="ow-button" @click="loadTurnstile">重新读取人机验证配置</button>
+      <form v-else class="ow-field-group" @submit.prevent="saveTurnstile" @input="turnstileFeedback = null">
+        <p v-if="turnstile.problem" class="ow-muted">{{ turnstile.problem }}</p>
+        <fieldset class="ow-form-fields ow-field-grid" :disabled="!!turnstileBusy || !turnstile.hostname || !turnstile.master_ready">
+          <legend class="ow-visually-hidden">人机验证小组件</legend>
+          <label class="ow-field"><span>Site Key</span>
+            <input v-model.trim="siteKey" type="text" required autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="小组件的公开密钥" />
+          </label>
+          <label class="ow-field"><span>Secret</span>
+            <input v-model="secret" type="password" :required="!keepSecret" autocomplete="new-password" :placeholder="keepSecret ? '已加密保存，更换时填写' : '与 Site Key 配对的密钥'" />
+          </label>
+        </fieldset>
+        <div class="ow-action-row">
+          <button type="submit" class="ow-button ow-primary" :disabled="!!turnstileBusy || !turnstile.master_ready || !turnstile.hostname || !siteKey.trim() || !secret.trim()">{{ turnstileBusy === 'save' ? '正在保存…' : '保存人机验证配置' }}</button>
+          <small v-if="turnstile.revision && secret.trim()">更换后，正在验证的成员会收到新入口并重新计时。</small>
+        </div>
+      </form>
+      <p v-if="turnstileFeedback" :role="turnstileFeedback.kind === 'error' ? 'alert' : 'status'" :class="'ow-feedback-' + turnstileFeedback.kind">{{ turnstileFeedback.text }}</p>
+    </section>
+
     <section class="ow-panel ow-form-panel" aria-labelledby="ow-bot-title">
       <div class="ow-section-heading"><span class="ow-icon-tile"><WorkspaceIcon name="bot" /></span><div><h2 id="ow-bot-title">机器人身份</h2><p>先验证 Token，再确认启用机器人。</p></div></div>
       <dl class="ow-definition">

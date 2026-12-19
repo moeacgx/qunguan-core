@@ -43,7 +43,7 @@ func (s *Service) startVerify(ctx context.Context, chat model.Chat, user tg.User
 		s.notice(ctx, chat.ID, "result", mention(user)+" 入群验证无法启动，请管理员核对成员权限和验证设置。")
 	}
 	if st.VerifyType == "turnstile" && chat.Type != "supergroup" {
-		manual("Turnstile 仅支持超级群，请更换验证方式。")
+		manual("人机验证仅支持超级群，请更换验证方式。")
 		return
 	}
 	if st.VerifyTimeoutSec < 1 {
@@ -117,7 +117,7 @@ func (s *Service) startVerify(ctx context.Context, chat model.Chat, user tg.User
 		pc := p
 		v.FailPenalty = &pc
 	}
-	problem := s.verificationProblem(v, s.store.Settings(chat.ID))
+	problem := s.verificationProblem(v)
 	if problem != "" {
 		v.RecheckAt = time.Now().Add(15 * time.Second)
 	} else {

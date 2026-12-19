@@ -190,7 +190,18 @@ type JoinRequestScreening struct {
 	CheckBio      bool `json:"check_bio"`
 }
 
+// 平台配置单独持久化。旧群的密文只能用原群 ID 解密。
+type TurnstileConfig struct {
+	SiteKey      string `json:"site_key"`
+	Sealed       string `json:"sealed"`
+	Rejected     bool   `json:"rejected,omitempty"`
+	Revision     uint64 `json:"revision"`
+	LegacyChatID int64  `json:"-"`
+}
+
 type TurnstileStatus struct {
+	SiteKey     string `json:"site_key"`
+	Revision    uint64 `json:"revision"`
 	Hostname    string `json:"hostname"`
 	MasterReady bool   `json:"master_ready"`
 	SecretSet   bool   `json:"secret_set"`
@@ -222,7 +233,7 @@ type Settings struct {
 	TurnstileSiteKey        string                `json:"turnstile_site_key,omitempty"`
 	TurnstileSealed         string                `json:"-"`
 	TurnstileRejected       bool                  `json:"turnstile_rejected,omitempty"`
-	TurnstileStatus         *TurnstileStatus      `json:"turnstile_status,omitempty"`
+	TurnstileAvailable      bool                  `json:"turnstile_available,omitempty"`
 	VerifyTimeoutSec        int                   `json:"verify_timeout_sec"`
 	VerifyFailAction        string                `json:"verify_fail_action"`
 	QAQuestion              string                `json:"qa_question"`

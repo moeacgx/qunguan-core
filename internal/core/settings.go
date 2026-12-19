@@ -42,8 +42,6 @@ type SettingsPatch struct {
 	WelcomeText                     *string
 	VerifyEnabled                   *bool
 	VerifyType                      *string
-	TurnstileSiteKey                *string
-	TurnstileSecret                 *string
 	VerifyTimeoutSec                *int
 	VerifyFailAction                *string
 	QAQuestion                      *string
@@ -87,7 +85,7 @@ func (p SettingsPatch) groupOnly() bool {
 		p.NewMemberRestriction != nil || p.AntiSpam != nil || p.SpeechChecks != nil || p.NightMode != nil ||
 		p.MemberStatisticsEnabled != nil || p.StatisticsEnabled != nil || p.ControlAccess != nil ||
 		p.ModerationRules != nil || p.WelcomeEnabled != nil || p.WelcomeText != nil || p.VerifyEnabled != nil ||
-		p.VerifyType != nil || p.TurnstileSiteKey != nil || p.TurnstileSecret != nil || p.VerifyTimeoutSec != nil || p.VerifyFailAction != nil ||
+		p.VerifyType != nil || p.VerifyTimeoutSec != nil || p.VerifyFailAction != nil ||
 		p.QAQuestion != nil || p.QAAnswers != nil || p.NicknameEnabled != nil ||
 		p.BioEnabled != nil || p.MessageCheckEnabled != nil || p.RequireAvatar != nil ||
 		p.RequireUsername != nil || p.Policy.touchesPolicy()
@@ -99,18 +97,19 @@ func (s *Service) PatchSettings(ctx context.Context, actor, chatID int64, p Sett
 		return model.Settings{}, err
 	}
 	if err := s.checkPatchPermissions(ctx, acc, actor, s.store.Settings(chatID), p); err != nil {
-		return s.store.Settings(chatID), err
+		return model.Settings{}, err
 	}
-	keysChanged := p.TurnstileSiteKey != nil || p.TurnstileSecret != nil
 	if p.NightMode != nil {
 		s.groupPermissionMu.Lock()
 		defer s.groupPermissionMu.Unlock()
 	}
-	verifyChange := p.VerifyEnabled != nil || p.VerifyType != nil || keysChanged
+	verifyChange := p.VerifyEnabled != nil || p.VerifyType != nil
 	if verifyChange || p.RevivalEnabled != nil || p.RevivalMode != nil || p.RevivalGames != nil {
 		s.revivalMu.Lock()
 		defer s.revivalMu.Unlock()
 	}
+	// 在存储事务前读取，验证方式与平台密钥变更由同一把锁串行处理。
+	turnstileReady := verifyChange && s.turnstileAvailable(chatID)
 	available := s.aiAvailable()
 	if p.ExpectedAIAvailable != nil && *p.ExpectedAIAvailable != available {
 		return model.Settings{}, settingsConflict()
@@ -142,16 +141,10 @@ func (s *Service) PatchSettings(ctx context.Context, actor, chatID int64, p Sett
 		if err := applyPatch(st, p); err != nil {
 			return err
 		}
-		if verifyChange && st.VerifyType == "turnstile" && st.VerifyEnabled && acc.Chat.Type != "supergroup" {
-			return bad("Turnstile 需要限制新成员发言，仅支持超级群。")
-		}
-		if !keysChanged && (wasTurnstile || st.VerifyType != "turnstile" || !st.VerifyEnabled) {
+		if !verifyChange || wasTurnstile || st.VerifyType != "turnstile" || !st.VerifyEnabled && p.VerifyType == nil {
 			return nil
 		}
-		if st.VerifyType == "turnstile" && st.VerifyEnabled && !acc.Bot.Flags().CanRestrictMembers {
-			return denied("机器人需要限制成员权限才能启用 Turnstile。")
-		}
-		return s.configureTurnstile(st, p)
+		return checkTurnstileMode(acc, turnstileReady)
 	})
 	if a := actionOf(ctx); a != nil && err == nil {
 		a.saved = true
@@ -159,17 +152,26 @@ func (s *Service) PatchSettings(ctx context.Context, actor, chatID int64, p Sett
 	return groupSettings(s.publicSettings(result), available), err
 }
 
+func checkTurnstileMode(acc Access, ready bool) error {
+	if acc.Chat.Type != "supergroup" {
+		return bad("人机验证仅支持超级群。")
+	}
+	if !ready {
+		return bad("人机验证暂不可用，请选择其他验证方式。")
+	}
+	if !acc.Bot.Flags().CanRestrictMembers {
+		return denied("机器人需要限制成员权限才能启用人机验证。")
+	}
+	return nil
+}
+
 // 两端克隆与单群保存沿用相同的权限校验。
 func (s *Service) checkPatchPermissions(ctx context.Context, acc Access, actor int64, settingsBeforeWrite model.Settings, p SettingsPatch) error {
 	if acc.Chat.IsChannel() && p.groupOnly() {
 		return denied("频道没有这项群功能")
 	}
-	keysChanged := p.TurnstileSiteKey != nil || p.TurnstileSecret != nil
-	if acc.Chat.Type != "supergroup" && (keysChanged || p.VerifyType != nil && *p.VerifyType == "turnstile") {
-		return bad("Turnstile 需要限制新成员发言，仅支持超级群。")
-	}
-	if keysChanged && !acc.Member.Flags().CanRestrictMembers {
-		return denied("管理 Turnstile 需要限制成员权限。")
+	if acc.Chat.Type != "supergroup" && p.VerifyType != nil && *p.VerifyType == "turnstile" {
+		return bad("人机验证仅支持超级群。")
 	}
 	if p.RevivalEnabled != nil || p.RevivalMode != nil || p.RevivalGames != nil {
 		if acc.Chat.Type != "supergroup" || !acc.Member.Flags().CanRestrictMembers {

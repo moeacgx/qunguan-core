@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -96,6 +97,20 @@ func main() {
 			slog.Error("startup failed", "phase", "init")
 			os.Exit(1)
 		}
+	}
+
+	// 首次部署可从受保护的文件导入。已有平台配置优先，重启时不会覆盖后台更新。
+	if path := os.Getenv("QG_TURNSTILE_BOOTSTRAP_FILE"); path != "" && svc.PlatformTurnstile().Revision == 0 {
+		var widget struct {
+			SiteKey string `json:"site_key"`
+			Secret  string `json:"secret"`
+		}
+		data, err := os.ReadFile(path)
+		if err != nil || json.Unmarshal(data, &widget) != nil || svc.PutPlatformTurnstile(widget.SiteKey, widget.Secret, 0) != nil {
+			slog.Error("启动时导入平台人机验证配置失败")
+			os.Exit(1)
+		}
+		slog.Info("已加密保存平台人机验证配置")
 	}
 
 	// Start polling and expiration if we have an active token

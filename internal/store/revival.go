@@ -7,19 +7,65 @@ import (
 	"qunguan/internal/model"
 )
 
-// 每次设置 Secret 都使用新的随机数加密。只允许当前群、当前密文版本的响应暂停验证。
-func (s *Store) RejectTurnstileSecret(expected model.Settings) (bool, error) {
+// 零表示只读平台配置。平台首次接管前，旧群仍使用各自原有的小组件。
+func (st *State) turnstileConfig(chatID int64) model.TurnstileConfig {
+	if chatID == 0 || st.TurnstileConfig.Revision != 0 {
+		return st.TurnstileConfig
+	}
+	group := st.Settings[chatID]
+	if group == nil {
+		return model.TurnstileConfig{}
+	}
+	return model.TurnstileConfig{
+		LegacyChatID: chatID, SiteKey: group.TurnstileSiteKey,
+		Sealed: group.TurnstileSealed, Rejected: group.TurnstileRejected,
+	}
+}
+
+func (s *Store) TurnstileConfig(chatID int64) model.TurnstileConfig {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st := s.st.Settings[expected.ChatID]
-	if st == nil || st.ChatID != expected.ChatID || st.TurnstileRejected || st.TurnstileSealed == "" ||
-		st.TurnstileSealed != expected.TurnstileSealed || st.TurnstileSiteKey != expected.TurnstileSiteKey {
+	return s.st.turnstileConfig(chatID)
+}
+
+var ErrTurnstileChanged = errors.New("人机验证设置已更新，请重新读取后保存")
+
+func (s *Store) PutTurnstileConfig(siteKey, sealed string, revision uint64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	previous := s.st.TurnstileConfig
+	if previous.Revision != revision {
+		return ErrTurnstileChanged
+	}
+	s.st.TurnstileConfig = model.TurnstileConfig{SiteKey: siteKey, Sealed: sealed, Revision: revision + 1}
+	checks := s.suspendTurnstileLocked(0, time.Now().UTC())
+	if err := s.persist(); err != nil {
+		s.st.TurnstileConfig = previous
+		for v, recheck := range checks {
+			v.RecheckAt = recheck
+		}
+		return err
+	}
+	return nil
+}
+
+// 拒绝响应只能暂停它使用的那一版配置，旧请求不能影响刚保存的密钥。
+func (s *Store) RejectTurnstileSecret(expected model.TurnstileConfig) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if expected.Sealed == "" || expected.Rejected || s.st.turnstileConfig(expected.LegacyChatID) != expected {
 		return false, nil
 	}
 	now := time.Now().UTC()
-	st.TurnstileRejected = true
-	st.UpdatedAt = now
-	s.suspendTurnstileLocked(expected.ChatID, now)
+	if expected.LegacyChatID == 0 {
+		s.st.TurnstileConfig.Rejected = true
+		s.st.TurnstileConfig.Revision++
+	} else {
+		group := s.st.Settings[expected.LegacyChatID]
+		group.TurnstileRejected = true
+		group.UpdatedAt = now
+	}
+	s.suspendTurnstileLocked(expected.LegacyChatID, now)
 	// 即使持久化暂时失败，也不能在本进程继续按过期处理。
 	return true, s.persist()
 }
@@ -28,7 +74,7 @@ func (s *Store) RejectTurnstileSecret(expected model.Settings) (bool, error) {
 func (s *Store) suspendTurnstileLocked(chatID int64, now time.Time) map[*model.Verification]time.Time {
 	previous := make(map[*model.Verification]time.Time)
 	for _, v := range s.st.Verify {
-		if v.ChatID == chatID && v.Type == "turnstile" && v.Status == "pending" && !v.RecoveryBlocked {
+		if (chatID == 0 || v.ChatID == chatID) && v.Type == "turnstile" && v.Status == "pending" && !v.RecoveryBlocked {
 			previous[v] = v.RecheckAt
 			v.RecheckAt = now
 		}
@@ -36,7 +82,7 @@ func (s *Store) suspendTurnstileLocked(chatID int64, now time.Time) map[*model.V
 	return previous
 }
 
-func (s *Store) SuspendUnavailableTurnstile(unavailable func(model.Settings) bool) error {
+func (s *Store) SuspendUnavailableTurnstile(unavailable func(model.TurnstileConfig) bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	checked := make(map[int64]bool)
@@ -46,8 +92,7 @@ func (s *Store) SuspendUnavailableTurnstile(unavailable func(model.Settings) boo
 			continue
 		}
 		if _, ok := checked[v.ChatID]; !ok {
-			st := s.st.Settings[v.ChatID]
-			checked[v.ChatID] = st == nil || unavailable(*st)
+			checked[v.ChatID] = s.st.Settings[v.ChatID] == nil || unavailable(s.st.turnstileConfig(v.ChatID))
 		}
 		if checked[v.ChatID] {
 			v.RecheckAt = time.Now().UTC()
