@@ -93,15 +93,9 @@ func (s *Service) homeKeyboard() *tg.InlineKeyboard {
 }
 
 func (s *Service) listKeyboard(chats []tg.InlineButton) *tg.InlineKeyboard {
-	rows := [][]tg.InlineButton{row(s.miniButton(0))}
-	if address := s.miniURL("/revive"); address != "" {
-		rows = append(rows, row(tg.InlineButton{Text: "🔒 我的受限群聊 · 复活", WebApp: &tg.WebAppInfo{URL: address}}))
-	}
+	var rows [][]tg.InlineButton
 	if kb := two(chats...); kb != nil {
 		rows = append(rows, kb.InlineKeyboard...)
-	}
-	if add := s.addTargetRow(); add != nil && !s.store.Policy().PauseJoins {
-		rows = append(rows, add)
 	}
 	rows = append(rows, []tg.InlineButton{btn("🔄 刷新群组列表", "groups")})
 	rows = append(rows, []tg.InlineButton{btn("🔙 返回首页", "home")})
