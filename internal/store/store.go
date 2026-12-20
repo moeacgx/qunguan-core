@@ -42,6 +42,7 @@ type State struct {
 	ActivationState  *owner.ActivationState           `json:"activation_state,omitempty"`
 	GlobalDefaults   *model.GlobalDefaults            `json:"global_defaults,omitempty"`
 	JEVConfig        *model.JEVConfig                 `json:"jev_config,omitempty"`
+	ModelConfigs     map[string]model.ModelConfig     `json:"model_configs,omitempty"`
 }
 
 func newState() *State {
@@ -101,6 +102,9 @@ func (st *State) normalize() {
 	}
 	if st.Logs == nil {
 		st.Logs = []model.ModLog{}
+	}
+	if st.ModelConfigs == nil {
+		st.ModelConfigs = map[string]model.ModelConfig{}
 	}
 }
 
@@ -889,4 +893,30 @@ func (s *Store) PutJEVConfig(jev *model.JEVConfig) error {
 		}
 		return nil
 	})
+}
+
+// ModelConfigs 返回模型能力配置的副本。
+func (s *Store) ModelConfigs() map[string]model.ModelConfig {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return cloneModelConfigs(s.st.ModelConfigs)
+}
+
+// PutModelConfigs 原子保存模型能力配置。
+func (s *Store) PutModelConfigs(configs map[string]model.ModelConfig) error {
+	return s.Update(func(st *State) error {
+		st.ModelConfigs = cloneModelConfigs(configs)
+		return nil
+	})
+}
+
+func cloneModelConfigs(in map[string]model.ModelConfig) map[string]model.ModelConfig {
+	if in == nil {
+		return map[string]model.ModelConfig{}
+	}
+	out := make(map[string]model.ModelConfig, len(in))
+	for id, cfg := range in {
+		out[id] = cfg
+	}
+	return out
 }
