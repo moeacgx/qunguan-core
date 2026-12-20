@@ -155,6 +155,7 @@ const form = reactive({
   welcome_enabled: false,
   welcome_text: "",
 	welcome_buttons: [],
+  welcome_button_layout: "double",
   verify_enabled: false,
   verify_result_disabled: false,
   verify_type: "math",
@@ -316,6 +317,7 @@ function fillForm(s) {
   form.welcome_enabled = !!s.welcome_enabled;
   form.welcome_text = s.welcome_text || "";
 	form.welcome_buttons = (s.welcome_buttons || []).map(button => ({ text: button.text || "", url: button.url || "" }));
+  form.welcome_button_layout = s.welcome_button_layout || "double";
   form.verify_enabled = !!s.verify_enabled;
   form.verify_result_disabled = !!s.verify_result_disabled;
   form.verify_type = s.verify_type || "math";
@@ -468,6 +470,7 @@ function settingsBody(page) {
       toggles("welcome_enabled");
       body.welcome_text = form.welcome_text;
 		body.welcome_buttons = form.welcome_buttons;
+		body.welcome_button_layout = form.welcome_button_layout;
       break;
     case "new":
       change("new_member_restriction", form.new_member_restriction, original.new_member_restriction ?? { enabled: false, minutes: 1 });

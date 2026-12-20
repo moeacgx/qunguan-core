@@ -78,12 +78,13 @@ func renderWelcome(template, title string, user tg.User) string {
 }
 
 type welcomeDraft struct {
-	Text        string
-	Buttons     []model.WelcomeButton
-	Version     time.Time
-	Append      bool
-	ButtonInput bool
-	ButtonIndex int
+	Text         string
+	Buttons      []model.WelcomeButton
+	ButtonLayout string
+	Version      time.Time
+	Append       bool
+	ButtonInput  bool
+	ButtonIndex  int
 }
 
 func readWelcomeDraft(panel model.Panel, user, chat int64, mid int) (welcomeDraft, error) {
@@ -100,6 +101,7 @@ func (s *Service) showWelcomeDraft(ctx context.Context, user tg.User, chat model
 	if utf8.RuneCountInString(draft.Text) > 1000 {
 		return bad("欢迎消息最多 1000 个字符，请缩短后重试。")
 	}
+	draft.ButtonLayout = normalizeWelcomeButtonLayout(draft.ButtonLayout)
 	button := func(label, action string) tg.InlineButton {
 		return btn(label, "wc:"+itoa(chat.ID)+":"+action)
 	}
@@ -109,7 +111,7 @@ func (s *Service) showWelcomeDraft(ctx context.Context, user tg.User, chat model
 	var kb *tg.InlineKeyboard
 	if preview {
 		text = "<b>消息预览 · 以你为例</b>\n" + renderWelcome(draft.Text, chat.Title, user)
-		kb = welcomeMessageKeyboard(draft.Buttons)
+		kb = welcomeMessageKeyboard(draft.Buttons, draft.ButtonLayout)
 		if kb == nil {
 			kb = &tg.InlineKeyboard{}
 		}
@@ -135,7 +137,7 @@ func (s *Service) showWelcomeDraft(ctx context.Context, user tg.User, chat model
 			text += "\n\n<b>当前草稿</b>\n<code>" + esc(draft.Text) + "</code>"
 		}
 		if len(draft.Buttons) > 0 {
-			text += "\n\n<b>消息按钮</b>\n"
+			text += "\n\n<b>消息按钮 · " + welcomeButtonLayoutLabel(draft.ButtonLayout) + "</b>\n"
 			for i, item := range draft.Buttons {
 				text += strconv.Itoa(i+1) + ". " + esc(item.Text) + " · <code>" + esc(item.URL) + "</code>\n"
 			}
@@ -143,6 +145,7 @@ func (s *Service) showWelcomeDraft(ctx context.Context, user tg.User, chat model
 		kb = keyboard(
 			row(button(mark(draft.Append, "追加文字"), "append"), button("👁 预览", "preview")),
 			row(button("➕ 添加按钮", "button-add")),
+			row(button(mark(draft.ButtonLayout == model.WelcomeButtonLayoutSingle, "单列按钮"), "layout-single"), button(mark(draft.ButtonLayout == model.WelcomeButtonLayoutDouble, "双列按钮"), "layout-double")),
 		)
 		for i, item := range draft.Buttons {
 			kb.InlineKeyboard = append(kb.InlineKeyboard, row(button("✏️ "+item.Text, "button-edit:"+strconv.Itoa(i)), button("🗑 删除", "button-del:"+strconv.Itoa(i))))
@@ -154,11 +157,29 @@ func (s *Service) showWelcomeDraft(ctx context.Context, user tg.User, chat model
 	return s.presentToolDraft(ctx, user.ID, chat.ID, mid, welcomeTool, text, kb, draft)
 }
 
-func welcomeMessageKeyboard(buttons []model.WelcomeButton) *tg.InlineKeyboard {
-	rows := make([][]tg.InlineButton, 0, (len(buttons)+1)/2)
-	for i := 0; i < len(buttons); i += 2 {
-		rowButtons := make([]tg.InlineButton, 0, 2)
-		for _, item := range buttons[i:min(i+2, len(buttons))] {
+func normalizeWelcomeButtonLayout(layout string) string {
+	if layout == model.WelcomeButtonLayoutSingle {
+		return model.WelcomeButtonLayoutSingle
+	}
+	return model.WelcomeButtonLayoutDouble
+}
+
+func welcomeButtonLayoutLabel(layout string) string {
+	if normalizeWelcomeButtonLayout(layout) == model.WelcomeButtonLayoutSingle {
+		return "单列"
+	}
+	return "双列"
+}
+
+func welcomeMessageKeyboard(buttons []model.WelcomeButton, layout string) *tg.InlineKeyboard {
+	columns := 2
+	if normalizeWelcomeButtonLayout(layout) == model.WelcomeButtonLayoutSingle {
+		columns = 1
+	}
+	rows := make([][]tg.InlineButton, 0, (len(buttons)+columns-1)/columns)
+	for i := 0; i < len(buttons); i += columns {
+		rowButtons := make([]tg.InlineButton, 0, columns)
+		for _, item := range buttons[i:min(i+columns, len(buttons))] {
 			if validWelcomeButtonURL(item.URL) && strings.TrimSpace(item.Text) != "" {
 				rowButtons = append(rowButtons, tg.InlineButton{Text: item.Text, URL: item.URL})
 			}
@@ -195,11 +216,11 @@ func (s *Service) welcomeCallback(ctx context.Context, q *tg.CallbackQuery, mid 
 	}
 	if action == "edit" {
 		st := s.store.Settings(id)
-		return s.showWelcomeDraft(ctx, q.From, acc.Chat, mid, welcomeDraft{Text: st.WelcomeText, Buttons: st.WelcomeButtons, Version: st.UpdatedAt, ButtonIndex: -1}, false)
+		return s.showWelcomeDraft(ctx, q.From, acc.Chat, mid, welcomeDraft{Text: st.WelcomeText, Buttons: st.WelcomeButtons, ButtonLayout: st.WelcomeButtonLayout, Version: st.UpdatedAt, ButtonIndex: -1}, false)
 	}
 	if action == "edit-buttons" {
 		st := s.store.Settings(id)
-		return s.showWelcomeDraft(ctx, q.From, acc.Chat, mid, welcomeDraft{Text: st.WelcomeText, Buttons: st.WelcomeButtons, Version: st.UpdatedAt, ButtonIndex: -1}, false)
+		return s.showWelcomeDraft(ctx, q.From, acc.Chat, mid, welcomeDraft{Text: st.WelcomeText, Buttons: st.WelcomeButtons, ButtonLayout: st.WelcomeButtonLayout, Version: st.UpdatedAt, ButtonIndex: -1}, false)
 	}
 	panel, _ := s.store.Panel(user)
 	draft, err := readWelcomeDraft(panel, user, id, mid)
@@ -211,7 +232,8 @@ func (s *Service) welcomeCallback(ctx context.Context, q *tg.CallbackQuery, mid 
 		if trim(draft.Text) == "" {
 			return bad("请先发送欢迎消息。")
 		}
-		if _, err := s.PatchSettings(ctx, user, id, SettingsPatch{WelcomeText: &draft.Text, WelcomeButtons: &draft.Buttons, ExpectedUpdatedAt: &draft.Version}); err != nil {
+		draft.ButtonLayout = normalizeWelcomeButtonLayout(draft.ButtonLayout)
+		if _, err := s.PatchSettings(ctx, user, id, SettingsPatch{WelcomeText: &draft.Text, WelcomeButtons: &draft.Buttons, WelcomeButtonLayout: &draft.ButtonLayout, ExpectedUpdatedAt: &draft.Version}); err != nil {
 			return err
 		}
 		s.clearToolInput(user)
@@ -222,6 +244,10 @@ func (s *Service) welcomeCallback(ctx context.Context, q *tg.CallbackQuery, mid 
 		draft.ButtonInput, draft.ButtonIndex = true, -1
 		raw, _ := json.Marshal(draft)
 		return s.promptToolInput(ctx, q.From.ID, q.From.ID, id, "welcome-button", string(raw))
+	case "layout-single":
+		draft.ButtonLayout = model.WelcomeButtonLayoutSingle
+	case "layout-double":
+		draft.ButtonLayout = model.WelcomeButtonLayoutDouble
 	case "button-cancel":
 		draft.ButtonInput, draft.ButtonIndex = false, -1
 		return s.showWelcomeDraft(ctx, q.From, acc.Chat, 0, draft, false)

@@ -43,6 +43,7 @@ type SettingsPatch struct {
 	WelcomeEnabled                  *bool
 	WelcomeText                     *string
 	WelcomeButtons                  *[]model.WelcomeButton
+	WelcomeButtonLayout             *string
 	VerifyEnabled                   *bool
 	VerifyType                      *string
 	VerifyTimeoutSec                *int
@@ -88,7 +89,7 @@ func (p SettingsPatch) groupOnly() bool {
 		p.NewMemberRestriction != nil || p.AntiSpam != nil || p.SpeechChecks != nil || p.NightMode != nil ||
 		p.MemberStatisticsEnabled != nil || p.StatisticsEnabled != nil || p.ControlAccess != nil ||
 		p.ModerationRules != nil || p.WelcomeEnabled != nil || p.WelcomeText != nil || p.VerifyEnabled != nil ||
-		p.WelcomeButtons != nil ||
+		p.WelcomeButtons != nil || p.WelcomeButtonLayout != nil ||
 		p.VerifyType != nil || p.VerifyTimeoutSec != nil || p.VerifyFailAction != nil ||
 		p.QAQuestion != nil || p.QAAnswers != nil || p.NicknameEnabled != nil ||
 		p.BioEnabled != nil || p.MessageCheckEnabled != nil || p.RequireAvatar != nil ||
@@ -403,6 +404,12 @@ func applyPatch(st *model.Settings, p SettingsPatch) error {
 		}
 		st.WelcomeButtons = buttons
 	}
+	if p.WelcomeButtonLayout != nil {
+		if !validWelcomeButtonLayout(*p.WelcomeButtonLayout) {
+			return bad("按钮布局只能是单列或双列")
+		}
+		st.WelcomeButtonLayout = *p.WelcomeButtonLayout
+	}
 	if p.VerifyEnabled != nil {
 		st.VerifyEnabled = *p.VerifyEnabled
 	}
@@ -476,6 +483,10 @@ func applyPatch(st *model.Settings, p SettingsPatch) error {
 }
 
 const maxWelcomeButtons = 8
+
+func validWelcomeButtonLayout(layout string) bool {
+	return layout == model.WelcomeButtonLayoutSingle || layout == model.WelcomeButtonLayoutDouble
+}
 
 func validWelcomeButtonURL(raw string) bool {
 	parsed, err := url.Parse(raw)

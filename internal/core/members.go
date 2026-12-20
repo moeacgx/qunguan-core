@@ -273,5 +273,5 @@ func (s *Service) sendWelcome(ctx context.Context, chat model.Chat, user tg.User
 		return
 	}
 	text := renderWelcome(st.WelcomeText, chat.Title, user)
-	s.sendModerationNoticeWithKeyboard(ctx, chat.ID, text, st.Cleanup.Welcome, welcomeMessageKeyboard(st.WelcomeButtons))
+	s.sendModerationNoticeWithKeyboard(ctx, chat.ID, text, st.Cleanup.Welcome, welcomeMessageKeyboard(st.WelcomeButtons, st.WelcomeButtonLayout))
 }
