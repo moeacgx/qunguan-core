@@ -144,6 +144,26 @@ func TestPolicyVerify_FailurePenalties(t *testing.T) {
 	})
 }
 
+func TestPolicyVerify_PassUsesCurrentGroupPermissions(t *testing.T) {
+	w := newPWWorld(t)
+	prior := model.FullPermissions()
+	v := w.pendingVerify(pwG1, "restrict", nil, prior, false, 0)
+	narrow := model.Permissions{CanSendMessages: true, CanSendPhotos: true}
+	w.settings(pwG1, func(st *model.Settings) { st.MemberPerms = narrow })
+
+	speak, err := w.svc.restoreVerifyPerms(context.Background(), v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !speak {
+		t.Fatal("current group permissions allow members to speak")
+	}
+	call, ok := w.last("restrictChatMember")
+	if !ok || call.Perms != narrow || call.Until != 0 {
+		t.Fatalf("restore used stale permissions: %+v", call)
+	}
+}
+
 func TestPolicyVerify_InFlightSessionKeepsItsOwnRule(t *testing.T) {
 	// A verification that began before the group set a penalty finishes the old way.
 	w := newPWWorld(t)

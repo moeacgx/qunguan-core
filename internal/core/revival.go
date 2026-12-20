@@ -431,7 +431,7 @@ func (s *Service) Revival(ctx context.Context, in RevivalInput) (any, error) {
 			err = s.tg.UnbanChatMember(ctx, v.ChatID, uid)
 			text = "已解除本次验证封禁，请通过原群链接重新加入。"
 		case "mute":
-			err = s.releaseMute(ctx, v.ChatID, uid, v.PriorPerms, v.ID)
+			err = s.releaseMute(ctx, v.ChatID, uid, st.MemberPerms, v.ID)
 		case "restrict":
 			var speak bool
 			speak, err = s.restoreVerifyPerms(ctx, v)
