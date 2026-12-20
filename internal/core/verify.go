@@ -658,30 +658,44 @@ func (s *Service) restoreVerifyPerms(ctx context.Context, v model.Verification) 
 		return member.IsManager(), nil
 	}
 	if member.Status == "member" {
-		return chat.Permissions.CanSendMessages, nil
+		return s.currentMemberPerms(v.ChatID, *chat.Permissions).CanSendMessages, nil
 	}
 	if member.Status != "restricted" || !restrictedMemberPresent(member) {
 		return false, fmt.Errorf("无法确认成员当前限制，不放宽")
 	}
 	if !stillOurLock(v, member) {
 		// An administrator replaced our lock. Leave their current restriction untouched.
-		return member.CanSendMessages && chat.Permissions.CanSendMessages, nil
+		return member.CanSendMessages && s.currentMemberPerms(v.ChatID, *chat.Permissions).CanSendMessages, nil
 	}
-	perms := andPerms(v.PriorPerms, *chat.Permissions)
+	// 验证开始后群组权限可能已经被管理员调整，恢复时以当前设置为准。
+	// Telegram 的群默认权限仍作为上限，避免本地状态短暂落后时放宽成员权限。
+	perms := s.currentMemberPerms(v.ChatID, *chat.Permissions)
 	until := v.PriorUntil
-	if v.PriorRestricted && until != 0 {
-		remaining := until - time.Now().Unix()
-		if remaining <= 0 {
-			// The original restriction would already have lifted naturally.
-			perms, until = *chat.Permissions, 0
-		} else if remaining < 40 {
-			return false, fmt.Errorf("原限制即将到期，Telegram 会把短期限改成永久")
+	if v.PriorRestricted {
+		perms = andPerms(perms, v.PriorPerms)
+		if until != 0 {
+			remaining := until - time.Now().Unix()
+			if remaining <= 0 {
+				// The original restriction would already have lifted naturally.
+				perms, until = s.currentMemberPerms(v.ChatID, *chat.Permissions), 0
+			} else if remaining < 40 {
+				return false, fmt.Errorf("原限制即将到期，Telegram 会把短期限改成永久")
+			}
 		}
 	}
 	if err := s.tg.RestrictChatMember(ctx, v.ChatID, v.UserID, perms, until); err != nil {
 		return false, err
 	}
 	return perms.CanSendMessages, nil
+}
+
+func (s *Service) currentMemberPerms(chatID int64, telegram model.Permissions) model.Permissions {
+	st := s.store.Settings(chatID)
+	configured := st.MemberPerms
+	if st.GroupClosed {
+		configured = model.ClosedPermissions()
+	}
+	return andPerms(configured, telegram)
 }
 
 func restrictedMemberPresent(member tg.ChatMember) bool {
