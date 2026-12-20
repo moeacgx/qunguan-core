@@ -10,7 +10,12 @@ import (
 	"qunguan/internal/model"
 )
 
-func miniRequest(r *http.Request) bool { return r.Header.Get("X-QG-Client") == "mini" }
+func miniRequest(r *http.Request) bool {
+	if r.Header.Get("X-QG-Client") == "mini" {
+		return true
+	}
+	return strings.HasSuffix(r.URL.Path, "/avatar") && r.URL.Query().Get("client") == "mini"
+}
 func sessionName(r *http.Request) string {
 	if miniRequest(r) {
 		return "qg_mini"

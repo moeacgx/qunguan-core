@@ -300,6 +300,12 @@ function avatarFailed(chatID) {
   avatarErrors[chatID] = true;
 }
 
+function miniAvatarURL(path) {
+  if (!path) return "";
+  const separator = path.includes("?") ? "&" : "?";
+  return path + separator + "client=mini";
+}
+
 function fillForm(s) {
   preview.value = "";
   form.revival_mode = s.revival_mode || "random";
@@ -699,7 +705,7 @@ function goList() {
       <h2 v-if="restrictedMatches.length && selectable.length">我管理的群组与频道</h2>
       <button type="button" class="mini-item" :disabled="loadingChats" v-for="view in selectable" :key="view.chat.id" @click="openChat(view.chat.id)">
         <span class="mini-avatar">
-          <img v-if="view.avatar_url && !avatarErrors[view.chat.id]" :src="view.avatar_url" alt="" @error="avatarFailed(view.chat.id)" />
+          <img v-if="view.avatar_url && !avatarErrors[view.chat.id]" :src="miniAvatarURL(view.avatar_url)" alt="" @error="avatarFailed(view.chat.id)" />
           <span v-else>{{view.chat.type==='channel'?'频':'群'}}</span>
         </span>
         <span><b>{{view.chat.title || view.chat.id}}</b><small>{{typeLabel(view.chat.type)}} · {{view.can_manage?'可管理':'只读'}}</small></span>›
