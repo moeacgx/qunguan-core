@@ -168,7 +168,7 @@ func (s *Service) startVerify(ctx context.Context, chat model.Chat, user tg.User
 
 func (s *Service) sendVerifyEntry(ctx context.Context, v model.Verification, user tg.User, st model.Settings) (tg.Message, error) {
 	username := s.botUsername()
-	text := mention(user) + fmt.Sprintf(" 请在 %d 秒内私聊机器人完成入群验证。", v.TimeoutSec)
+	text := mention(user) + fmt.Sprintf(" 请在 %d 秒内点击下方按钮进入私聊验证。点击后会重新开始验证倒计时。", v.TimeoutSec)
 	kb := keyboard(row(tg.InlineButton{Text: "🤖 去私聊验证", URL: "https://t.me/" + username + "?start=" + verifyStartPrefix + v.ID}))
 	canRevive := v.FailPenalty == nil && v.FailAction == "restrict"
 	if v.FailPenalty != nil {
@@ -274,6 +274,12 @@ func uniqueOpts(ans int) []int {
 
 func isVerifyText(kind string) bool {
 	return kind == "image" || kind == "qa" || kind == "math"
+}
+
+const minPrivateVerifySeconds = 5 * 60
+
+func privateVerifyTimeoutSec(v model.Verification) int {
+	return max(v.TimeoutSec, minPrivateVerifySeconds)
 }
 
 func (s *Service) handleVerifyText(ctx context.Context, m *tg.Message, text string) bool {

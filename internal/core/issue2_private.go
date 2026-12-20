@@ -85,8 +85,13 @@ func (s *Service) sendPrivateVerifyPrompt(ctx context.Context, v model.Verificat
 	if !ok || chat.Removed || !chat.IsGroup() {
 		return bad("原验证群不可用")
 	}
-	remaining := max(1, int(time.Until(v.ExpiresAt).Seconds()))
-	header := fmt.Sprintf("👥 <b>%s</b>\n⏳ 剩余 <b>%d 秒</b>\n\n", esc(chat.Title), remaining)
+	startedAt := time.Now()
+	answerDeadline := v.ExpiresAt
+	if v.PrivateMessageID == 0 {
+		answerDeadline = startedAt.Add(time.Duration(privateVerifyTimeoutSec(v)) * time.Second)
+	}
+	remaining := max(1, int(time.Until(answerDeadline).Seconds()))
+	header := fmt.Sprintf("👥 <b>%s</b>\n⏳ 完成验证剩余 <b>%d 秒</b>\n\n", esc(chat.Title), remaining)
 	prompt := header + esc(v.Prompt)
 	var msg tg.Message
 	var err error
@@ -148,7 +153,7 @@ func (s *Service) sendPrivateVerifyPrompt(ctx context.Context, v model.Verificat
 		return bad("发送验证题失败，请重试")
 	}
 	// 只更新仍然有效的原记录，避免等待其他成员的处罚请求。
-	if err := s.store.SavePrivatePrompt(v, msg.MessageID, time.Now()); err != nil {
+	if err := s.store.SavePrivatePrompt(v, msg.MessageID, time.Now(), answerDeadline); err != nil {
 		s.scheduleCleanup(v.UserID, msg.MessageID, 0)
 		return bad("验证已变化或暂时无法保存，请使用最新入口。")
 	}

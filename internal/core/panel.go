@@ -394,7 +394,7 @@ func renderVerify(head, id string, st model.Settings, supergroup bool, back tg.I
 }
 
 func renderQuiz(head, id string, st model.Settings, supergroup bool) (string, *tg.InlineKeyboard) {
-	body := head + "\n\n<b>验证时长：</b>" + durationText(st.VerifyTimeoutSec) + "\n入群后去私聊验证，发题成功即清理群内提醒。"
+	body := head + "\n\n<b>点击私聊时限：</b>" + durationText(st.VerifyTimeoutSec) + "\n成员需在此时间内点击私聊入口。进入私聊后会重新计时，完成验证至少有 5 分钟。"
 	if st.VerifyType == "qa" && (trim(st.QAQuestion) == "" || len(st.QAAnswers) == 0) {
 		body += "\n\n⚠️ 请先在小程序填写问题和答案。"
 	}
