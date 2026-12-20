@@ -37,6 +37,7 @@ body { margin: 0; background: #edf1f7; color: #142232; font: 14px/1.55 Inter, 'M
 .mini-item span:nth-child(2), .mini-profile > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .mini-pic,.mini-mark,.mini-avatar,.mini-ico,.mini-root .mini-icon-btn { display: grid; place-items: center; flex: none; }
 .mini-pic,.mini-mark,.mini-avatar { width: 46px; height: 46px; color: white; border-radius: 50%; background: linear-gradient(152deg,#072234 30%,#0daab8 76%,#11455b); font-weight: 720; overflow: hidden; }
+.mini-pic img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .mini-avatar img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .mini-root .ow-icon { display: block; width: 21px; height: 21px; flex: none; }
 .mini-hub { height: 100vh; height: var(--tg-viewport-stable-height,100dvh); display: flex; position: relative; overflow: hidden; background: var(--bg); }

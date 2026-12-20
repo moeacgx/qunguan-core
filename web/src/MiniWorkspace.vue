@@ -31,6 +31,16 @@ const channel = computed(() => chat.value.type === "channel");
 const overviewTitle = computed(() => channel.value ? "频道概览" : "群概览");
 const title = computed(() => chat.value.title || String(chat.value.id));
 const shortName = computed(() => Array.from(title.value.trim()).slice(0, 2).join(""));
+const avatarBroken = ref(false);
+const avatarURL = computed(() => {
+  const path = props.view.avatar_url;
+  if (!path) return "";
+  const separator = path.includes("?") ? "&" : "?";
+  return path + separator + "client=mini";
+});
+function avatarFailed() {
+  avatarBroken.value = true;
+}
 const role = computed(() => {
   if (props.view.role === "creator") return channel.value ? "频道主" : "群主";
   return "管理员";
@@ -192,7 +202,10 @@ onUnmounted(() => narrow.removeEventListener("change", updateWidth));
     <button v-if="drawer" type="button" class="mini-mask" aria-label="关闭菜单" @click="toggleMenu"></button>
     <aside v-show="mobile ? drawer : !collapsed" class="mini-side" :inert="!!pending">
       <div class="mini-profile">
-        <span class="mini-pic">{{ shortName }}</span>
+        <span class="mini-pic">
+          <img v-if="avatarURL && !avatarBroken" :src="avatarURL" alt="" @error="avatarFailed" />
+          <span v-else>{{ shortName }}</span>
+        </span>
         <div><strong>{{ title }}</strong><small>{{ role }} · {{ readOnly ? '只读' : '可管理' }}</small></div>
         <button v-if="mobile" class="mini-icon-btn" aria-label="关闭菜单" @click="toggleMenu"><WorkspaceIcon name="close" /></button>
       </div>
@@ -229,7 +242,10 @@ onUnmounted(() => narrow.removeEventListener("change", updateWidth));
         <slot name="feedback" />
         <template v-if="!currentPage">
           <div class="mini-heading">
-            <span class="mini-pic">{{ shortName }}</span>
+            <span class="mini-pic">
+              <img v-if="avatarURL && !avatarBroken" :src="avatarURL" alt="" @error="avatarFailed" />
+              <span v-else>{{ shortName }}</span>
+            </span>
             <div><small>{{ overviewTitle }}</small><h1>{{ title }}</h1><p>{{ chat.username ? '@' + chat.username : chat.id }} · {{ role }}{{ readOnly ? ' · 只读' : '' }}</p></div>
           </div>
           <div class="mini-cards">
