@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"qunguan/internal/model"
 	"qunguan/internal/tg"
@@ -108,23 +109,70 @@ func (s *Service) showList(ctx context.Context, userID, privateChat int64, messa
 	s.present(ctx, userID, privateChat, messageID, text, kb, 0)
 }
 
+func (s *Service) showHome(ctx context.Context, userID, privateChat int64, messageID int) {
+	text := "<b>群管助手就绪</b>"
+	if s.store.Policy().PauseJoins {
+		text += "\n平台已暂停新群和频道接入。"
+	}
+	text += "\n从下方入口选择要管理的对象："
+	s.present(ctx, userID, privateChat, messageID, text, s.homeKeyboard(), 0)
+}
+
 func (s *Service) listView(ctx context.Context, userID int64) (string, *tg.InlineKeyboard) {
-	return s.renderList(userID, nil)
+	list := s.ChatDirectory(ctx, userID)
+	text, kb := s.renderList(userID, list.Chats)
+	if len(list.Restricted) > 0 {
+		if len(list.Chats) == 0 {
+			text = "<b>群管助手就绪</b>"
+		}
+		text += fmt.Sprintf("\n\n🔒 你在 %d 个群受到限制，发送 /revive 查看详情和复活资格。", len(list.Restricted))
+	}
+	if list.Incomplete {
+		text += "\n部分群暂时无法核对，请稍后刷新。"
+	}
+	return text, kb
 }
 
 // renderList draws the first screen from an already resolved chat set.
 func (s *Service) renderList(userID int64, chats []ChatView) (string, *tg.InlineKeyboard) {
+	var buttons []tg.InlineButton
 	intro := "<b>群管助手就绪</b>"
 	if s.store.Policy().PauseJoins {
 		intro += "\n平台已暂停新群和频道接入。"
 	}
-	if len(chats) > 0 {
-		intro += "\n已接入的聊天请从群管小程序进入管理。"
-	} else if !s.store.Policy().PauseJoins {
-		intro += "\n请先设置群组或频道。"
+	if len(chats) == 0 {
+		intro += "\n暂无可管理的群组或频道。"
+		if !s.store.Policy().PauseJoins {
+			intro += "请添加机器人并设为管理员。"
+		}
+	} else {
+		intro += "\n选择要管理的群组或频道："
+		for _, chat := range chats {
+			if chat.Chat.Removed {
+				continue
+			}
+			label := "👥 群 "
+			if chat.Chat.IsChannel() {
+				label = "📢 频道 "
+			}
+			title := chat.Chat.Title
+			if title == "" {
+				title = itoa(chat.Chat.ID)
+			}
+			if utf8.RuneCountInString(title) > 16 {
+				title = string([]rune(title)[:16])
+			}
+			if chat.ReadOnly {
+				if chat.Chat.IsChannel() {
+					label = "👁 只读频道 "
+				} else {
+					label = "👁 只读群 "
+				}
+			}
+			buttons = append(buttons, btn(label+title, "sel:"+itoa(chat.Chat.ID)))
+		}
 	}
-	intro += "\n从下方入口选择要设置的对象："
-	return intro, s.listKeyboard()
+	return intro, s.listKeyboard(buttons)
 }
 
 func (s *Service) showScreen(ctx context.Context, userID, privateChat int64, messageID int, chatID int64, screen string) error {

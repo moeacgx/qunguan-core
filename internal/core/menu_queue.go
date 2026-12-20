@@ -97,7 +97,7 @@ func (s *Service) runMenu(ctx context.Context, u tg.Update, user int64, queued *
 		// 仅允许入队时有效的同群导航跟随前一次重绘，写操作必须匹配当前页。
 		if queued != nil && page != nil && queued.mid == page.mid && queued.chat == page.chat {
 			data := queued.buttons[q.Data]
-			if strings.HasPrefix(data, "nav:") || strings.HasPrefix(data, "home:") || data == "list" {
+			if strings.HasPrefix(data, "nav:") || strings.HasPrefix(data, "home:") || data == "list" || data == "groups" || data == "home" {
 				page = queued
 			}
 		}
