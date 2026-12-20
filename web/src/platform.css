@@ -72,3 +72,75 @@ body{margin:0;background:#f4f7fb;color:#172b48;font:14px/1.55 Inter,"Microsoft Y
   .nx-rail .nx-brand,.nx-wide,.nx-foot{display:none}.nx-small{display:inline}.nx-rail nav{display:flex;gap:0}.nx-rail nav button{flex-direction:column;gap:3px;flex:1;padding:6px 0;font-size:12px;min-width:0}
   .nx-main{padding:17px 13px 118px}.nx-head{margin-bottom:12px}.nx-metrics,.nx-two{gap:8px}.nx-scope .nx-panel{padding:13px;margin-bottom:10px}.nx-scope .nx-line{gap:8px}.nx-scope .nx-shortcut{display:block}.nx-shortcut>svg{display:none}.nx-shortcut .nx-tile{margin-bottom:9px}.nx-scope small{font-size:12px}.nx-scope h2{font-size:15px}.nx-metrics .nx-tile{float:none;width:29px;height:29px;margin-bottom:6px}.nx-metrics .nx-panel{padding:11px}.nx-metrics svg{width:17px;height:17px}.nx-actions button{font-size:13px}.nx-main .ow-save-strip{bottom:calc(76px + env(safe-area-inset-bottom))}.nx-auth{border-radius:19px}.nx-scope .nx-line>b{font-size:13px}.nx-line code{font-size:12px}
 }
+
+/* NEX 浅色工作台主题。 */
+.nx-scope {
+  --nx-bg: #f3f0ea;
+  --nx-surface: #fffdf9;
+  --nx-edge: #ded8ce;
+  --nx-blue: #3f7658;
+  --nx-soft: #f5eadc;
+  --nx-muted: #687168;
+  --nx-ink: #20251f;
+  --nx-gold: #a96d35;
+  --nx-good: #40745a;
+  color: var(--nx-ink);
+  font-size: 16px;
+}
+.nx-scope :is(button, input, select, textarea) { font: inherit; }
+.nx-layout.owner-workspace { grid-template-columns: 248px minmax(0, 1fr); background: radial-gradient(circle at 82% -10%, rgba(216,157,92,.18), transparent 31%), radial-gradient(circle at 8% 35%, rgba(80,126,94,.1), transparent 25%), var(--nx-bg); }
+.nx-rail { width: 248px; padding: 25px 16px 17px; background: rgba(235,231,223,.94); border-right-color: #d8d1c6; color: var(--nx-ink); }
+.nx-brand { display: flex; align-items: center; gap: 11px; color: var(--nx-ink); font-size: 19px; letter-spacing: .08em; font-weight: 800; }
+.nx-brand img { width: 39px; height: 39px; border-radius: 13px 13px 13px 4px; box-shadow: 0 10px 22px rgba(54,93,68,.18); }
+.nx-rail .nx-brand { margin: 0 10px 28px; }
+.nx-rail .nx-brand > div { display: grid; gap: 1px; }
+.nx-rail .nx-brand strong { font-size: 19px; letter-spacing: .08em; }
+.nx-rail .nx-brand small { color: #7b8178; font-size: 10px; letter-spacing: .13em; }
+.nx-rail nav { gap: 4px; }
+.nx-rail nav button { min-height: 48px; padding: 0 12px; border-radius: 11px; color: #5e675d; }
+.nx-rail nav button:hover, .nx-rail nav button[aria-current] { color: var(--nx-ink); background: linear-gradient(90deg,#f6ead9,#eee4d5); box-shadow: inset 3px 0 var(--nx-gold), inset 0 0 0 1px rgba(169,109,53,.16); }
+.nx-rail nav button .ow-icon { color: #81877d; }
+.nx-rail nav button:hover .ow-icon, .nx-rail nav button[aria-current] .ow-icon { color: var(--nx-gold); }
+.nx-rail .nx-foot { margin-top: auto; padding: 13px 12px; border: 1px solid #d5cec2; border-radius: 14px; color: #5e675d; background: rgba(255,253,249,.72); }
+.nx-main { max-width: 1480px; padding: 0 clamp(24px,4vw,58px) 80px; }
+.nx-head { min-height: 62px; margin: 0 calc(clamp(24px,4vw,58px) * -1) 0; padding: 0 clamp(24px,4vw,58px); border-bottom: 1px solid #ddd7ce; background: rgba(255,253,249,.86); }
+.nx-breadcrumb { display: flex; align-items: center; gap: 9px; color: #7b8279; font-size: 13px; }
+.nx-breadcrumb b { color: #a3a89f; font-weight: 400; }
+.nx-breadcrumb h1 { margin: 0; color: #30372f; font-size: 13px; font-weight: 700; }
+.nx-actions { gap: 8px; }
+.nx-scope .nx-icon, .nx-scope .nx-ghost, .nx-scope .nx-primary { min-height: 39px; border: 1px solid #d9c4a8; border-radius: 10px; color: #8c592b; background: #f7ecdf; }
+.nx-scope .nx-icon { width: 39px; padding: 8px; }
+.nx-scope .nx-ghost:hover, .nx-scope .nx-icon:hover { background: #f0dfcb; }
+.nx-scope .nx-primary { border-color: #935b2d; color: #fffaf0; background: linear-gradient(135deg,#b9783c,#935b2d); }
+.nx-scope .nx-primary:hover { background: linear-gradient(135deg,#c88a4d,#a76632); }
+.nx-scope .nx-panel { border-color: #d9d3c9; border-radius: 18px; background: var(--nx-surface); box-shadow: 0 18px 45px rgba(59,48,33,.08); }
+.nx-scope .nx-line { color: var(--nx-ink); border-color: #e2dcd3; }
+.nx-scope .nx-line small, .nx-scope small { color: #737c73; }
+.nx-scope .nx-status { margin-top: 30px; }
+.nx-scope .nx-pill { color: #3f7456; background: #e5f0e8; }
+.nx-scope .nx-pill.dim { color: #8c592b; background: #f5e7d7; }
+.nx-scope .nx-note { color: #3f7456; background: #edf5ef; }
+.nx-scope .nx-error { color: #9a594d; background: #f5e7e2; }
+.nx-scope input:not([type=checkbox]), .nx-scope select, .nx-scope textarea { border-color: #cfc8bd; color: var(--nx-ink); background: #fbfaf7; }
+.nx-scope input:focus, .nx-scope select:focus, .nx-scope textarea:focus { border-color: #b37a42; outline-color: #b37a42; }
+.nx-scope .nx-tile { color: #9b612c; background: #f5e7d7; }
+.nx-scope .nx-metrics button:nth-child(2) .nx-tile, .nx-scope .nx-shortcut:nth-child(2) .nx-tile { color: #3f7456; background: #e5f0e8; }
+.nx-scope .nx-metrics button:last-child .nx-tile { color: #7762a0; background: #eee8f5; }
+.nx-scope .nx-toggle { background: #c9cfc7; }
+.nx-scope .nx-toggle[aria-checked=true] { background: #4d8060; }
+.nx-scope .nx-toggle span { background: #fffdf9; }
+.nx-scope .nx-link, .nx-help a { color: #8c592b; }
+.nx-login { background: radial-gradient(ellipse at 30% 5%,#f5e5d4 0,transparent 54%), radial-gradient(ellipse at 95% 90%,#e2efe5 0,transparent 55%),#f3f0ea; }
+.nx-auth { border-color: #ded8ce; background: #fffdf9; box-shadow: 0 20px 65px rgba(59,48,33,.1); }
+.nx-login .nx-brand img { width: 42px; height: 42px; border-radius: 14px; }
+.nx-login .nx-brand span { width: auto; height: auto; background: transparent; color: inherit; display: inline; }
+.nx-login .nx-brand { color: #20251f; }
+.nx-login .nx-primary { background: linear-gradient(135deg,#b9783c,#935b2d); }
+@media(max-width:800px){
+  .nx-layout.owner-workspace { display: block; }
+  .nx-rail { width: auto; border-top-color: #d5cec2; }
+  .nx-rail nav button { min-height: 50px; }
+  .nx-main { padding: 0 15px 118px; }
+  .nx-head { margin-inline: -15px; padding-inline: 15px; }
+  .nx-status { margin-top: 18px; }
+}

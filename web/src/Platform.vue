@@ -70,7 +70,7 @@ onMounted(init);
   <OwnerWorkspace v-if="authenticated" :api="api" :logout-error="message" @logout="logout" />
   <main v-else class="nx-login nx-scope">
     <section class="nx-auth">
-      <div class="nx-brand"><span><WorkspaceIcon name="brand" /></span>NEX</div>
+      <div class="nx-brand"><img src="/nex-logo.svg" alt="" /><span>NEX</span></div>
       <h1>{{ config?.needs_first_time_setup ? '初始化平台后台' : '平台管理后台' }}</h1>
       <p>{{ config?.needs_first_time_setup ? '使用本机激活码设置所有者密码。' : '使用平台所有者账号登录' }}</p>
       <p v-if="message" class="nx-error" role="alert">{{ message }}</p>
