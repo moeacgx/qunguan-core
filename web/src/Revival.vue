@@ -1,7 +1,7 @@
 <script setup>
 import { onMounted, ref } from "vue";
 import ArcadeGame from "./ArcadeGame.vue";
-import { games } from "./arcade.js";
+import { arcadeProtocol, games, validChallenge } from "./arcade.js";
 import { restrictionLabels } from "./verification.js";
 
 const props = defineProps({ group: Object });
@@ -56,8 +56,8 @@ async function start(group, choice) {
   current.value = group;
   message.value = "";
   try {
-    const data = await request("start", group.id, { protocol: 2, choice });
-    if (!Object.hasOwn(games, data.kind) || data.steps?.length !== 4) throw new Error("请重新打开复活小游戏。");
+    const data = await request("start", group.id, { protocol: arcadeProtocol, choice });
+    if (!validChallenge(data) || data.revealed !== data.steps.length) throw new Error("请重新打开复活小游戏。");
     game.value = data;
   } catch (error) {
     message.value = error.message;

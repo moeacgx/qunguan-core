@@ -86,7 +86,7 @@ func cloneValue(st model.Settings, key string) string {
 	case "games":
 		var names []string
 		for _, kind := range revivalPool(st) {
-			names = append(names, arcadeNames[kind])
+			names = append(names, arcadeName(kind))
 		}
 		return map[string]string{"random": "随机", "fixed": "固定", "choice": "自选"}[cloneGameMode(st)] + " · " + strings.Join(names, "、")
 	case "failure":

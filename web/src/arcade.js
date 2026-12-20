@@ -1,11 +1,30 @@
 export const games = {
-  race: { name: "落日飞驰", unit: "过门", rule: "左右滑动或点按换道，避开车流，穿过 5 道绿色光门。" },
-  flight: { name: "云海穿梭", unit: "穿环", rule: "按住上升，松开下降，穿过 5 个金色光环。" },
-  orbit: { name: "星环对拍", unit: "命中", rule: "光点进入绿色弧段时点按，命中 5 次。" },
+  race: { name: "落日飞驰", version: "2026.12", unit: "过门", rule: "左右滑动或点按换道，避开车流，穿过随机数量的绿色光门。" },
+  flight: { name: "云海穿梭", version: "2026.12", unit: "穿环", rule: "按住上升，松开下降，穿过随机数量的金色光环。" },
+  orbit: { name: "星环对拍", version: "2026.12", unit: "命中", rule: "光点进入绿色弧段时点按，命中随机数量。" },
 };
 
+export const arcadeProtocol = 3;
 export const fps = 60;
 export const countdown = 1450;
+
+export function validChallenge(data) {
+  const game = games[data?.kind];
+  return Boolean(
+    game &&
+      data.protocol === arcadeProtocol &&
+      data.version === game.version &&
+      Number.isInteger(data.goal) &&
+      data.goal >= 5 &&
+      Number.isInteger(data.mistakes) &&
+      data.mistakes >= 2 &&
+      Number.isInteger(data.total_steps) &&
+      data.total_steps >= data.goal &&
+      Array.isArray(data.steps) &&
+      data.steps.length > 0 &&
+      data.steps.length <= 2,
+  );
+}
 
 // 试玩在本地出题，没有正式局的 ID 和解禁权限。
 export function practiceSteps(kind) {
@@ -28,14 +47,17 @@ export function practiceSteps(kind) {
   });
 }
 
-export function createRound(kind, steps) {
+export function createRound(kind, steps, goal = 5, mistakes = 3, totalSteps = steps.length) {
   return {
     kind,
     steps: [...steps],
+    goal,
+    mistakes,
+    totalSteps,
     frame: 0,
     index: 0,
     score: 0,
-    lives: 3,
+    lives: mistakes,
     lane: 0,
     player: 0,
     altitude: 211,

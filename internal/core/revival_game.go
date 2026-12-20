@@ -11,20 +11,53 @@ const (
 	gameRace        = "race"
 	gameFlight      = "flight"
 	gameOrbit       = "orbit"
+	arcadeProtocol  = 3
+	arcadeVersion   = "2026.12"
 	arcadeFPS       = 60
-	arcadeGoal      = 5
-	arcadeMistakes  = 3
-	arcadeSteps     = arcadeGoal + arcadeMistakes - 1
 	arcadeCountdown = 1450 * time.Millisecond
+	arcadeBatchSize = 2
 )
 
-var arcadeNames = map[string]string{gameRace: "落日飞驰", gameFlight: "云海穿梭", gameOrbit: "星环对拍"}
-var arcadeKinds = []string{gameRace, gameFlight, gameOrbit}
+type arcadeGameDefinition struct {
+	Kind    string
+	Name    string
+	Version string
+}
+
+var arcadeCatalog = []arcadeGameDefinition{
+	{Kind: gameRace, Name: "落日飞驰", Version: arcadeVersion},
+	{Kind: gameFlight, Name: "云海穿梭", Version: arcadeVersion},
+	{Kind: gameOrbit, Name: "星环对拍", Version: arcadeVersion},
+}
+
+func arcadeGame(kind string) (arcadeGameDefinition, bool) {
+	for _, game := range arcadeCatalog {
+		if game.Kind == kind {
+			return game, true
+		}
+	}
+	return arcadeGameDefinition{}, false
+}
+
+func arcadeName(kind string) string {
+	if game, ok := arcadeGame(kind); ok {
+		return game.Name
+	}
+	return kind
+}
+
+func arcadeKinds() []string {
+	kinds := make([]string, 0, len(arcadeCatalog))
+	for _, game := range arcadeCatalog {
+		kinds = append(kinds, game.Kind)
+	}
+	return kinds
+}
 
 // 旧群没有选择记录，默认在全部已支持的游戏中分配。
 func revivalPool(st model.Settings) []string {
 	if len(st.RevivalGames) == 0 {
-		return arcadeKinds
+		return arcadeKinds()
 	}
 	return st.RevivalGames
 }
@@ -34,7 +67,7 @@ func setRevivalGames(st *model.Settings, mode string, requested []string) error 
 		return bad("请选择有效的游戏分配方式。")
 	}
 	var pool []string
-	for _, kind := range arcadeKinds {
+	for _, kind := range arcadeKinds() {
 		if slices.Contains(requested, kind) {
 			pool = append(pool, kind)
 		}
@@ -86,18 +119,24 @@ type arcadeStep struct {
 }
 
 type revivalGame struct {
-	joinVerification bool
-	owner            int64
-	verification     string
-	started          time.Time
-	deadline         time.Time
-	kind             string
-	steps            []arcadeStep
-	state            arcadeState
+	joinVerification    bool
+	owner               int64
+	verification        string
+	started             time.Time
+	deadline            time.Time
+	kind                string
+	version             string
+	goal                int
+	mistakes            int
+	steps               []arcadeStep
+	revealed            int
+	lastCheckpointFrame int
+	lastCheckpointSteps []arcadeStep
+	state               arcadeState
 }
 
-func newArcadeSteps(kind string) []arcadeStep {
-	steps := make([]arcadeStep, arcadeSteps)
+func newArcadeSteps(kind string, count int) []arcadeStep {
+	steps := make([]arcadeStep, count)
 	previous := 0
 	for i := range steps {
 		step := &steps[i]
@@ -131,6 +170,42 @@ func newArcadeSteps(kind string) []arcadeStep {
 	return steps
 }
 
+func newArcadeRound(kind string) (*revivalGame, error) {
+	definition, ok := arcadeGame(kind)
+	if !ok {
+		return nil, bad("游戏设置无效，请联系管理员。")
+	}
+	goal := randInt(5, 6)
+	mistakes := randInt(2, 3)
+	steps := newArcadeSteps(kind, goal+mistakes-1)
+	return &revivalGame{
+		kind: kind, version: definition.Version, goal: goal, mistakes: mistakes,
+		steps: steps, revealed: min(arcadeBatchSize, len(steps)), state: arcadeState{height: 211},
+	}, nil
+}
+
+func (g *revivalGame) challengePayload(steps []arcadeStep) map[string]any {
+	return map[string]any{
+		"protocol":    arcadeProtocol,
+		"version":     g.version,
+		"goal":        g.goal,
+		"mistakes":    g.mistakes,
+		"total_steps": len(g.steps),
+		"revealed":    g.revealed,
+		"steps":       steps,
+	}
+}
+
+func (g *revivalGame) nextSteps() ([]arcadeStep, bool) {
+	if g.revealed >= len(g.steps) {
+		return nil, false
+	}
+	start := g.revealed
+	end := min(start+arcadeBatchSize, len(g.steps))
+	g.revealed = end
+	return slices.Clone(g.steps[start:end]), true
+}
+
 type arcadeState struct {
 	frame, index, score        int
 	lane, lastRing             int
@@ -138,14 +213,14 @@ type arcadeState struct {
 	lifting                    bool
 }
 
-func (p *arcadeState) ended() bool {
-	return p.score >= arcadeGoal || p.index-p.score >= arcadeMistakes
+func (p *arcadeState) ended(goal, mistakes int) bool {
+	return p.score >= goal || p.index-p.score >= mistakes
 }
 
 // 服务端按固定帧重放触控，客户端只提交操作。第 2 个目标后锁定前半段，才下发后续目标。
 func (g *revivalGame) advance(now time.Time, frame int, moves [][2]int, checkpoint bool) bool {
 	p := g.state
-	if frame <= p.frame || frame > arcadeFPS*35 || len(moves) > 256 || checkpoint != (p.frame == 0) {
+	if frame <= p.frame || frame > arcadeFPS*35 || len(moves) > 256 {
 		return false
 	}
 	elapsed := now.Sub(g.started)
@@ -157,7 +232,7 @@ func (g *revivalGame) advance(now time.Time, frame int, moves [][2]int, checkpoi
 		return false
 	}
 	for p.frame < frame {
-		if p.ended() || (checkpoint && p.index == 2) {
+		if p.ended(g.goal, g.mistakes) || (checkpoint && p.index == g.revealed) || p.index >= len(g.steps) {
 			return false
 		}
 		p.frame++
@@ -227,11 +302,11 @@ func (g *revivalGame) advance(now time.Time, frame int, moves [][2]int, checkpoi
 		return false
 	}
 	if checkpoint {
-		if p.index != 2 {
+		if p.frame != frame || p.index != g.revealed {
 			return false
 		}
 		g.state = p
 		return true
 	}
-	return p.score == arcadeGoal
+	return p.frame == frame && p.score >= g.goal
 }

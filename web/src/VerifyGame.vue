@@ -1,7 +1,7 @@
 <script setup>
 import { onMounted, onUnmounted, ref } from "vue";
 import ArcadeGame from "./ArcadeGame.vue";
-import { games } from "./arcade.js";
+import { arcadeProtocol, validChallenge } from "./arcade.js";
 
 const params = new URLSearchParams(location.hash.slice(1));
 const initData = window.Telegram?.WebApp?.initData || params.get("tgWebAppData");
@@ -18,7 +18,7 @@ async function request(action, id, fields = {}) {
     method: "POST",
     headers: { "Content-Type": "application/json", "X-QG-Client": "mini" },
     signal: AbortSignal.timeout(15000),
-    body: JSON.stringify({ action: `verify-${action}`, id, init_data: initData, protocol: 2, ...fields }),
+    body: JSON.stringify({ action: `verify-${action}`, id, init_data: initData, protocol: arcadeProtocol, ...fields }),
   }).catch(() => {
     throw new Error("连接中断，请返回私聊重新打开验证小程序。");
   });
@@ -33,7 +33,7 @@ async function start() {
   message.value = "";
   try {
     const data = await request("start", verificationId);
-    if (!Object.hasOwn(games, data.kind) || data.steps?.length !== 4) throw new Error("验证版本已更新，请重新打开按钮。 ");
+    if (!validChallenge(data) || data.revealed !== data.steps.length) throw new Error("验证版本已更新，请重新打开按钮。 ");
     challenge.value = data;
     const deadline = Date.now() + data.seconds * 1000;
     remaining.value = data.seconds;
