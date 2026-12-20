@@ -34,6 +34,7 @@ const staleNeedsReload = ref(false);
 const conflictRulesReady = ref(false);
 const readingConflictRules = ref(false);
 const feedback = ref(null);
+const welcomeTextarea = ref(null);
 const jevStatus = ref(null);
 const keyword = ref("");
 const answer = ref("");
@@ -41,6 +42,35 @@ const ruleSection = ref(null);
 const verificationTypes = [
   ["arcade", "小游戏"], ["image", "图片"], ["grid", "网格"], ["math", "算术"], ["qa", "问答"],
 ];
+const enabledCount = computed(() => [
+  defaults.welcome_enabled,
+  defaults.verify_enabled,
+  defaults.keyword_enabled || defaults.ad_enabled,
+  defaults.message_check_enabled,
+  defaults.admin_approval,
+  defaults.revival_enabled,
+].filter(Boolean).length);
+const welcomePreview = computed(() => {
+  const text = String(defaults.welcome_text || "");
+  return text
+    .replaceAll("{NAME}", "小林")
+    .replaceAll("{昵称}", "小林")
+    .replaceAll("{USERNAME}", "@lin")
+    .replaceAll("{用户名}", "@lin")
+    .replaceAll("{GROUPNAME}", "NexHub AI 技术交流群")
+    .replaceAll("{群名}", "NexHub AI 技术交流群")
+    .replaceAll("{MENTION}", "@小林")
+    .replaceAll("{提及}", "@小林")
+    .replaceAll("{USERID}", "1720386")
+    .replaceAll("{用户ID}", "1720386");
+});
+function insertWelcomeVariable(variable) {
+  const textarea = welcomeTextarea.value;
+  if (!textarea || !defaults.welcome_enabled) return;
+  textarea.focus();
+  textarea.setRangeText(variable, textarea.selectionStart, textarea.selectionEnd, "end");
+  defaults.welcome_text = textarea.value;
+}
 const switches = [
   ["keyword_enabled", "关键词检查", "用下方词表辅助模型判断。"],
   ["ad_enabled", "广告识别", "识别消息中的推广和引流内容。"],
@@ -240,10 +270,37 @@ onMounted(loadDefaults);
 </script>
 
 <template>
-  <div class="ow-callout">
-    <WorkspaceIcon name="info" />
-    <div><strong>仅影响首次接入的新群</strong><p>机器人首次接入新群时复制这份设置。已接入的群组不会同步更新，可在各群内独立修改。</p></div>
-  </div>
+  <div class="defaults-page">
+    <section class="defaults-hero">
+      <div>
+        <p class="defaults-eyebrow">新群默认设置</p>
+        <h2>把第一套群组规则定下来</h2>
+        <p>机器人接入新群时会复制这里的设置，已经接入的群组不会被覆盖。</p>
+      </div>
+      <div class="defaults-hero-status"><span></span><strong>{{ dirty ? '有待保存改动' : '配置已生效' }}</strong><small>平台所有者</small></div>
+    </section>
+
+    <section class="defaults-summary" aria-label="配置概况">
+      <div><small>默认配置模块</small><strong>06</strong><span>全部可用</span></div>
+      <div><small>已开启能力</small><strong>{{ enabledCount.toString().padStart(2, '0') }}</strong><span>按需调整</span></div>
+      <div><small>提醒消息</small><strong>{{ defaults.reminder_seconds ? defaults.reminder_seconds + ' 秒' : '永久' }}</strong><span>新群默认值</span></div>
+      <div><small>保存状态</small><strong>{{ dirty ? '待保存' : '已同步' }}</strong><span>仅影响新群</span></div>
+    </section>
+
+    <div class="defaults-workbench">
+      <nav class="defaults-index" aria-label="设置分区">
+        <span class="defaults-index-title">设置分区</span>
+        <a class="active" href="#ow-welcome-title"><b>01</b><span><strong>入群欢迎</strong><small>消息与变量</small></span><i>●</i></a>
+        <a href="#ow-verify-title"><b>02</b><span><strong>进群验证</strong><small>流程与时限</small></span><i>●</i></a>
+        <a href="#ow-content-title"><b>03</b><span><strong>内容防护</strong><small>规则与反垃圾</small></span><i>○</i></a>
+        <a href="#ow-join-title"><b>04</b><span><strong>入群申请</strong><small>审核与权限</small></span><i>●</i></a>
+        <a href="#default-rules"><b>05</b><span><strong>违禁词规则</strong><small>统一处置</small></span><i>●</i></a>
+      </nav>
+      <main class="defaults-sections">
+        <div class="ow-callout">
+          <WorkspaceIcon name="info" />
+          <div><strong>仅影响首次接入的新群</strong><p>机器人首次接入新群时复制这份设置。已接入的群组不会同步更新，可在各群内独立修改。</p></div>
+        </div>
 
   <div v-if="loading" class="ow-panel ow-empty" role="status">正在读取默认设置…</div>
   <div v-else-if="!baseline" class="ow-panel ow-empty">
@@ -255,10 +312,24 @@ onMounted(loadDefaults);
     <fieldset class="ow-form-fields" :disabled="saving">
       <legend class="ow-visually-hidden">新群默认设置</legend>
       <div class="ow-default-grid">
-        <section class="ow-panel ow-form-panel" aria-labelledby="ow-welcome-title">
-          <div class="ow-section-heading"><span class="ow-icon-tile"><WorkspaceIcon name="welcome" /></span><div><h2 id="ow-welcome-title">入群欢迎</h2><p>为新成员发送第一条群消息。</p></div></div>
-          <label class="ow-toggle"><span><strong>启用欢迎语</strong><small>欢迎消息会发到群里。</small></span><input type="checkbox" v-model="defaults.welcome_enabled" /></label>
-          <label class="ow-field"><span>欢迎语内容</span><textarea v-model="defaults.welcome_text" :disabled="!defaults.welcome_enabled" rows="3" maxlength="1000" /></label>
+        <section class="ow-panel ow-form-panel defaults-welcome-card" aria-labelledby="ow-welcome-title">
+          <div class="ow-section-heading"><span class="ow-icon-tile"><WorkspaceIcon name="welcome" /></span><div><h2 id="ow-welcome-title">入群欢迎</h2><p>为新成员发送第一条群消息。</p></div><span class="defaults-state">{{ defaults.welcome_enabled ? '已启用' : '已关闭' }}</span></div>
+          <div class="defaults-welcome-layout">
+            <div class="defaults-editor">
+              <label class="ow-toggle"><span><strong>启用欢迎语</strong><small>新成员会在进群后看到这条消息。</small></span><input type="checkbox" v-model="defaults.welcome_enabled" /></label>
+              <label class="ow-field"><span>欢迎语内容</span><textarea ref="welcomeTextarea" v-model="defaults.welcome_text" :disabled="!defaults.welcome_enabled" rows="5" maxlength="1000" /></label>
+              <div class="defaults-field-helper"><span>变量会在发送时替换成真实内容</span><span>{{ (defaults.welcome_text || '').length }} / 1000</span></div>
+              <div class="defaults-variable-bar" aria-label="插入欢迎语变量">
+                <button v-for="variable in ['{昵称}', '{用户名}', '{提及}', '{用户ID}', '{群名}']" :key="variable" type="button" :disabled="!defaults.welcome_enabled" @click="insertWelcomeVariable(variable)">{{ variable }}</button>
+              </div>
+              <div class="defaults-editor-note"><strong>提示</strong><span>可以直接在句子中写入变量，已经接入的群组不会被这套默认模板覆盖。</span></div>
+            </div>
+            <aside class="defaults-preview" aria-label="欢迎消息预览">
+              <div class="defaults-preview-head"><strong>消息预览</strong><span>成员视角</span></div>
+              <div class="defaults-message-preview"><div class="defaults-bot-line"><img src="/nex-logo.svg" alt="" /><strong>NEX-bot · 入群欢迎</strong></div><p>{{ welcomePreview }}</p><small>刚刚</small></div>
+              <p class="defaults-preview-caption">预览使用模拟成员“小林”和示例群名，仅用于检查排版与变量位置。</p>
+            </aside>
+          </div>
         </section>
 
         <section class="ow-panel ow-form-panel" aria-labelledby="ow-verify-title">
@@ -343,4 +414,7 @@ onMounted(loadDefaults);
       </div>
     </fieldset>
   </form>
+      </main>
+    </div>
+  </div>
 </template>

@@ -96,7 +96,7 @@ onUnmounted(() => window.removeEventListener("hashchange",syncPage));
 <template>
   <div class="owner-workspace nx-layout nx-scope">
     <aside class="nx-rail">
-      <div class="nx-brand"><span><WorkspaceIcon name="brand" /></span>NEX</div>
+      <div class="nx-brand"><img src="/nex-logo.svg" alt="" /><div><strong>NEX</strong><small>OWNER CONSOLE</small></div></div>
       <nav aria-label="平台管理">
         <button v-for="[key,name,short] in sections" :key="key" :aria-current="page===key?'page':undefined" :disabled="busy" @click="navigate(key)">
           <WorkspaceIcon :name="key" /><span class="nx-wide">{{name}}</span><span class="nx-small">{{short}}</span>
@@ -105,7 +105,7 @@ onUnmounted(() => window.removeEventListener("hashchange",syncPage));
       <div class="nx-foot">平台所有者</div>
     </aside>
     <main class="nx-main">
-      <header class="nx-head"><h1>{{title}}</h1><div class="nx-actions">
+      <header class="nx-head"><div class="nx-breadcrumb"><span>工作区</span><b>/</b><h1>{{title}}</h1></div><div class="nx-actions">
         <button class="nx-icon" title="刷新平台状态" aria-label="刷新平台状态" :disabled="busy || refreshing" @click="refresh"><WorkspaceIcon name="refresh" /></button>
         <button class="nx-ghost" :disabled="busy" @click="emit('logout')">退出</button>
       </div></header>
