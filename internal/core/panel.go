@@ -120,33 +120,17 @@ func (s *Service) showHome(ctx context.Context, userID, privateChat int64, messa
 
 func (s *Service) listView(ctx context.Context, userID int64) (string, *tg.InlineKeyboard) {
 	list := s.ChatDirectory(ctx, userID)
-	text, kb := s.renderList(userID, list.Chats)
-	if len(list.Restricted) > 0 {
-		if len(list.Chats) == 0 {
-			text = "<b>群管助手就绪</b>"
-		}
-		text += fmt.Sprintf("\n\n🔒 你在 %d 个群受到限制，发送 /revive 查看详情和复活资格。", len(list.Restricted))
-	}
-	if list.Incomplete {
-		text += "\n部分群暂时无法核对，请稍后刷新。"
-	}
-	return text, kb
+	return s.renderList(userID, list.Chats)
 }
 
 // renderList draws the first screen from an already resolved chat set.
 func (s *Service) renderList(userID int64, chats []ChatView) (string, *tg.InlineKeyboard) {
 	var buttons []tg.InlineButton
-	intro := "<b>群管助手就绪</b>"
-	if s.store.Policy().PauseJoins {
-		intro += "\n平台已暂停新群和频道接入。"
-	}
+	intro := "<b>已管理的群组与频道</b>"
 	if len(chats) == 0 {
-		intro += "\n暂无可管理的群组或频道。"
-		if !s.store.Policy().PauseJoins {
-			intro += "请添加机器人并设为管理员。"
-		}
+		intro += "\n暂无已管理的群组或频道。"
 	} else {
-		intro += "\n选择要管理的群组或频道："
+		intro += "\n选择要管理的对象："
 		for _, chat := range chats {
 			if chat.Chat.Removed {
 				continue
