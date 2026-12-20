@@ -19,6 +19,10 @@ const pattern = /(@\{NAME\}|\{(?:昵称|NAME|用户名|USERNAME|提及|MENTION|�
 const plainText = computed(() => props.draft.welcome_text.trim() && !pattern.test(props.draft.welcome_text));
 const length = computed(() => Array.from(props.draft.welcome_text).length);
 const buttons = computed(() => props.draft.welcome_buttons || []);
+const buttonLayout = computed({
+  get: () => props.draft.welcome_button_layout || "double",
+  set: value => { props.draft.welcome_button_layout = value; },
+});
 const example = computed(() => ({
   "{昵称}": "小林", "{用户名}": hasUsername.value ? "@lin" : "小林", "{提及}": "小林",
   "@{NAME}": "@小林", "{用户ID}": "1720386", "{群名}": props.title,
@@ -97,6 +101,12 @@ function removeButton(index) {
         <button v-if="!disabled && buttons.length < 8" type="button" @click="addButton">➕ 添加按钮</button>
       </div>
       <small>按钮显示在欢迎消息下方。每个按钮填写文字和 HTTPS 链接，最多 8 个。</small>
+      <label class="button-layout">按钮布局
+        <select v-model="buttonLayout" :disabled="disabled">
+          <option value="single">单列，每行 1 个</option>
+          <option value="double">双列，每行 2 个</option>
+        </select>
+      </label>
       <div v-if="buttons.length" class="welcome-button-list">
         <div v-for="(button, index) in buttons" :key="index" class="welcome-button-row">
           <input v-model="button.text" :disabled="disabled" maxlength="64" placeholder="按钮文字" />
@@ -118,7 +128,7 @@ function removeButton(index) {
         </template>
       </p>
       <p v-else>正文为空，跳过发送。</p>
-      <div v-if="previewButtons.length" class="preview-buttons">
+      <div v-if="previewButtons.length" class="preview-buttons" :class="{ double: buttonLayout === 'double' }">
         <span v-for="button in previewButtons" :key="button.text + button.url">{{ button.text }}</span>
       </div>
       <small v-if="showMember && preview.some(part => part.mention)">示例成员 · 小林 · {{ hasUsername ? '@lin' : '无用户名' }} · 1720386</small>
@@ -139,10 +149,13 @@ function removeButton(index) {
 .greeting-preview p { overflow-wrap: anywhere; }
 .welcome-buttons { margin-top: 14px; }
 .welcome-buttons > small { display: block; margin-bottom: 8px; }
+.button-layout { display: grid; grid-template-columns: minmax(100px, .5fr) minmax(170px, 1fr); align-items: center; gap: 8px; margin: 10px 0; }
+.button-layout select { width: 100%; }
 .welcome-button-list { display: grid; gap: 8px; }
 .welcome-button-row { display: grid; grid-template-columns: minmax(90px, 0.8fr) minmax(150px, 1.5fr) auto; gap: 8px; align-items: center; }
 .welcome-button-row button { padding: 6px 9px; }
-.preview-buttons { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.preview-buttons { display: grid; grid-template-columns: 1fr; gap: 6px; margin-top: 8px; }
+.preview-buttons.double { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .preview-buttons span { padding: 6px 12px; border-radius: 8px; background: #e4efff; color: #1267bd; }
 .error { color: #c53939; }
 @media (max-width: 560px) {

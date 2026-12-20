@@ -229,6 +229,7 @@ type Settings struct {
 	WelcomeEnabled          bool                  `json:"welcome_enabled"`
 	WelcomeText             string                `json:"welcome_text"`
 	WelcomeButtons          []WelcomeButton       `json:"welcome_buttons,omitempty"`
+	WelcomeButtonLayout     string                `json:"welcome_button_layout,omitempty"`
 	VerifyEnabled           bool                  `json:"verify_enabled"`
 	VerifyResultDisabled    bool                  `json:"verify_result_disabled,omitempty"`
 	VerifyType              string                `json:"verify_type"`
@@ -264,11 +265,17 @@ type WelcomeButton struct {
 	URL  string `json:"url"`
 }
 
+const (
+	WelcomeButtonLayoutSingle = "single"
+	WelcomeButtonLayoutDouble = "double"
+)
+
 const DefaultWelcomeText = "欢迎加入。请先看群规；若开启了入群验证，通过之前不能发言。"
 
 func DefaultSettings(chatID int64) Settings {
 	return Settings{
 		Cleanup:              Cleanup{Welcome: 30, Result: 30},
+		WelcomeButtonLayout:  WelcomeButtonLayoutDouble,
 		AntiSpam:             DefaultAntiSpam(),
 		RateLimit:            DefaultRateLimit(),
 		NightMode:            DefaultNightMode(),
