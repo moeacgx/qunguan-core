@@ -56,6 +56,8 @@ func New(svc *core.Service, local bool, owner int64) http.Handler {
 	mux.HandleFunc("GET /api/owner/jev-config", s.getJEVConfig)
 	mux.HandleFunc("POST /api/owner/jev-test", s.testJEVConnectivity)
 	mux.HandleFunc("PUT /api/owner/jev-config", s.putJEVConfig)
+	mux.HandleFunc("GET /api/owner/model-configs", s.getModelConfigs)
+	mux.HandleFunc("PUT /api/owner/model-configs", s.putModelConfigs)
 	mux.HandleFunc("GET /api/owner/turnstile-config", s.platformTurnstile)
 	mux.HandleFunc("PUT /api/owner/turnstile-config", s.platformTurnstile)
 	mux.HandleFunc("GET /api/chats", s.chats)
@@ -411,6 +413,44 @@ func (s *Server) putJEVConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	s.svc.PlatformAudit("更新 JEV 审核服务")
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) getModelConfigs(w http.ResponseWriter, r *http.Request) {
+	sess, err := s.ownerSession(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if !sess.IsOwner {
+		writeErr(w, coreDenied("仅所有者可读取模型配置"))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"configs": s.svc.GetModelConfigs()})
+}
+
+func (s *Server) putModelConfigs(w http.ResponseWriter, r *http.Request) {
+	sess, err := s.ownerSession(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if !sess.IsOwner {
+		writeErr(w, coreDenied("仅所有者可修改模型配置"))
+		return
+	}
+	var body struct {
+		Configs map[string]model.ModelConfig `json:"configs"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
+		writeErr(w, coreBad("无法解析模型配置"))
+		return
+	}
+	if err := s.svc.PutModelConfigs(body.Configs); err != nil {
+		writeErr(w, err)
+		return
+	}
+	s.svc.PlatformAudit("更新模型能力配置")
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "configs": s.svc.GetModelConfigs()})
 }
 
 func (s *Server) me(w http.ResponseWriter, r *http.Request) {

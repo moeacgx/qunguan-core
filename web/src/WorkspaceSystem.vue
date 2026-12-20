@@ -12,6 +12,19 @@ const token = ref("");
 const candidate = ref(null);
 const tokenBusy = ref("");
 const tokenFeedback = ref(null);
+const modelDefinitions = [
+  { id: "jev", title: "JEV 审核", icon: "spark", stage: "当前接入", description: "入群申请、资料和消息复核使用的审核服务。" },
+  { id: "text", title: "文本审核", icon: "message", stage: "待接入", description: "为文本内容审核准备独立的模型端点。" },
+  { id: "vision", title: "图片识别", icon: "brand", stage: "待接入", description: "为图片内容识别准备独立的视觉模型端点。" },
+  { id: "nsfw", title: "色情内容拦截", icon: "security", stage: "后续扩展", description: "预留给图片和媒体色情内容识别，接入后再启用。" },
+];
+const modelConfigs = reactive({
+  text: { enabled: false, base_url: "", model: "", timeout_ms: 5000, configured: false, key_set: false, key: "" },
+  vision: { enabled: false, base_url: "", model: "", timeout_ms: 5000, configured: false, key_set: false, key: "" },
+  nsfw: { enabled: false, base_url: "", model: "", timeout_ms: 5000, configured: false, key_set: false, key: "" },
+});
+const modelBusy = ref("");
+const modelFeedback = ref(null);
 const jev = reactive({ base_url: "", key: "", model: "", timeout_ms: 1500 });
 const savedJev = ref(null);
 const jevBusy = ref("");
@@ -26,7 +39,7 @@ const tokenLabel = computed(() => ({ running: "运行中", unconfigured: "未配
 const cleanedUrl = computed(() => jev.base_url.trim().replace(/\/+$/, ""));
 const canReuseKey = computed(() => savedJev.value?.configured === true && cleanedUrl.value === savedJev.value.base_url);
 
-watch([tokenBusy, jevBusy, turnstileBusy], () => emit("busy", Boolean(tokenBusy.value || jevBusy.value || turnstileBusy.value)), { flush: "sync" });
+watch([tokenBusy, modelBusy, jevBusy, turnstileBusy], () => emit("busy", Boolean(tokenBusy.value || modelBusy.value || jevBusy.value || turnstileBusy.value)), { flush: "sync" });
 watch(() => [jev.base_url, jev.key, jev.model, jev.timeout_ms], () => {
   if (jevFeedback.value?.test) jevFeedback.value = null;
 }, { flush: "sync" });
@@ -67,6 +80,76 @@ async function commitToken() {
     setFeedback(tokenFeedback, "error", `${error.message}。请重新验证 Token。`);
   } finally {
     tokenBusy.value = "";
+  }
+}
+
+function modelState(definition) {
+  if (definition.id === "jev") {
+    return props.status?.jev_state === "running" ? "已接入" : props.status?.jev_state === "unknown" ? "状态未知" : "待配置";
+  }
+  const cfg = modelConfigs[definition.id];
+  if (cfg?.configured && cfg.enabled) return "已保存 · 待接入";
+  if (cfg?.configured) return "已保存 · 未启用";
+  return definition.stage;
+}
+
+async function loadModels() {
+  modelBusy.value = "load";
+  modelFeedback.value = null;
+  try {
+    const result = await props.api("/api/owner/model-configs");
+    if (!result.configs || typeof result.configs !== "object") throw new Error("服务器未返回有效的模型配置");
+    applyModelConfigs(result.configs);
+  } catch (error) {
+    setFeedback(modelFeedback, "error", error.message);
+  } finally {
+    modelBusy.value = "";
+  }
+}
+
+function applyModelConfigs(configs) {
+  for (const definition of modelDefinitions) {
+    if (definition.id === "jev") continue;
+    const saved = configs[definition.id] || {};
+    Object.assign(modelConfigs[definition.id], {
+      enabled: saved.enabled === true,
+      base_url: saved.base_url || "",
+      model: saved.model || "",
+      timeout_ms: Number(saved.timeout_ms) || 5000,
+      configured: saved.configured === true,
+      key_set: saved.key_set === true,
+      key: "",
+    });
+  }
+}
+
+async function saveModels() {
+  if (modelBusy.value) return;
+  modelBusy.value = "save";
+  modelFeedback.value = null;
+  try {
+    const configs = Object.fromEntries(modelDefinitions.filter(definition => definition.id !== "jev").map(definition => {
+      const cfg = modelConfigs[definition.id];
+      return [definition.id, {
+        enabled: cfg.enabled,
+        base_url: cfg.base_url.trim(),
+        model: cfg.model.trim(),
+        timeout_ms: Number(cfg.timeout_ms),
+        key: cfg.key.trim() || (cfg.key_set ? "***已配置***" : ""),
+      }];
+    }));
+    const result = await props.api("/api/owner/model-configs", {
+      method: "PUT",
+      body: JSON.stringify({ configs }),
+    });
+    if (result.ok !== true) throw new Error("服务器未确认模型配置已保存");
+    if (!result.configs || typeof result.configs !== "object") throw new Error("服务器未返回保存后的模型配置");
+    applyModelConfigs(result.configs);
+    setFeedback(modelFeedback, "success", "模型能力配置已保存。文本、图片识别和色情拦截接入运行时后才会生效。");
+    modelBusy.value = "";
+  } catch (error) {
+    setFeedback(modelFeedback, "error", error.message);
+    modelBusy.value = "";
   }
 }
 
@@ -165,11 +248,46 @@ async function saveTurnstile() {
 }
 
 onMounted(loadJev);
+onMounted(loadModels);
 onMounted(loadTurnstile);
 </script>
 
 <template>
   <div class="ow-system-grid">
+    <section class="ow-panel ow-form-panel ow-model-capabilities" aria-labelledby="ow-models-title">
+      <div class="ow-section-heading">
+        <span class="ow-icon-tile"><WorkspaceIcon name="spark" /></span>
+        <div><h2 id="ow-models-title">AI 模型能力</h2><p>按用途分别保存模型端点，方便后续接入文本、图片和色情内容拦截。</p></div>
+      </div>
+      <p class="ow-model-note">JEV 是当前已经接入的审核服务。其他能力可以先填写并保存，状态会保持为“待接入”，不会提前触发审核请求。</p>
+      <form class="ow-model-form" @submit.prevent="saveModels">
+      <div class="ow-model-grid">
+        <article v-for="definition in modelDefinitions" :key="definition.id" class="ow-model-card" :class="{ 'ow-model-card-planned': definition.id !== 'jev' }">
+          <div class="ow-model-card-head">
+            <span class="ow-icon-tile"><WorkspaceIcon :name="definition.icon" /></span>
+            <div><h3>{{ definition.title }}</h3><p>{{ definition.description }}</p></div>
+            <span class="ow-badge" :class="{ 'ow-badge-good': definition.id === 'jev' && props.status?.jev_state === 'running' }">{{ modelState(definition) }}</span>
+          </div>
+          <template v-if="definition.id === 'jev'">
+            <div class="ow-model-readonly"><strong>当前审核链路</strong><span>{{ props.status?.jev_model || props.status?.jev_default_model || 'jev-guard' }} · {{ props.status?.jev_timeout_ms || 1500 }} 毫秒</span><small>详细地址、密钥和连接测试在下方的 JEV 审核接口中设置。</small></div>
+          </template>
+          <template v-else>
+            <label class="ow-model-switch"><span><strong>允许后续接入</strong><small>接入对应能力后才会读取此开关。</small></span><button type="button" class="nx-toggle" role="switch" :aria-label="definition.title + '启用'" :aria-checked="modelConfigs[definition.id].enabled" :disabled="Boolean(modelBusy)" @click="modelConfigs[definition.id].enabled = !modelConfigs[definition.id].enabled"><span></span></button></label>
+            <div class="ow-field-group">
+              <label class="ow-field"><span>兼容 API 地址</span><input v-model.trim="modelConfigs[definition.id].base_url" type="url" placeholder="https://api.example.com" /></label>
+              <label class="ow-field"><span>模型 ID</span><input v-model.trim="modelConfigs[definition.id].model" type="text" placeholder="填写模型名称" /></label>
+              <label class="ow-field"><span>API 密钥</span><input v-model="modelConfigs[definition.id].key" type="password" autocomplete="off" :placeholder="modelConfigs[definition.id].key_set ? '留空保留已保存的密钥' : '输入模型服务密钥'" /></label>
+              <label class="ow-field"><span>超时（毫秒）</span><input v-model.number="modelConfigs[definition.id].timeout_ms" type="number" min="1" max="30000" /></label>
+            </div>
+          </template>
+        </article>
+      </div>
+      <div class="ow-action-row"><button type="submit" class="ow-button ow-primary" :disabled="Boolean(modelBusy)">{{ modelBusy === 'save' ? '正在保存…' : '保存模型能力配置' }}</button><button v-if="modelBusy !== 'load'" type="button" class="ow-button" :disabled="Boolean(modelBusy)" @click="loadModels">重新读取</button></div>
+      </form>
+      <p v-if="modelBusy === 'load'" role="status">正在读取模型能力配置…</p>
+      <p v-if="modelFeedback" :role="modelFeedback.kind === 'error' ? 'alert' : 'status'" :class="'ow-feedback-' + modelFeedback.kind">{{ modelFeedback.text }}</p>
+    </section>
+
     <section class="ow-panel ow-form-panel ow-turnstile" aria-labelledby="ow-turnstile-title">
       <div class="ow-section-heading">
         <span class="ow-icon-tile"><WorkspaceIcon name="defaults" /></span>
