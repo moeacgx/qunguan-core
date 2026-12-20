@@ -37,8 +37,7 @@ func (s *Service) botUsername() string {
 	return name
 }
 
-// addTargetRow holds the two official Telegram pickers. The private home page uses
-// these as the temporary setup entry points for groups and channels.
+// addTargetRow holds the two official Telegram pickers for adding a new target.
 func (s *Service) addTargetRow() []tg.InlineButton {
 	name := s.botUsername()
 	if name == "" {
@@ -46,8 +45,8 @@ func (s *Service) addTargetRow() []tg.InlineButton {
 	}
 	base := "https://t.me/" + name
 	return []tg.InlineButton{
-		{Text: "👥 设置群组", URL: base + "?startgroup=" + startGroupPayload + "&admin=delete_messages+restrict_members"},
-		{Text: "📢 设置频道", URL: base + "?startchannel&admin=delete_messages"},
+		{Text: "➕ 添加群组", URL: base + "?startgroup=" + startGroupPayload + "&admin=delete_messages+restrict_members"},
+		{Text: "📢 添加频道", URL: base + "?startchannel&admin=delete_messages"},
 	}
 }
 
@@ -72,7 +71,7 @@ func (s *Service) showMiniEntry(ctx context.Context, userID int64, messageID int
 	} else {
 		rows = append(rows, row(entry))
 	}
-	back := btn("🤖 群组与频道", "list")
+	back := btn("👥 已管理群组", "groups")
 	if chatID != 0 {
 		back = btn("🔙 返回管理面板", "home:"+itoa(chatID))
 	}
@@ -80,15 +79,32 @@ func (s *Service) showMiniEntry(ctx context.Context, userID int64, messageID int
 	s.present(ctx, userID, userID, messageID, text, keyboard(rows...), chatID)
 }
 
-func (s *Service) listKeyboard() *tg.InlineKeyboard {
+func (s *Service) homeKeyboard() *tg.InlineKeyboard {
 	rows := [][]tg.InlineButton{row(s.miniButton(0))}
 	if address := s.miniURL("/revive"); address != "" {
 		rows = append(rows, row(tg.InlineButton{Text: "🔒 我的受限群聊 · 复活", WebApp: &tg.WebAppInfo{URL: address}}))
 	}
+	rows = append(rows, row(btn("👥 已管理群组", "groups")))
 	if add := s.addTargetRow(); add != nil && !s.store.Policy().PauseJoins {
 		rows = append(rows, add)
 	}
-	rows = append(rows, []tg.InlineButton{btn("🔄 刷新列表", "list")})
+	rows = append(rows, []tg.InlineButton{btn("🔄 刷新首页", "home")})
+	return &tg.InlineKeyboard{InlineKeyboard: rows}
+}
+
+func (s *Service) listKeyboard(chats []tg.InlineButton) *tg.InlineKeyboard {
+	rows := [][]tg.InlineButton{row(s.miniButton(0))}
+	if address := s.miniURL("/revive"); address != "" {
+		rows = append(rows, row(tg.InlineButton{Text: "🔒 我的受限群聊 · 复活", WebApp: &tg.WebAppInfo{URL: address}}))
+	}
+	if kb := two(chats...); kb != nil {
+		rows = append(rows, kb.InlineKeyboard...)
+	}
+	if add := s.addTargetRow(); add != nil && !s.store.Policy().PauseJoins {
+		rows = append(rows, add)
+	}
+	rows = append(rows, []tg.InlineButton{btn("🔄 刷新群组列表", "groups")})
+	rows = append(rows, []tg.InlineButton{btn("🔙 返回首页", "home")})
 	return &tg.InlineKeyboard{InlineKeyboard: rows}
 }
 
@@ -129,6 +145,20 @@ func (s *Service) refreshListFor(ctx context.Context, userID int64) {
 	p, ok := s.store.Panel(userID)
 	if !ok || p.MessageID <= 0 || p.PrivateChatID != userID || p.SelectedChat != 0 || p.RuleStep != "" {
 		return
+	}
+	if raw, ok := s.pages.Load(userID); ok {
+		if page, ok := raw.(*menuPage); ok {
+			openedGroups := false
+			for _, data := range page.buttons {
+				if strings.HasPrefix(data, "sel:") {
+					openedGroups = true
+					break
+				}
+			}
+			if !openedGroups {
+				return
+			}
+		}
 	}
 	text, kb := s.renderList(userID, s.cachedVisible(userID))
 	page := s.prepareMenu(context.WithValue(ctx, menuKey{}, &menuAction{}), userID, 0, kb)

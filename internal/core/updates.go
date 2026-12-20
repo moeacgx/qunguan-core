@@ -113,7 +113,7 @@ func (s *Service) onPrivate(ctx context.Context, m *tg.Message) {
 	}
 	s.clearRuleState(m.From.ID)
 	s.clearToolInput(m.From.ID)
-	s.showList(ctx, m.From.ID, m.Chat.ID, 0)
+	s.showHome(ctx, m.From.ID, m.Chat.ID, 0)
 }
 
 func skipSpamAI(st model.Settings, text string) bool {
@@ -409,8 +409,11 @@ func (s *Service) dispatchCallback(ctx context.Context, q *tg.CallbackQuery) err
 		}
 		s.showMiniEntry(ctx, q.From.ID, mid, chatID)
 		return nil
-	case data == "list":
+	case data == "list" || data == "groups":
 		s.showList(ctx, q.From.ID, privateID, mid)
+		return nil
+	case data == "home":
+		s.showHome(ctx, q.From.ID, privateID, mid)
 		return nil
 	case strings.HasPrefix(data, "sel:"):
 		id, err := parseChatID(strings.TrimPrefix(data, "sel:"))
