@@ -24,6 +24,7 @@ type RevivalInput struct {
 	Action   string   `json:"action"`
 	ID       string   `json:"id"`
 	Protocol int      `json:"protocol"`
+	Version  string   `json:"version"`
 	Choice   string   `json:"choice"`
 	Frame    int      `json:"frame"`
 	Moves    [][2]int `json:"moves"`
@@ -226,7 +227,7 @@ func (s *Service) verifyArcade(ctx context.Context, user int64, in RevivalInput)
 	defer s.revivalMu.Unlock()
 	now := time.Now()
 	s.expireGames(now)
-	if in.Protocol != 2 {
+	if in.Protocol != arcadeProtocol {
 		return nil, bad("请从私聊重新打开验证小程序。")
 	}
 	switch in.Action {
@@ -253,7 +254,7 @@ func (s *Service) verifyArcade(ctx context.Context, user int64, in RevivalInput)
 		}
 		pool := revivalPool(s.store.Settings(v.ChatID))
 		kind := drawGame(pool, v.VerifyGames)
-		if _, ok := arcadeNames[kind]; !ok {
+		if _, ok := arcadeGame(kind); !ok {
 			return nil, bad("游戏设置无效，请联系管理员。")
 		}
 		before := v
@@ -264,17 +265,33 @@ func (s *Service) verifyArcade(ctx context.Context, user int64, in RevivalInput)
 		if err := s.store.ChangeCurrentVerification(before, func(current *model.Verification) error { current.VerifyGames = slices.Clone(v.VerifyGames); return nil }); err != nil {
 			return nil, bad("无法保存验证进度，请重试。")
 		}
-		game := &revivalGame{joinVerification: true, owner: user, verification: v.ID, started: time.Now(), deadline: v.ExpiresAt, kind: kind, steps: newArcadeSteps(kind), state: arcadeState{height: 211}}
+		game, err := newArcadeRound(kind)
+		if err != nil {
+			return nil, err
+		}
+		game.joinVerification = true
+		game.owner = user
+		game.verification = v.ID
+		game.started = time.Now()
+		game.deadline = v.ExpiresAt
 		if s.games == nil {
 			s.games = make(map[string]*revivalGame)
 		}
 		gameID := rand.Text()
 		s.games[gameID] = game
-		return map[string]any{"id": gameID, "kind": kind, "steps": game.steps[:4], "seconds": seconds}, nil
+		payload := game.challengePayload(game.steps[:game.revealed])
+		payload["id"] = gameID
+		payload["kind"] = kind
+		payload["seconds"] = seconds
+		return payload, nil
 	case "verify-abandon", "verify-checkpoint", "verify-finish":
 		game := s.games[in.ID]
 		if game == nil || !game.joinVerification || game.owner != user {
 			return nil, bad("本局已结束，请重新打开私聊验证。")
+		}
+		if in.Version != game.version && in.Action != "verify-abandon" {
+			delete(s.games, in.ID)
+			return nil, bad("验证版本已更新，请重新打开验证。")
 		}
 		if in.Action == "verify-abandon" {
 			delete(s.games, in.ID)
@@ -286,12 +303,22 @@ func (s *Service) verifyArcade(ctx context.Context, user int64, in RevivalInput)
 			return nil, bad("验证已结束，请返回群组。")
 		}
 		checkpoint := in.Action == "verify-checkpoint"
+		if checkpoint && game.lastCheckpointFrame == in.Frame && len(game.lastCheckpointSteps) > 0 {
+			return game.challengePayload(game.lastCheckpointSteps), nil
+		}
 		if !game.advance(now, in.Frame, in.Moves, checkpoint) {
 			delete(s.games, in.ID)
 			return nil, bad("本局操作或时间校验未通过，请重新打开验证。")
 		}
 		if checkpoint {
-			return map[string]any{"steps": game.steps[4:]}, nil
+			steps, ok := game.nextSteps()
+			if !ok {
+				delete(s.games, in.ID)
+				return nil, bad("游戏进度已结束，请重新打开验证。")
+			}
+			game.lastCheckpointFrame = in.Frame
+			game.lastCheckpointSteps = steps
+			return game.challengePayload(steps), nil
 		}
 		delete(s.games, in.ID)
 		if err := s.passVerifyLocked(ctx, v); err != nil {
@@ -338,7 +365,7 @@ func (s *Service) Revival(ctx context.Context, in RevivalInput) (any, error) {
 	}
 	switch in.Action {
 	case "start":
-		if in.Protocol != 2 {
+		if in.Protocol != arcadeProtocol {
 			return nil, bad("请重新打开复活小程序。")
 		}
 		record, found := s.store.Verify(in.ID)
@@ -361,7 +388,7 @@ func (s *Service) Revival(ctx context.Context, in RevivalInput) (any, error) {
 			}
 		}
 		kind := drawRevivalGame(s.store.Settings(v.ChatID), v, in.Choice)
-		if !slices.Contains(arcadeKinds, kind) {
+		if !slices.Contains(arcadeKinds(), kind) {
 			return nil, bad("请重新读取本群的游戏列表。")
 		}
 		if err = s.store.ChangeVerification(v.ID, func(r *model.Verification) error {
@@ -380,14 +407,29 @@ func (s *Service) Revival(ctx context.Context, in RevivalInput) (any, error) {
 		}
 		id := rand.Text()
 		started := time.Now()
-		game := &revivalGame{owner: uid, verification: v.ID, started: started, deadline: started.Add(revivalLife),
-			kind: kind, steps: newArcadeSteps(kind), state: arcadeState{height: 211}}
+		game, err := newArcadeRound(kind)
+		if err != nil {
+			return nil, err
+		}
+		game.owner = uid
+		game.verification = v.ID
+		game.started = started
+		game.deadline = started.Add(revivalLife)
 		s.games[id] = game
-		return map[string]any{"id": id, "kind": kind, "steps": game.steps[:4], "seconds": int(revivalLife.Seconds()), "remaining": model.MaxRevivalTries - v.RecoveryTries - 1}, nil
+		payload := game.challengePayload(game.steps[:game.revealed])
+		payload["id"] = id
+		payload["kind"] = kind
+		payload["seconds"] = int(revivalLife.Seconds())
+		payload["remaining"] = model.MaxRevivalTries - v.RecoveryTries - 1
+		return payload, nil
 	case "checkpoint", "finish", "abandon":
 		game := s.games[in.ID]
 		if game == nil || game.joinVerification || game.owner != uid {
 			return nil, bad("本局已结束，请重新挑战。")
+		}
+		if in.Version != game.version && in.Action != "abandon" {
+			delete(s.games, in.ID)
+			return nil, bad("游戏版本已更新，请重新挑战。")
 		}
 		if in.Action == "abandon" {
 			delete(s.games, in.ID)
@@ -399,12 +441,22 @@ func (s *Service) Revival(ctx context.Context, in RevivalInput) (any, error) {
 			return nil, denied("本次限制已变化，请返回受限群聊重新查看。")
 		}
 		checkpoint := in.Action == "checkpoint"
+		if checkpoint && game.lastCheckpointFrame == in.Frame && len(game.lastCheckpointSteps) > 0 {
+			return game.challengePayload(game.lastCheckpointSteps), nil
+		}
 		if !game.advance(now, in.Frame, in.Moves, checkpoint) {
 			delete(s.games, in.ID)
 			return nil, bad("本局操作或时间校验未通过，请重新挑战。")
 		}
 		if checkpoint {
-			return map[string]any{"steps": game.steps[4:]}, nil
+			steps, ok := game.nextSteps()
+			if !ok {
+				delete(s.games, in.ID)
+				return nil, bad("游戏进度已结束，请重新挑战。")
+			}
+			game.lastCheckpointFrame = in.Frame
+			game.lastCheckpointSteps = steps
+			return game.challengePayload(steps), nil
 		}
 		delete(s.games, in.ID)
 		v, err := s.checkRecovery(ctx, game.verification, uid)

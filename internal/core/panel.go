@@ -385,7 +385,7 @@ func renderVerify(head, id string, st model.Settings, supergroup bool, back tg.I
 				label = "自选"
 			}
 			if len(pool) == 1 {
-				label = arcadeNames[pool[0]]
+				label = arcadeName(pool[0])
 			}
 		}
 		rows = append(rows, row(btn("🎮 小游戏复活 · "+label, "nav:"+id+":revival")))
@@ -425,7 +425,7 @@ func renderQuiz(head, id string, st model.Settings, supergroup bool) (string, *t
 func (s *Service) renderRevival(head, id string, st model.Settings) (string, *tg.InlineKeyboard) {
 	names := []string{}
 	for _, kind := range revivalPool(st) {
-		names = append(names, arcadeNames[kind])
+		names = append(names, arcadeName(kind))
 	}
 	body := head + "\n\n本群游戏 · " + strings.Join(names, "、")
 	body += "\n成员可私聊发送 /revive 查看受限群聊。每次验证失败后 24 小时内最多挑战 3 次。\n通关可解除本次验证造成的禁言或封禁，解封后需重新入群。管理员及其他规则的处罚由管理员处理。"
