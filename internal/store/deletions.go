@@ -63,8 +63,9 @@ func (s *Store) RemoveMessageDeletion(task model.MessageDeletion) error {
 	return nil
 }
 
-// SavePrivatePrompt 同时保存私聊题目和群提醒清理任务。
-func (s *Store) SavePrivatePrompt(expected model.Verification, messageID int, now time.Time) error {
+// SavePrivatePrompt 保存私聊题目和群提醒清理任务。首次点击私聊入口时，
+// 将验证截止时间重新起算，避免把群内点击窗口消耗到私聊答题阶段。
+func (s *Store) SavePrivatePrompt(expected model.Verification, messageID int, now, answerDeadline time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	v := s.st.Verify[expected.ID]
@@ -72,6 +73,10 @@ func (s *Store) SavePrivatePrompt(expected model.Verification, messageID int, no
 		return fmt.Errorf("私聊验证已失效")
 	}
 	previous := v.PrivateMessageID
+	previousExpiresAt := v.ExpiresAt
+	if previous == 0 && !answerDeadline.After(now) {
+		return fmt.Errorf("私聊验证时限无效")
+	}
 	task := model.MessageDeletion{ChatID: v.ChatID, MessageID: v.MessageID, DueAt: now}
 	if previous > 0 {
 		if previous == messageID {
@@ -82,9 +87,13 @@ func (s *Store) SavePrivatePrompt(expected model.Verification, messageID int, no
 	key := deletionKey(task.ChatID, task.MessageID)
 	old, exists := s.st.MessageDeletions[key]
 	v.PrivateMessageID = messageID
+	if previous == 0 {
+		v.ExpiresAt = answerDeadline
+	}
 	s.st.MessageDeletions[key] = task
 	if err := s.persist(); err != nil {
 		v.PrivateMessageID = previous
+		v.ExpiresAt = previousExpiresAt
 		if exists {
 			s.st.MessageDeletions[key] = old
 		} else {
