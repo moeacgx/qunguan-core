@@ -112,12 +112,11 @@ func (s *Service) observeRestriction(ev *tg.ChatMemberUpdated) {
 	s.revivalMu.Lock()
 	defer s.revivalMu.Unlock()
 	if challenge, pending := s.store.PendingVerify(ev.Chat.ID, ev.NewChatMember.User.ID); pending {
-		_ = s.store.ChangeCurrentVerification(challenge, func(current *model.Verification) error {
-			current.Status = "manual_review"
-			current.RecoveryBlocked = true
-			return nil
-		})
-		s.modlog(ev.Chat.ID, ev.NewChatMember.User.ID, "verify", "manual_review", "管理员或其他来源改变了验证期间的成员限制")
+		if err := s.store.ReviewVerification(challenge); err == nil {
+			s.modlog(challenge.ChatID, challenge.UserID, "verify", "manual_review", "管理员或其他来源改变了验证期间的成员限制")
+		} else if err != store.ErrVerificationChanged {
+			s.modlog(challenge.ChatID, challenge.UserID, "verify", "save_failed", "保存转人工状态和验证提醒清理任务失败")
+		}
 	}
 	if err := s.invalidateRecovery(ev.Chat.ID, ev.NewChatMember.User.ID); err != nil {
 		s.modlog(ev.Chat.ID, ev.NewChatMember.User.ID, "revive", "save_failed", err.Error())

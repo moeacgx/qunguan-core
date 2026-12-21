@@ -12,6 +12,73 @@ func deletionKey(chatID int64, messageID int) string {
 	return fmt.Sprintf("%d:%d", chatID, messageID)
 }
 
+// 中断验证时，在同一次状态写入中登记仍然有效的消息。私聊发题成功时已登记群入口。
+func (st *State) queueInterruptedVerification(v model.Verification) []string {
+	var added []string
+	queue := func(chatID int64, messageID int) {
+		if chatID == 0 || messageID <= 0 {
+			return
+		}
+		key := deletionKey(chatID, messageID)
+		if _, exists := st.MessageDeletions[key]; exists {
+			return
+		}
+		st.MessageDeletions[key] = model.MessageDeletion{ChatID: chatID, MessageID: messageID, DueAt: time.Now().UTC()}
+		added = append(added, key)
+	}
+	switch v.Status {
+	case "pending":
+		if !v.PrivateOnly || v.PrivateMessageID == 0 {
+			queue(v.ChatID, v.MessageID)
+		}
+		queue(v.UserID, v.PrivateMessageID)
+	case "passed_waiting_restore":
+		queue(v.ChatID, v.RestoreNoticeID)
+	}
+	return added
+}
+
+// 转人工后超时扫描不再处理该记录，必须同时提交清理任务。
+func (s *Store) ReviewVerification(expected model.Verification) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v := s.st.Verify[expected.ID]
+	if v == nil || (v.Status != "pending" && v.Status != "passed_waiting_restore") || !SameVerification(*v, expected) {
+		return ErrVerificationChanged
+	}
+	previous := *v
+	added := s.st.queueInterruptedVerification(previous)
+	v.Status = "manual_review"
+	v.RecoveryBlocked = true
+	if err := s.persist(); err != nil {
+		*v = previous
+		for _, key := range added {
+			delete(s.st.MessageDeletions, key)
+		}
+		return err
+	}
+	return nil
+}
+
+func (s *Store) CancelVerificationsOnDeparture(chatID, userID int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	changed := false
+	for _, v := range s.st.Verify {
+		if v.ChatID != chatID || v.UserID != userID || (v.Status != "pending" && v.Status != "passed_waiting_restore") {
+			continue
+		}
+		s.st.queueInterruptedVerification(*v)
+		v.Status = "cancelled"
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	// 退群已生效，即使写盘失败也不能在本进程中继续处罚或解限。
+	return s.persist()
+}
+
 func (s *Store) PutMessageDeletion(task model.MessageDeletion) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

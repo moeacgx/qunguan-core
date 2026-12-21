@@ -512,25 +512,8 @@ func (s *Service) cancelVerifyOnDeparture(chatID, userID int64) {
 	s.revivalMu.Lock()
 	defer s.revivalMu.Unlock()
 	delete(s.joins, fmt.Sprintf("%d:%d", chatID, userID))
-	if pending, ok := s.store.PendingVerify(chatID, userID); ok {
-		s.clearVerificationPrompt(pending)
-	}
-	var notices []int
-	if err := s.store.Update(func(st *store.State) error {
-		for _, v := range st.Verify {
-			if v.ChatID == chatID && v.UserID == userID && (v.Status == "pending" || v.Status == verifyRestoreWaiting) {
-				if v.RestoreNoticeID > 0 {
-					notices = append(notices, v.RestoreNoticeID)
-				}
-				v.Status = "cancelled"
-			}
-		}
-		return nil
-	}); err != nil {
+	if err := s.store.CancelVerificationsOnDeparture(chatID, userID); err != nil {
 		slog.Error("save cancelled verification", "chat", chatID, "user", userID, "err", err)
-	}
-	for _, mid := range notices {
-		s.scheduleCleanup(chatID, mid, 0)
 	}
 }
 
