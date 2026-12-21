@@ -40,6 +40,9 @@ func penaltyText(p *model.Penalty) string {
 	}
 	switch p.Action {
 	case model.PenaltyMute:
+		if p.MuteMinutes == 0 {
+			return "永久禁言"
+		}
 		if p.MuteMinutes == 1440 {
 			return "禁言 1 天"
 		}
@@ -198,8 +201,8 @@ func renderPenaltyKind(head, id, kind string, st model.Settings) (string, *tg.In
 		}
 	}
 	kb := keyboard(
-		row(rowLabel(id, "禁言"), mk("10分", "m10"), mk("30分", "m30"), mk("1小时", "m60"), mk("1天", "m1440")),
-		row(mk("踢出（可重进）", "k"), mk("封禁至解封", "b")),
+		row(rowLabel(id, "禁言"), mk("永久", "m0"), mk("10分", "m10"), mk("30分", "m30"), mk("1小时", "m60")),
+		row(mk("1天", "m1440"), mk("踢出（可重进）", "k"), mk("封禁至解封", "b")),
 	)
 	if cur != nil {
 		kb.InlineKeyboard = append(kb.InlineKeyboard, row(mk("🔄 恢复默认处理", "n")))

@@ -90,13 +90,14 @@ func (p PolicyPatch) enablesScreening() bool {
 	return p.JoinRequestScreening != nil && p.JoinRequestScreening.Enabled != nil && *p.JoinRequestScreening.Enabled
 }
 
-// ValidatePenalty checks one penalties value and returns its stored form
-// (mute_minutes is 0 for kick and ban).
+// ValidatePenalty checks one penalties value and returns its stored form.
+// A mute duration of 0 means permanent. Kick and ban also store 0 because
+// they do not have a mute duration.
 func ValidatePenalty(p model.Penalty) (model.Penalty, error) {
 	switch p.Action {
 	case model.PenaltyMute:
-		if p.MuteMinutes < 1 || p.MuteMinutes > model.MaxMuteMinutes {
-			return model.Penalty{}, bad("禁言时长需在 1 到 40000 分钟")
+		if p.MuteMinutes < 0 || p.MuteMinutes > model.MaxMuteMinutes {
+			return model.Penalty{}, bad("禁言时长需在 0 到 40000 分钟，0 表示永久")
 		}
 		return p, nil
 	case model.PenaltyKick, model.PenaltyBan:

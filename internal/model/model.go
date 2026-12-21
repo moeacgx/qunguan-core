@@ -151,8 +151,8 @@ const MaxMuteMinutes = 40000
 
 // Penalty is what the bot does when one detector flags a member. A key missing
 // from a penalties map means "not set": the earlier behaviour stays in force.
-// MuteMinutes is only meaningful (and required, 1..MaxMuteMinutes) for "mute";
-// it is stored as 0 for kick and ban.
+// For "mute", MuteMinutes is the number of minutes and 0 means permanent.
+// Kick and ban also store 0 because they have no mute duration.
 type Penalty struct {
 	Action      string `json:"action"`
 	MuteMinutes int    `json:"mute_minutes"`

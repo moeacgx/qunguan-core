@@ -50,11 +50,12 @@ const needsRestrict = key => props.botCanRestrict === false && props.draft[key].
             <option value="ban">封禁，直至解封</option>
           </select>
         </label>
-        <label v-if="draft[card.key].action === 'mute'" class="mp-field"><span>禁言时长（分钟）</span>
-          <input v-model.number="draft[card.key].mute_minutes" type="number" min="1" :max="MAX_MUTE_MINUTES" step="1" :disabled="disabled" />
+        <label v-if="draft[card.key].action === 'mute'" class="mp-field"><span>禁言时长（分钟，0 表示永久）</span>
+          <input v-model.number="draft[card.key].mute_minutes" type="number" min="0" :max="MAX_MUTE_MINUTES" step="1" :disabled="disabled" />
         </label>
       </div>
       <p v-if="errors[card.key]" class="mp-error" role="alert">{{ errors[card.key] }}</p>
+      <p v-else-if="draft[card.key].action === 'mute' && draft[card.key].mute_minutes === 0" class="mp-muted">Telegram 会显示为永久禁言，只有管理员手动解除后才会恢复发言。</p>
       <p v-if="needsRestrict(card.key)" class="mp-warn">机器人目前没有“限制成员”权限，该处罚暂时无法执行。</p>
       <p v-if="!card.on && draft[card.key].action" class="mp-muted">该模块尚未启用，处罚会在启用后生效。</p>
     </section>

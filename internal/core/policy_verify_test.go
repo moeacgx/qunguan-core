@@ -69,6 +69,22 @@ func TestPolicyVerify_FailurePenalties(t *testing.T) {
 			t.Fatalf("a permanent earlier mute must be put back as it was: %+v", c)
 		}
 	})
+	t.Run("zero mute duration applies a permanent mute", func(t *testing.T) {
+		w := newPWWorld(t)
+		w.pendingVerify(pwG1, "kick", &model.Penalty{Action: "mute", MuteMinutes: 0}, model.FullPermissions(), false, 0)
+		w.svc.Expire(context.Background())
+		c, ok := w.last("restrictChatMember")
+		if !ok || c.Perms != model.ClosedPermissions() || c.Until != 0 {
+			t.Fatalf("zero mute duration must omit the Telegram deadline: %+v", c)
+		}
+		lock, known := w.st.MuteLock(pwG1, pwTarget)
+		if !known || !lock.Permanent || lock.AppliedUntil != 0 {
+			t.Fatalf("permanent mute record: %+v known=%v", lock, known)
+		}
+		if !w.said("已永久禁言") {
+			t.Fatal("the group was not told about the permanent mute")
+		}
+	})
 	t.Run("kick lets the member come back", func(t *testing.T) {
 		w := newPWWorld(t)
 		w.pendingVerify(pwG1, "restrict", &model.Penalty{Action: "kick"}, model.FullPermissions(), false, 0)
