@@ -13,7 +13,7 @@ const props = defineProps({
 const emit = defineEmits(["open"]);
 const penaltyText = computed(() => {
   const action = props.penalty.action || props.form.verify_fail_action;
-  if (action === "mute") return "禁言 " + props.penalty.mute_minutes + " 分钟";
+  if (action === "mute") return props.penalty.mute_minutes === 0 ? "永久禁言" : "禁言 " + props.penalty.mute_minutes + " 分钟";
   return { kick: "踢出", ban: "封禁", restrict: "保持禁言" }[action] || "踢出";
 });
 const afterJoin = computed(() => {

@@ -42,14 +42,14 @@ test("不同处罚键互不牵连，读取到的基线不被修改", () => {
   assert.deepEqual(saved.ad, { action: "kick" });
 });
 
-test("mute 时长必须是 1 到 40000 的整数，未改动的旧项不拦截保存", () => {
+test("mute 时长必须是 0 到 40000 的整数，0 表示永久，未改动的旧项不拦截保存", () => {
   const draft = penaltyDraft({});
   draft.bio.action = "mute";
-  for (const bad of [0, 40001, 1.5, NaN]) {
+  for (const bad of [40001, -1, 1.5, NaN]) {
     draft.bio.mute_minutes = bad;
     assert.ok(penaltyErrors(draft, {}).bio, `时长 ${bad} 应被拒绝`);
   }
-  for (const good of [1, 40000]) {
+  for (const good of [0, 1, 40000]) {
     draft.bio.mute_minutes = good;
     assert.deepEqual(penaltyErrors(draft, {}), {});
   }

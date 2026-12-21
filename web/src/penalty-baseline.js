@@ -84,14 +84,14 @@ export function penaltyPatch(draft, baseline) {
   return { penalties, expected_penalties: expected };
 }
 
-// 只校验改过的项：选 mute 必须有 1..40000 的整数时长；未改的旧项不拦截保存。
+// 只校验改过的项：选 mute 必须有 0..40000 的整数时长，0 表示永久；未改的旧项不拦截保存。
 export function penaltyErrors(draft, baseline) {
   const errors = {};
   for (const key of changedPenaltyKeys(draft, baseline)) {
     const item = draft[key];
     if (!PENALTY_ACTIONS.includes(item.action)) errors[key] = "请选择有效的处罚方式。";
-    else if (item.action === "mute" && !(Number.isInteger(item.mute_minutes) && item.mute_minutes >= 1 && item.mute_minutes <= MAX_MUTE_MINUTES)) {
-      errors[key] = `禁言时长需为 1 到 ${MAX_MUTE_MINUTES} 分钟的整数。`;
+    else if (item.action === "mute" && !(Number.isInteger(item.mute_minutes) && item.mute_minutes >= 0 && item.mute_minutes <= MAX_MUTE_MINUTES)) {
+      errors[key] = `禁言时长需为 0 到 ${MAX_MUTE_MINUTES} 分钟的整数，0 表示永久。`;
     }
   }
   return errors;

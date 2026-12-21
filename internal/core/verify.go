@@ -552,14 +552,23 @@ func (s *Service) applyVerifyFailLocked(ctx context.Context, v model.Verificatio
 		s.modlog(v.ChatID, v.UserID, "verify", "punished_ban", status)
 		s.offerRecovery(ctx, v, "ban", 0, "验证未通过，已移出群并封禁。")
 	case model.PenaltyMute:
-		minutes := clampMuteMinutes(p.MuteMinutes)
-		if err := s.muteAfterVerify(ctx, v, minutes); err != nil {
+		minutes := p.MuteMinutes
+		until := mutePenaltyUntil(minutes)
+		if err := s.muteAfterVerify(ctx, v, until); err != nil {
 			s.modlog(v.ChatID, v.UserID, "verify", "skipped_api", status+" 时改为禁言失败，保持验证限制："+err.Error())
 			return
 		}
-		s.modlog(v.ChatID, v.UserID, "verify", "punished_mute", fmt.Sprintf("%s %d 分钟", status, minutes))
-		if lock, ok := s.store.MuteLock(v.ChatID, v.UserID); ok && lock.VerificationID == v.ID && !lock.NewMember && lock.AppliedUntil > 0 {
-			s.offerRecovery(ctx, v, "mute", lock.AppliedUntil, fmt.Sprintf("验证未通过，已禁言 %d 分钟。", minutes))
+		duration := "永久"
+		if minutes > 0 {
+			duration = fmt.Sprintf("%d 分钟", minutes)
+		}
+		notice := "验证未通过，已禁言 " + duration + "。"
+		if minutes == 0 {
+			notice = "验证未通过，已永久禁言。"
+		}
+		s.modlog(v.ChatID, v.UserID, "verify", "punished_mute", fmt.Sprintf("%s %s", status, duration))
+		if lock, ok := s.store.MuteLock(v.ChatID, v.UserID); ok && lock.VerificationID == v.ID && !lock.NewMember && (lock.AppliedUntil > 0 || lock.Permanent) {
+			s.offerRecovery(ctx, v, "mute", lock.AppliedUntil, notice)
 		} else {
 			s.notice(ctx, v.ChatID, "result", "验证未通过，原有限制继续生效。")
 		}
@@ -568,19 +577,26 @@ func (s *Service) applyVerifyFailLocked(ctx context.Context, v model.Verificatio
 	}
 }
 
-// muteAfterVerify replaces the long verification lock with a mute of the
-// configured length. The record it keeps carries the permissions the member had
-// before verification, so a later unmute restores those and nothing wider. An
-// earlier restriction that is stricter than the mute is kept as it was.
-func (s *Service) muteAfterVerify(ctx context.Context, v model.Verification, minutes int) error {
+// muteAfterVerify replaces the long verification lock with the configured mute.
+// until=0 is sent without until_date, which is Telegram's permanent restriction.
+// The record it keeps carries the permissions the member had before verification,
+// so a later unmute restores those and nothing wider. An earlier restriction that
+// is stricter than the mute is kept as it was.
+func (s *Service) muteAfterVerify(ctx context.Context, v model.Verification, until int64) error {
 	s.muteMu.Lock()
 	defer s.muteMu.Unlock()
-	until := time.Now().Add(time.Duration(minutes) * time.Minute).Unix()
-	if v.PriorRestricted && v.PriorPerms == model.ClosedPermissions() && (v.PriorUntil == 0 || v.PriorUntil >= until) {
+	if v.PriorRestricted && v.PriorPerms == model.ClosedPermissions() && (v.PriorUntil == 0 || until > 0 && v.PriorUntil >= until) {
 		// They were already muted at least as long: put that back and leave it.
 		return s.tg.RestrictChatMember(ctx, v.ChatID, v.UserID, v.PriorPerms, v.PriorUntil)
 	}
 	return s.replaceVerificationMute(ctx, v, mergePriorMute(v, until), v.ID)
+}
+
+func mutePenaltyUntil(minutes int) int64 {
+	if minutes <= 0 {
+		return 0
+	}
+	return time.Now().Add(time.Duration(minutes) * time.Minute).Unix()
 }
 
 func (s *Service) Expire(ctx context.Context) {

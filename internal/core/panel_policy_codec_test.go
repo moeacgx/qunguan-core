@@ -11,7 +11,7 @@ import (
 func TestPolicyPenaltyCodeRoundTrip(t *testing.T) {
 	cases := []*model.Penalty{
 		nil, {Action: model.PenaltyKick}, {Action: model.PenaltyBan},
-		{Action: model.PenaltyMute, MuteMinutes: 60}, {Action: model.PenaltyMute, MuteMinutes: model.MaxMuteMinutes},
+		{Action: model.PenaltyMute}, {Action: model.PenaltyMute, MuteMinutes: 60}, {Action: model.PenaltyMute, MuteMinutes: model.MaxMuteMinutes},
 	}
 	for _, c := range cases {
 		code := penaltyCode(c)
@@ -20,7 +20,7 @@ func TestPolicyPenaltyCodeRoundTrip(t *testing.T) {
 			t.Fatalf("round trip %+v -> %q -> %+v ok=%v", c, code, got, ok)
 		}
 	}
-	for _, bad := range []string{"", "m", "m0", "m40001", "mx", "x", "k1", "v"} {
+	for _, bad := range []string{"", "m", "m40001", "mx", "x", "k1", "v"} {
 		if _, ok := parsePenaltyCode(bad); ok {
 			t.Fatalf("%q was accepted", bad)
 		}

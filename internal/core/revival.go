@@ -51,7 +51,13 @@ func (s *Service) offerRecovery(ctx context.Context, v model.Verification, kind 
 		if v.VerifyBot <= 0 || v.FailPenalty == nil || v.FailPenalty.Action != model.PenaltyBan || until != 0 {
 			return
 		}
-	} else if (kind != "mute" && kind != "restrict") || until <= 0 {
+	} else if kind != "mute" && kind != "restrict" {
+		return
+	}
+	if kind == "restrict" && until <= 0 {
+		return
+	}
+	if kind == "mute" && until <= 0 && (v.FailPenalty == nil || v.FailPenalty.Action != model.PenaltyMute || v.FailPenalty.MuteMinutes != 0) {
 		return
 	}
 	bot := s.botIdentity()
@@ -148,7 +154,7 @@ func recoverySource(v model.Verification) bool {
 			v.RecoveryBanAt >= issued.Add(-time.Minute).Unix() && v.RecoveryBanAt <= issued.Add(time.Minute).Unix() &&
 			v.FailPenalty != nil && v.FailPenalty.Action == model.PenaltyBan
 	case "mute":
-		return v.RecoveryUntil >= v.RecoveryExpires && v.FailPenalty != nil && v.FailPenalty.Action == model.PenaltyMute
+		return (v.RecoveryUntil >= v.RecoveryExpires || v.RecoveryUntil == 0 && v.FailPenalty != nil && v.FailPenalty.Action == model.PenaltyMute && v.FailPenalty.MuteMinutes == 0) && v.FailPenalty != nil && v.FailPenalty.Action == model.PenaltyMute
 	case "restrict":
 		return v.RecoveryUntil == v.AppliedUntil && v.FailPenalty == nil && v.FailAction == "restrict"
 	}
