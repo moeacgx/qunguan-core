@@ -345,6 +345,7 @@ type Verification struct {
 	PriorKnown       bool        `json:"prior_known"`
 	PriorRestricted  bool        `json:"prior_restricted"`
 	AppliedUntil     int64       `json:"applied_until"`
+	AppliedPermanent bool        `json:"applied_permanent,omitempty"`
 	PrivateMessageID int         `json:"private_message_id,omitempty"`
 }
 

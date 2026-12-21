@@ -15,6 +15,23 @@ import (
 
 const pwLockUntil = int64(1999999999)
 
+func TestPermanentVerificationLockUsesNoTelegramDeadline(t *testing.T) {
+	yes := true
+	member := tg.ChatMember{Status: "restricted", IsMember: &yes, UntilDate: 0}
+	v := model.Verification{AppliedPermanent: true}
+	if !stillOurLock(v, member) {
+		t.Fatal("permanent verification lock was not recognized")
+	}
+	member.UntilDate = 123
+	if stillOurLock(v, member) {
+		t.Fatal("permanent verification lock accepted a timed restriction")
+	}
+	member.UntilDate = 0
+	if stillOurLock(model.Verification{}, member) {
+		t.Fatal("legacy verification without a deadline or permanent marker was recognized")
+	}
+}
+
 // pendingVerify stores a verification that has just timed out and puts the member
 // under exactly the lock the verification applied.
 func (w *pwWorld) pendingVerify(chat int64, fail string, pen *model.Penalty, prior model.Permissions, priorRestricted bool, priorUntil int64) model.Verification {

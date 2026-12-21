@@ -25,8 +25,8 @@ func (s *Service) applyMute(ctx context.Context, chatID, target, until int64) er
 
 // 调用方持有 muteMu，并已核实目标是当前普通成员。
 func (s *Service) applyMemberMute(ctx context.Context, chatID, target, until int64, m tg.ChatMember, newMember bool) error {
-	// 验证锁的期限用于识别来源。新的真实禁言从原始成员权限计算期限。
-	if !newMember && m.Status == "restricted" && m.UntilDate > 0 {
+	// 验证锁的截止时间或永久标记用于识别来源。新的真实禁言从原始成员权限计算期限。
+	if !newMember && m.Status == "restricted" {
 		if v, ok := s.store.VerificationLock(chatID, target, m.UntilDate); ok && stillOurLock(v, m) {
 			until = mergePriorMute(v, until)
 			return s.replaceVerificationMute(ctx, v, until, "")

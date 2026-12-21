@@ -117,7 +117,7 @@ func SameVerification(v, expected model.Verification) bool {
 		v.PriorKnown == expected.PriorKnown && v.PriorRestricted == expected.PriorRestricted &&
 		v.PriorUntil == expected.PriorUntil && v.PriorPerms == expected.PriorPerms &&
 		v.NewMemberMuted == expected.NewMemberMuted && v.FailAction == expected.FailAction &&
-		v.Attempts == expected.Attempts && v.AppliedUntil == expected.AppliedUntil &&
+		v.Attempts == expected.Attempts && v.AppliedUntil == expected.AppliedUntil && v.AppliedPermanent == expected.AppliedPermanent &&
 		v.RecoveryBlocked == expected.RecoveryBlocked && v.RecheckAt.Equal(expected.RecheckAt) &&
 		v.ExpiresAt.Equal(expected.ExpiresAt)
 }
@@ -205,13 +205,10 @@ func (s *Store) Recoveries(bot, user int64) []model.Verification {
 
 // 仅匹配仍在当前成员身上的验证锁，不能把其他禁言当成验证。
 func (s *Store) VerificationLock(chat, user, until int64) (model.Verification, bool) {
-	if until <= 0 {
-		return model.Verification{}, false
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, v := range s.st.Verify {
-		if v.ChatID == chat && v.UserID == user && v.PriorKnown && v.AppliedUntil == until && (v.Status == "pending" || v.Status == "passed_waiting_restore" || v.Status == "failed" || v.Status == "timeout") {
+		if v.ChatID == chat && v.UserID == user && v.PriorKnown && v.AppliedUntil == until && (until > 0 || v.AppliedPermanent) && (v.Status == "pending" || v.Status == "passed_waiting_restore" || v.Status == "failed" || v.Status == "timeout") {
 			return *v, true
 		}
 	}
