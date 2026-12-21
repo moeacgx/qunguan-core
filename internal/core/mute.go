@@ -9,8 +9,7 @@ import (
 )
 
 func ownsMute(lock model.MuteLock, m tg.ChatMember) bool {
-	return m.Status == "restricted" && restrictedMemberPresent(m) &&
-		m.UntilDate == lock.AppliedUntil && permsOfMember(m) == model.ClosedPermissions()
+	return m.UntilDate == lock.AppliedUntil && fullyRestricted(m)
 }
 
 func (s *Service) applyMute(ctx context.Context, chatID, target, until int64) error {
@@ -80,7 +79,7 @@ func (s *Service) releaseMute(ctx context.Context, chatID, target int64, configu
 	s.muteMu.Lock()
 	defer s.muteMu.Unlock()
 	m, err := s.tg.GetChatMember(ctx, chatID, target)
-	if err != nil {
+	if err != nil || m.User.ID != target {
 		return denied("无法确认目标成员，未执行")
 	}
 	if m.Status == "member" && verificationID == "" {
@@ -90,25 +89,30 @@ func (s *Service) releaseMute(ctx context.Context, chatID, target int64, configu
 	if !known || !ownsMute(lock, m) {
 		return bad("当前限制不是本机器人记录的禁言，不放宽")
 	}
-	if verificationID != "" && (lock.VerificationID != verificationID || lock.NewMember || lock.PriorRestricted || m.User.ID != target) {
+	if verificationID != "" && (lock.VerificationID != verificationID || lock.NewMember || lock.PriorRestricted) {
 		return denied("验证禁言已被其他限制覆盖。")
 	}
 	chat, err := s.tg.GetChat(ctx, chatID)
 	if err != nil || chat.Permissions == nil {
 		return bad("读不到当前群权限，不放宽")
 	}
-	perms := andPerms(configured, *chat.Permissions)
-	var until int64
-	if lock.PriorRestricted {
-		remaining := lock.PriorUntil - time.Now().Unix()
-		if lock.PriorUntil == 0 || remaining > 0 {
+	remaining := lock.PriorUntil - time.Now().Unix()
+	activePrior := lock.PriorRestricted && (lock.PriorUntil == 0 || remaining > 0)
+	// 验证失败产生的禁言在复活或管理员解禁后也应回到普通成员状态。
+	if lock.VerificationID != "" && !activePrior {
+		err = s.liftVerificationRestriction(ctx, chatID, target)
+	} else {
+		perms := andPerms(configured, *chat.Permissions)
+		var until int64
+		if activePrior {
 			if lock.PriorUntil != 0 && remaining < 40 {
 				return bad("原限制即将到期，暂不恢复，以免 Telegram 改成永久")
 			}
 			perms, until = andPerms(perms, lock.PriorPerms), lock.PriorUntil
 		}
+		err = s.tg.RestrictChatMember(ctx, chatID, target, perms, until)
 	}
-	if err := s.tg.RestrictChatMember(ctx, chatID, target, perms, until); err != nil {
+	if err != nil {
 		return bad("解除限制失败")
 	}
 	if err := s.store.SetMuteLock(chatID, target, model.MuteLock{}); err != nil {

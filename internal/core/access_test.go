@@ -552,6 +552,8 @@ func (f *fakeTG) RestrictChatMember(context.Context, int64, int64, model.Permiss
 	return nil
 }
 
+func (f *fakeTG) LiftChatMemberRestrictions(context.Context, int64, int64) error { return nil }
+
 func (f *fakeTG) BanChatMember(context.Context, int64, int64) error { return nil }
 
 func (f *fakeTG) UnbanChatMember(context.Context, int64, int64) error { return nil }

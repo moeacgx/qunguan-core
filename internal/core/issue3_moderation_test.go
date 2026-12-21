@@ -674,6 +674,11 @@ func (f *modTG) RestrictChatMember(_ context.Context, chatID, userID int64, perm
 	return nil
 }
 
+func (f *modTG) LiftChatMemberRestrictions(_ context.Context, chatID, userID int64) error {
+	f.rec(modCall{Method: "liftChatMemberRestrictions", ChatID: chatID, UserID: userID})
+	return nil
+}
+
 func (f *modTG) BanChatMember(_ context.Context, chatID, userID int64) error {
 	f.rec(modCall{Method: "banChatMember", ChatID: chatID, UserID: userID})
 	if f.failBan {

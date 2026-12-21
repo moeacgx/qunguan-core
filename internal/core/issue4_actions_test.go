@@ -621,6 +621,14 @@ func (f *actTG) RestrictChatMember(_ context.Context, chatID, userID int64, perm
 	return nil
 }
 
+func (f *actTG) LiftChatMemberRestrictions(_ context.Context, chatID, userID int64) error {
+	if f.failRestrict {
+		return errAct("解除限制失败")
+	}
+	f.put(chatID, tg.ChatMember{Status: "member", User: f.members[chatID][userID].User})
+	return nil
+}
+
 func (f *actTG) BanChatMember(_ context.Context, chatID, userID int64) error {
 	f.bans = append(f.bans, actPair{chatID, userID})
 	if f.failBan {

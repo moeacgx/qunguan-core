@@ -102,6 +102,16 @@ func issue2Wire(t *testing.T) (*core.Service, *store.Store, *v2TG) {
 				if !p.Independent {
 					t.Error("must use independent permissions")
 				}
+				var permissions map[string]bool
+				if err := json.Unmarshal(data["permissions"], &permissions); err != nil {
+					t.Error(err)
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				if data["until_date"] == nil && clearsMemberException(permissions) {
+					err = f.LiftChatMemberRestrictions(ctx, p.Chat, p.User)
+					break
+				}
 				// Telegram coerces long or near-expired deadlines to forever.
 				if p.Until != 0 && (p.Until-time.Now().Unix() > 366*86400 || p.Until-time.Now().Unix() < 30) {
 					p.Until = 0
@@ -130,6 +140,20 @@ func issue2Wire(t *testing.T) (*core.Service, *store.Store, *v2TG) {
 		t.Fatal(err)
 	}
 	return svc, st, f
+}
+
+func clearsMemberException(permissions map[string]bool) bool {
+	for _, name := range []string{
+		"can_send_messages", "can_send_audios", "can_send_documents", "can_send_photos",
+		"can_send_videos", "can_send_video_notes", "can_send_voice_notes", "can_send_polls",
+		"can_send_other_messages", "can_add_web_page_previews", "can_react_to_messages", "can_edit_tag",
+		"can_change_info", "can_invite_users", "can_pin_messages", "can_manage_topics",
+	} {
+		if !permissions[name] {
+			return false
+		}
+	}
+	return true
 }
 
 func issue2Dispatch(t *testing.T, svc *core.Service, update tg.Update) {
@@ -366,8 +390,7 @@ func TestIssue2WireNearExpiryDoesNotBecomePermanent(t *testing.T) {
 	}
 	svc.Expire(context.Background())
 	svc.Expire(context.Background())
-	assertRestored(t, f, widePerms(), 0)
-	if len(f.restricts) != 2 || f.count(v2G1, v2Welcome) != 1 {
+	if len(f.restricts) != 1 || f.lifts != 1 || f.members[v2G1][v2User].Status != "member" || f.count(v2G1, v2Welcome) != 1 {
 		t.Fatal("deferred restore was not completed exactly once")
 	}
 }
@@ -403,7 +426,7 @@ func TestIssue2WirePreserveNewAdminRestriction(t *testing.T) {
 			issue2ClickAt(t, svc, v2User, v2User, msg.id, b.CallbackData)
 		}
 	}
-	if len(f.restricts) != 1 {
+	if len(f.restricts) != 1 || f.lifts != 0 {
 		t.Fatalf("rewrote a new admin restriction: %+v", f.restricts)
 	}
 }

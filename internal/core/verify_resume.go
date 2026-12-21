@@ -169,6 +169,10 @@ func (s *Service) checkVerifyLock(ctx context.Context, v model.Verification) (tg
 		s.pauseVerification(ctx, v, "无法查询当前验证限制。")
 		return tg.User{}, false
 	}
+	// 已通过的成员可能在解限成功后遇到回读失败或服务重启，复查时只需收尾。
+	if v.Status == verifyRestoreWaiting && v.PriorKnown && member.User.ID == v.UserID && member.Status == "member" {
+		return member.User, true
+	}
 	if !v.PriorKnown || member.User.ID != v.UserID || !stillOurLock(v, member) {
 		s.manualVerification(ctx, v, "无法确认原验证锁。")
 		return tg.User{}, false

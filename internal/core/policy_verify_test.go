@@ -192,8 +192,8 @@ func TestPolicyVerify_PassUsesCurrentGroupPermissions(t *testing.T) {
 		t.Fatal("current group permissions allow members to speak")
 	}
 	call, ok := w.last("restrictChatMember")
-	if !ok || call.Perms != narrow || call.Until != 0 {
-		t.Fatalf("restore used stale permissions: %+v", call)
+	if !ok || call.Perms == narrow || call.Until != 0 || !call.Perms.CanManageTopics || !call.Perms.CanChangeInfo {
+		t.Fatalf("应移除原验证限制并继承群权限，实际请求 %+v", call)
 	}
 }
 
