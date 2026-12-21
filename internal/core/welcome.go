@@ -137,18 +137,26 @@ func (s *Service) showWelcomeDraft(ctx context.Context, user tg.User, chat model
 			text += "\n\n<b>当前草稿</b>\n<code>" + esc(draft.Text) + "</code>"
 		}
 		if len(draft.Buttons) > 0 {
-			text += "\n\n<b>消息按钮 · " + welcomeButtonLayoutLabel(draft.ButtonLayout) + "</b>\n"
+			text += "\n\n<b>消息按钮</b>（每个按钮可单独设置排列）\n"
 			for i, item := range draft.Buttons {
-				text += strconv.Itoa(i+1) + ". " + esc(item.Text) + " · <code>" + esc(item.URL) + "</code>\n"
+				text += strconv.Itoa(i+1) + ". 【" + welcomeButtonLayoutLabel(item.Layout, draft.ButtonLayout) + "】 " + esc(item.Text) + " · <code>" + esc(item.URL) + "</code>\n"
 			}
 		}
 		kb = keyboard(
 			row(button(mark(draft.Append, "追加文字"), "append"), button("👁 预览", "preview")),
 			row(button("➕ 添加按钮", "button-add")),
-			row(button(mark(draft.ButtonLayout == model.WelcomeButtonLayoutSingle, "单列按钮"), "layout-single"), button(mark(draft.ButtonLayout == model.WelcomeButtonLayoutDouble, "双列按钮"), "layout-double")),
 		)
 		for i, item := range draft.Buttons {
-			kb.InlineKeyboard = append(kb.InlineKeyboard, row(button("✏️ "+item.Text, "button-edit:"+strconv.Itoa(i)), button("🗑 删除", "button-del:"+strconv.Itoa(i))))
+			layout := welcomeButtonLayout(item.Layout, draft.ButtonLayout)
+			nextLayout := model.WelcomeButtonLayoutDouble
+			if layout == model.WelcomeButtonLayoutDouble {
+				nextLayout = model.WelcomeButtonLayoutSingle
+			}
+			kb.InlineKeyboard = append(kb.InlineKeyboard, row(
+				button("✏️ "+item.Text, "button-edit:"+strconv.Itoa(i)),
+				button("↔ "+welcomeButtonLayoutLabel(nextLayout, draft.ButtonLayout), "button-layout:"+strconv.Itoa(i)),
+				button("🗑 删除", "button-del:"+strconv.Itoa(i)),
+			))
 		}
 		kb.InlineKeyboard = append(kb.InlineKeyboard,
 			row(save, cancel),
@@ -164,30 +172,45 @@ func normalizeWelcomeButtonLayout(layout string) string {
 	return model.WelcomeButtonLayoutDouble
 }
 
-func welcomeButtonLayoutLabel(layout string) string {
-	if normalizeWelcomeButtonLayout(layout) == model.WelcomeButtonLayoutSingle {
+func welcomeButtonLayout(layout, fallback string) string {
+	if layout == model.WelcomeButtonLayoutSingle || layout == model.WelcomeButtonLayoutDouble {
+		return layout
+	}
+	return normalizeWelcomeButtonLayout(fallback)
+}
+
+func welcomeButtonLayoutLabel(layout, fallback string) string {
+	if welcomeButtonLayout(layout, fallback) == model.WelcomeButtonLayoutSingle {
 		return "单列"
 	}
 	return "双列"
 }
 
 func welcomeMessageKeyboard(buttons []model.WelcomeButton, layout string) *tg.InlineKeyboard {
-	columns := 2
-	if normalizeWelcomeButtonLayout(layout) == model.WelcomeButtonLayoutSingle {
-		columns = 1
-	}
-	rows := make([][]tg.InlineButton, 0, (len(buttons)+columns-1)/columns)
-	for i := 0; i < len(buttons); i += columns {
-		rowButtons := make([]tg.InlineButton, 0, columns)
-		for _, item := range buttons[i:min(i+columns, len(buttons))] {
-			if validWelcomeButtonURL(item.URL) && strings.TrimSpace(item.Text) != "" {
-				rowButtons = append(rowButtons, tg.InlineButton{Text: item.Text, URL: item.URL})
-			}
-		}
-		if len(rowButtons) > 0 {
-			rows = append(rows, rowButtons)
+	rows := make([][]tg.InlineButton, 0, len(buttons))
+	pending := make([]tg.InlineButton, 0, 2)
+	flush := func() {
+		if len(pending) > 0 {
+			rows = append(rows, pending)
+			pending = nil
 		}
 	}
+	for _, item := range buttons {
+		if !validWelcomeButtonURL(item.URL) || strings.TrimSpace(item.Text) == "" {
+			continue
+		}
+		inline := tg.InlineButton{Text: item.Text, URL: item.URL}
+		if welcomeButtonLayout(item.Layout, layout) == model.WelcomeButtonLayoutSingle {
+			flush()
+			rows = append(rows, []tg.InlineButton{inline})
+			continue
+		}
+		pending = append(pending, inline)
+		if len(pending) == 2 {
+			flush()
+		}
+	}
+	flush()
 	if len(rows) == 0 {
 		return nil
 	}
@@ -232,7 +255,6 @@ func (s *Service) welcomeCallback(ctx context.Context, q *tg.CallbackQuery, mid 
 		if trim(draft.Text) == "" {
 			return bad("请先发送欢迎消息。")
 		}
-		draft.ButtonLayout = normalizeWelcomeButtonLayout(draft.ButtonLayout)
 		if _, err := s.PatchSettings(ctx, user, id, SettingsPatch{WelcomeText: &draft.Text, WelcomeButtons: &draft.Buttons, WelcomeButtonLayout: &draft.ButtonLayout, ExpectedUpdatedAt: &draft.Version}); err != nil {
 			return err
 		}
@@ -244,17 +266,13 @@ func (s *Service) welcomeCallback(ctx context.Context, q *tg.CallbackQuery, mid 
 		draft.ButtonInput, draft.ButtonIndex = true, -1
 		raw, _ := json.Marshal(draft)
 		return s.promptToolInput(ctx, q.From.ID, q.From.ID, id, "welcome-button", string(raw))
-	case "layout-single":
-		draft.ButtonLayout = model.WelcomeButtonLayoutSingle
-	case "layout-double":
-		draft.ButtonLayout = model.WelcomeButtonLayoutDouble
 	case "button-cancel":
 		draft.ButtonInput, draft.ButtonIndex = false, -1
 		return s.showWelcomeDraft(ctx, q.From, acc.Chat, 0, draft, false)
 	case "preview", "back":
 	default:
 		kind, indexText, ok := strings.Cut(action, ":")
-		if !ok || (kind != "button-del" && kind != "button-edit") {
+		if !ok || (kind != "button-del" && kind != "button-edit" && kind != "button-layout") {
 			return bad("按钮已过期，请直接在欢迎语中填写变量。")
 		}
 		index, parseErr := strconv.Atoi(indexText)
@@ -263,6 +281,15 @@ func (s *Service) welcomeCallback(ctx context.Context, q *tg.CallbackQuery, mid 
 		}
 		if kind == "button-del" {
 			draft.Buttons = append(draft.Buttons[:index], draft.Buttons[index+1:]...)
+			return s.showWelcomeDraft(ctx, q.From, acc.Chat, mid, draft, false)
+		}
+		if kind == "button-layout" {
+			current := welcomeButtonLayout(draft.Buttons[index].Layout, draft.ButtonLayout)
+			if current == model.WelcomeButtonLayoutSingle {
+				draft.Buttons[index].Layout = model.WelcomeButtonLayoutDouble
+			} else {
+				draft.Buttons[index].Layout = model.WelcomeButtonLayoutSingle
+			}
 			return s.showWelcomeDraft(ctx, q.From, acc.Chat, mid, draft, false)
 		}
 		draft.ButtonInput, draft.ButtonIndex = true, index
@@ -306,16 +333,18 @@ func (s *Service) welcomeButtonInput(ctx context.Context, m *tg.Message, panel m
 	if !ok {
 		return bad("格式应为：按钮文字 | https://example.com")
 	}
-	button := model.WelcomeButton{Text: strings.TrimSpace(label), URL: strings.TrimSpace(target)}
 	next := append([]model.WelcomeButton(nil), draft.Buttons...)
 	if draft.ButtonIndex < 0 {
-		next = append(next, button)
+		next = append(next, model.WelcomeButton{Text: strings.TrimSpace(label), URL: strings.TrimSpace(target), Layout: normalizeWelcomeButtonLayout(draft.ButtonLayout)})
 	} else if draft.ButtonIndex >= len(next) {
 		return bad("按钮已变更，请重新打开欢迎设置")
 	} else {
+		button := next[draft.ButtonIndex]
+		button.Text = strings.TrimSpace(label)
+		button.URL = strings.TrimSpace(target)
 		next[draft.ButtonIndex] = button
 	}
-	draft.Buttons, err = normalizeWelcomeButtons(next)
+	draft.Buttons, err = normalizeWelcomeButtons(next, draft.ButtonLayout)
 	if err != nil {
 		return err
 	}
