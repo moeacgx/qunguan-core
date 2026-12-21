@@ -33,6 +33,7 @@ func main() {
 		slog.Error("startup failed", "phase", "storage")
 		os.Exit(1)
 	}
+	defer st.Repeats.Close()
 	api := tg.New(cfg.APIBase, cfg.Token)
 	var judge jev.Judge = jev.Disabled{}
 	if cfg.JEVBase != "" {

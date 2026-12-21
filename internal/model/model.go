@@ -218,6 +218,7 @@ type Settings struct {
 	ProfileReview
 	NewMemberRestriction    *NewMemberRestriction `json:"new_member_restriction"`
 	AntiSpam                AntiSpam              `json:"anti_spam"`
+	AntiRepeat              AntiRepeat            `json:"anti_repeat"`
 	RateLimit               RateLimit             `json:"rate_limit"`
 	SpeechChecks            SpeechChecks          `json:"speech_checks"`
 	NightMode               NightMode             `json:"night_mode"`
@@ -278,6 +279,7 @@ func DefaultSettings(chatID int64) Settings {
 		Cleanup:              Cleanup{Welcome: 30, Result: 30},
 		WelcomeButtonLayout:  WelcomeButtonLayoutDouble,
 		AntiSpam:             DefaultAntiSpam(),
+		AntiRepeat:           DefaultAntiRepeat(),
 		RateLimit:            DefaultRateLimit(),
 		NightMode:            DefaultNightMode(),
 		NewMemberRestriction: &NewMemberRestriction{Minutes: 1},

@@ -93,6 +93,10 @@ func (m ChatMember) IsManager() bool {
 	return m.Status == "administrator" || m.Status == "creator"
 }
 
+type MediaFile struct {
+	UniqueID string `json:"file_unique_id"`
+}
+
 type Message struct {
 	LeftChatMember  *User      `json:"left_chat_member,omitempty"`
 	BoostAdded      *struct{}  `json:"boost_added,omitempty"`
@@ -107,16 +111,16 @@ type Message struct {
 	RichMessage      *struct{}       `json:"rich_message"`
 	AutomaticForward bool            `json:"is_automatic_forward"`
 	CaptionEntities  []MessageEntity `json:"caption_entities"`
-	Photo            []struct{}      `json:"photo,omitempty"`
+	Photo            []MediaFile     `json:"photo,omitempty"`
 	Sticker          *struct {
 		Type string `json:"type"`
 	} `json:"sticker,omitempty"`
-	Video          *struct{}       `json:"video,omitempty"`
+	Video          *MediaFile      `json:"video,omitempty"`
 	Animation      *struct{}       `json:"animation,omitempty"`
 	Audio          *struct{}       `json:"audio,omitempty"`
 	Voice          *struct{}       `json:"voice,omitempty"`
 	VideoNote      *struct{}       `json:"video_note,omitempty"`
-	Document       *struct{}       `json:"document,omitempty"`
+	Document       *MediaFile      `json:"document,omitempty"`
 	Poll           *struct{}       `json:"poll,omitempty"`
 	Contact        *struct{}       `json:"contact,omitempty"`
 	Location       *struct{}       `json:"location,omitempty"`
@@ -124,6 +128,7 @@ type Message struct {
 	From           *User           `json:"from"`
 	Chat           Chat            `json:"chat"`
 	Date           int64           `json:"date"`
+	EditDate       int64           `json:"edit_date,omitempty"`
 	Text           string          `json:"text"`
 	Caption        string          `json:"caption"`
 	ReplyToMessage *Message        `json:"reply_to_message"`
@@ -140,6 +145,7 @@ func (m *Message) HasMedia() bool {
 }
 
 type MessageEntity struct {
+	URL    string `json:"url,omitempty"`
 	Type   string `json:"type"`
 	Offset int    `json:"offset"`
 	Length int    `json:"length"`

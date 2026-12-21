@@ -175,22 +175,7 @@ func (s *Service) enforceRateLimit(ctx context.Context, m *tg.Message, cfg model
 		s.notifyRateLimit(ctx, m, cfg, decision, "无法确认机器人权限，未执行超限处置。")
 		return
 	}
-	deleted := false
-	if !bot.Flags().CanDeleteMessages {
-		s.modlog(chat.ID, m.From.ID, "delete", "skipped_no_bot_permission", "机器人没有删除消息权限。"+detail)
-	} else if err := s.tg.DeleteMessage(ctx, chat.ID, m.MessageID); err != nil {
-		s.modlog(chat.ID, m.From.ID, "delete", "skipped_api", "限速超额消息删除失败。"+detail)
-	} else {
-		deleted = true
-		s.modlog(chat.ID, m.From.ID, "delete", "punished_delete", detail)
-	}
-	extra := ratePenaltyResult{}
-	switch cfg.Action {
-	case "mute":
-		extra = s.penalizeWithBotResult(ctx, chat, m.From.ID, 0, verdict{action: "mute", minutes: cfg.MuteMinutes}, detail, bot)
-	case "ban", "kick":
-		extra = s.penalizeWithBotResult(ctx, chat, m.From.ID, 0, verdict{action: cfg.Action}, detail, bot)
-	}
+	deleted, extra := s.deleteAndPenalize(ctx, chat, m, bot, verdict{action: cfg.Action, minutes: cfg.MuteMinutes}, detail)
 	message := rateLimitResultText(deleted, cfg.Action, extra)
 	outcome := "partial"
 	if !extra.partial && deleted && (cfg.Action == "delete" || extra.action != "") {
@@ -200,6 +185,24 @@ func (s *Service) enforceRateLimit(ctx context.Context, m *tg.Message, cfg model
 	}
 	s.modlog(chat.ID, m.From.ID, "rate_limit", outcome, message+detail)
 	s.notifyRateLimit(ctx, m, cfg, decision, message)
+}
+
+// 限速和复读都先删本条消息，附加处罚单独核验权限并记录执行结果。
+func (s *Service) deleteAndPenalize(ctx context.Context, chat model.Chat, m *tg.Message, bot tg.ChatMember, v verdict, detail string) (bool, ratePenaltyResult) {
+	deleted := false
+	if !bot.Flags().CanDeleteMessages {
+		s.modlog(chat.ID, m.From.ID, "delete", "skipped_no_bot_permission", "机器人没有删除消息权限。"+detail)
+	} else if err := s.tg.DeleteMessage(ctx, chat.ID, m.MessageID); err != nil {
+		s.modlog(chat.ID, m.From.ID, "delete", "skipped_api", "消息删除失败。"+detail)
+	} else {
+		deleted = true
+		s.modlog(chat.ID, m.From.ID, "delete", "punished_delete", detail)
+	}
+	switch v.action {
+	case "mute", "permanent", "ban", "kick":
+		return deleted, s.penalizeWithBotResult(ctx, chat, m.From.ID, 0, v, detail, bot)
+	}
+	return deleted, ratePenaltyResult{}
 }
 
 func rateLimitResultText(deleted bool, action string, extra ratePenaltyResult) string {

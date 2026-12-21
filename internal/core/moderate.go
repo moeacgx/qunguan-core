@@ -445,9 +445,16 @@ func (s *Service) penalizeWithBotResult(ctx context.Context, chat model.Chat, us
 		return ratePenaltyResult{message: "处罚来源保存失败"}
 	}
 	switch action {
-	case "mute":
-		minutes := clampMuteMinutes(v.minutes)
-		until := time.Now().Add(time.Duration(minutes) * time.Minute).Unix()
+	case "mute", "permanent":
+		// 永久禁言必须显式指定，普通审核的零分钟仍沿用默认时长。
+		var until int64
+		duration := "永久"
+		if action == "mute" {
+			minutes := clampMuteMinutes(v.minutes)
+			until = time.Now().Add(time.Duration(minutes) * time.Minute).Unix()
+			duration = fmt.Sprintf("%d 分钟", minutes)
+		}
+		action = "mute"
 		if err := s.applyMute(ctx, chat.ID, userID, until); err != nil {
 			s.modlog(chat.ID, userID, action, "skipped_api", "禁言接口失败，没有改用其他处罚")
 			return ratePenaltyResult{message: "禁言失败"}
@@ -455,8 +462,8 @@ func (s *Service) penalizeWithBotResult(ctx context.Context, chat model.Chat, us
 		if bot.Flags().CanDeleteMessages && messageID != 0 {
 			_ = s.tg.DeleteMessage(ctx, chat.ID, messageID)
 		}
-		s.modlog(chat.ID, userID, action, "punished_mute", fmt.Sprintf("%d 分钟。%s", minutes, detail))
-		return ratePenaltyResult{action: "mute", message: fmt.Sprintf("已禁言 %d 分钟", minutes)}
+		s.modlog(chat.ID, userID, action, "punished_mute", duration+"。"+detail)
+		return ratePenaltyResult{action: "mute", message: "已禁言 "+duration}
 	case "kick":
 		if err := s.tg.BanChatMember(ctx, chat.ID, userID); err != nil {
 			s.modlog(chat.ID, userID, action, "skipped_api", "踢出接口失败，没有改用其他处罚")

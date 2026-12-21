@@ -239,6 +239,8 @@ func (s *Service) showScreen(ctx context.Context, userID, privateChat int64, mes
 
 func groupOnly(screen string) bool {
 	switch screen {
+	case "repeat", "repeat-self", "repeat-cross":
+		return true
 	case "system-cleanup", "schedule", "reply", "lottery", "verify", "profile", "quiz", "revival", "welcome", "speech", "rate-limit", "rules", "legacy", "penalties", "joinreq", "reviews", "control", "statistics", "members", "member-stats", "night", "spam-penalty", "new-member":
 		return true
 	default:
@@ -248,6 +250,7 @@ func groupOnly(screen string) bool {
 
 // 首页和子页使用同一份功能名称。
 var panelScreens = map[string]string{
+	"repeat": "🚫 阻止复读机", "repeat-self": "👤 同账号重发", "repeat-cross": "👥 跨账号重发",
 	"system-cleanup": "🧹 群系统消息",
 	"schedule":       "⏰ 定时消息", "reply": "💬 自动回复", "lottery": "🎁 抽奖",
 	"home": "", "verify": "🤖 进群验证", "welcome": "🎉 进群欢迎",
@@ -289,6 +292,8 @@ func (s *Service) renderScreen(acc Access, screen string, st model.Settings) (st
 		return head, keyboard(append(rows, row(btn("🔙 返回", "home:"+id)))...)
 	case "member-stats":
 		return renderMemberStatistics(head, id, st)
+	case "repeat", "repeat-self", "repeat-cross":
+		return renderRepeat(head, id, screen, st.AntiRepeat)
 	case "spam", "spam-penalty":
 		if acc.Chat.IsChannel() && !available {
 			return panelHome(acc, false, false)

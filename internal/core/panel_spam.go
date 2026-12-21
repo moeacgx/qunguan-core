@@ -27,6 +27,7 @@ func renderSpam(head, id string, st model.Settings, penalty, available bool) (st
 		return btn(mark(selected, label), prefix+"ads-"+value+":"+adHash)
 	}
 	kb := keyboard()
+	kb.InlineKeyboard = append(kb.InlineKeyboard, row(btn(mark(st.AntiRepeat.Enabled, panelScreens["repeat"]), "nav:"+id+":repeat")))
 	if available {
 		kb.InlineKeyboard = append(kb.InlineKeyboard,
 			row(rowLabel(id, "AI 广告"), adMode("关闭", "off", !ad && !ai), adMode("跟随反垃圾", "spam", ai), adMode("单独处罚", "custom", ad && !ai)))

@@ -544,6 +544,8 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		ExpectedSpeechChecks *model.SpeechChecks `json:"expected_speech_checks"`
 		AntiSpam             *model.AntiSpam     `json:"anti_spam"`
 		ExpectedAntiSpam     *model.AntiSpam     `json:"expected_anti_spam"`
+		AntiRepeat           *model.AntiRepeat   `json:"anti_repeat"`
+		ExpectedAntiRepeat   *model.AntiRepeat   `json:"expected_anti_repeat"`
 		NewMemberRestriction *struct {
 			Enabled *bool `json:"enabled"`
 			Minutes *int  `json:"minutes"`
@@ -617,6 +619,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		NicknameDirectOnly: body.NicknameDirectOnly, BioDirectOnly: body.BioDirectOnly,
 		RateLimit: body.RateLimit, ExpectedRateLimit: body.ExpectedRateLimit,
 		AntiSpam: body.AntiSpam, ExpectedAntiSpam: body.ExpectedAntiSpam,
+		AntiRepeat: body.AntiRepeat, ExpectedAntiRepeat: body.ExpectedAntiRepeat,
 		NewMemberRestriction: restriction, ExpectedNewMemberRestriction: body.ExpectedNewMemberRestriction,
 		SpeechChecks: body.SpeechChecks, ExpectedSpeechChecks: body.ExpectedSpeechChecks,
 		NightMode: body.NightMode, ExpectedNightMode: body.ExpectedNightMode,

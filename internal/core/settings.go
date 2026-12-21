@@ -30,6 +30,8 @@ type SettingsPatch struct {
 	ExpectedNewMemberRestriction    *model.NewMemberRestriction
 	AntiSpam                        *model.AntiSpam
 	ExpectedAntiSpam                *model.AntiSpam
+	AntiRepeat                      *model.AntiRepeat
+	ExpectedAntiRepeat              *model.AntiRepeat
 	SpeechChecks                    *model.SpeechChecks
 	ExpectedSpeechChecks            *model.SpeechChecks
 	NightMode                       *model.NightMode
@@ -86,7 +88,7 @@ func (p SettingsPatch) groupOnly() bool {
 		return true
 	}
 	return p.NicknameDirectOnly != nil || p.BioDirectOnly != nil || p.RateLimit != nil ||
-		p.NewMemberRestriction != nil || p.AntiSpam != nil || p.SpeechChecks != nil || p.NightMode != nil ||
+		p.NewMemberRestriction != nil || p.AntiSpam != nil || p.AntiRepeat != nil || p.SpeechChecks != nil || p.NightMode != nil ||
 		p.MemberStatisticsEnabled != nil || p.StatisticsEnabled != nil || p.ControlAccess != nil ||
 		p.ModerationRules != nil || p.WelcomeEnabled != nil || p.WelcomeText != nil || p.VerifyEnabled != nil ||
 		p.WelcomeButtons != nil || p.WelcomeButtonLayout != nil ||
@@ -174,6 +176,22 @@ func checkTurnstileMode(acc Access, ready bool) error {
 func (s *Service) checkPatchPermissions(ctx context.Context, acc Access, actor int64, settingsBeforeWrite model.Settings, p SettingsPatch) error {
 	if acc.Chat.IsChannel() && p.groupOnly() {
 		return denied("频道没有这项群功能")
+	}
+	if p.AntiRepeat != nil && p.AntiRepeat.Enabled {
+		if !acc.Bot.Flags().CanDeleteMessages {
+			return denied("机器人需要删除消息权限才能阻止复读")
+		}
+		for _, rule := range []model.RepeatRule{p.AntiRepeat.Self, p.AntiRepeat.Cross} {
+			if !rule.Enabled || rule.Action == "delete" || rule.Action == "warn" {
+				continue
+			}
+			if !acc.Bot.Flags().CanRestrictMembers || !acc.Member.Flags().CanRestrictMembers {
+				return denied("所选复读处罚需要你和机器人都有限制成员权限")
+			}
+			if acc.Chat.Type != "supergroup" && (rule.Action == "mute" || rule.Action == "permanent") {
+				return bad("只有超级群支持禁言，请选择其他复读处罚")
+			}
+		}
 	}
 	if acc.Chat.Type != "supergroup" && p.VerifyType != nil && *p.VerifyType == "turnstile" {
 		return bad("人机验证仅支持超级群。")
@@ -320,6 +338,15 @@ func applyPatch(st *model.Settings, p SettingsPatch) error {
 			return err
 		}
 		st.RateLimit = *p.RateLimit
+	}
+	if p.AntiRepeat != nil {
+		if p.ExpectedAntiRepeat == nil || *p.ExpectedAntiRepeat != st.AntiRepeat {
+			return settingsConflict()
+		}
+		if err := validateAntiRepeat(*p.AntiRepeat); err != nil {
+			return err
+		}
+		st.AntiRepeat = *p.AntiRepeat
 	}
 	if p.AntiSpam != nil {
 		if p.ExpectedAntiSpam == nil || !sameSpam(*p.ExpectedAntiSpam, st.AntiSpam) {

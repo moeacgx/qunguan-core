@@ -86,9 +86,10 @@ const catalog = computed(() => {
     }
   }
   if (group || available) {
-    const filters = "已启用 " + spamCount + " 项过滤" + (available && ad ? " · AI 广告开启" : "");
-    add("spam", "反垃圾", "消息管理", "filter", "#438cf3", group ? ad || spamCount > 0 : f.ad_enabled,
-      group ? "过滤垃圾消息和异常转发" : "识别频道消息中的广告", group ? filters : (f.ad_enabled ? "广告识别已开启" : "广告识别已关闭"));
+    const repeat = group && f.anti_repeat.enabled;
+    const filters = (repeat ? "阻止复读机 · " : "") + "已启用 " + spamCount + " 项过滤" + (ad ? " · AI 广告开启" : "");
+    add("spam", "反垃圾", "消息管理", "filter", "#438cf3", group ? repeat || ad || spamCount > 0 : f.ad_enabled,
+      group ? "阻止复读机、过滤垃圾消息和异常转发" : "识别频道消息中的广告", group ? filters : (f.ad_enabled ? "广告识别已开启" : "广告识别已关闭"));
     add("rules", group ? "违禁词规则" : "关键词", "消息管理", "ban", "#ea6473", (group && enabled > 0) || (available && f.keyword_enabled),
       group ? "设置关键词和网址的适用范围" : "管理频道消息词表", group ? "已启用 " + enabled + " / " + rules.length + " 条规则" : f.keywords.length + " 个关键词");
   }
