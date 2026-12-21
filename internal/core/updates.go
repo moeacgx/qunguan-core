@@ -367,6 +367,9 @@ func (s *Service) dispatchCallback(ctx context.Context, q *tg.CallbackQuery) err
 		if answer == "admit" {
 			return s.approveRequest(ctx, q, sid)
 		}
+		if answer == "restore" {
+			return s.restoreVerificationByAdmin(ctx, q, sid)
+		}
 		return s.submitVerifyCallback(ctx, q, sid, answer)
 	}
 	if q.Message == nil {

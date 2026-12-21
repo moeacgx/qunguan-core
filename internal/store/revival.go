@@ -119,6 +119,7 @@ func SameVerification(v, expected model.Verification) bool {
 		v.NewMemberMuted == expected.NewMemberMuted && v.FailAction == expected.FailAction &&
 		v.Attempts == expected.Attempts && v.AppliedUntil == expected.AppliedUntil && v.AppliedPermanent == expected.AppliedPermanent &&
 		v.RecoveryBlocked == expected.RecoveryBlocked && v.RecheckAt.Equal(expected.RecheckAt) &&
+		v.RestoreFailedAt.Equal(expected.RestoreFailedAt) && v.RestoreNoticeID == expected.RestoreNoticeID &&
 		v.ExpiresAt.Equal(expected.ExpiresAt)
 }
 

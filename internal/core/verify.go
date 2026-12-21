@@ -396,6 +396,9 @@ func (s *Service) submitVerifyAnswer(ctx context.Context, v model.Verification, 
 
 const verifyRestoreWaiting = "passed_waiting_restore"
 
+var errRestorePending = bad("暂未能解除验证限制，机器人会继续自动重试。")
+var errVerifyLockChanged = denied("成员限制已变化，请管理员人工核对。")
+
 func (s *Service) passVerify(ctx context.Context, v model.Verification) error {
 	s.revivalMu.Lock()
 	defer s.revivalMu.Unlock()
@@ -421,7 +424,12 @@ func (s *Service) passVerifyLocked(ctx context.Context, v model.Verification) er
 		s.notice(ctx, v.ChatID, "result", "✅ "+mention(s.verificationUser(v.UserID))+" 验证已通过。原有限制到期后将恢复发言权限。")
 		return nil
 	}
-	return s.completeVerifyPass(ctx, claimed)
+	// 答案已经入库。权限恢复交给后台重试，成员无需重新答题。
+	err := s.completeVerifyPass(ctx, claimed)
+	if err == errRestorePending {
+		return nil
+	}
+	return err
 }
 
 func (s *Service) verificationUser(id int64) tg.User {
@@ -434,17 +442,24 @@ func (s *Service) verificationUser(id int64) tg.User {
 
 func (s *Service) completeVerifyPass(ctx context.Context, claimed model.Verification) error {
 	speak, err := s.restoreVerifyPerms(ctx, claimed)
+	if err == errVerifyLockChanged {
+		s.manualVerification(ctx, claimed, "无法确认原验证限制。")
+		return err
+	}
 	if err != nil {
-		s.pauseVerification(ctx, claimed, "验证已通过，恢复权限失败，等待复查。")
-		return bad("验证已通过，恢复权限待复查，请留意群内提示。")
+		s.delayVerifyRestore(ctx, claimed, err.Error())
+		return errRestorePending
 	}
 	if err := s.store.ChangeCurrentVerification(claimed, func(current *model.Verification) error {
 		current.Status = "passed"
 		current.RecheckAt = time.Time{}
+		current.RestoreFailedAt = time.Time{}
+		current.RestoreNoticeID = 0
 		return nil
 	}); err != nil {
 		return bad("权限恢复结果未能保存，请联系管理员核对。")
 	}
+	s.scheduleCleanup(claimed.ChatID, claimed.RestoreNoticeID, 0)
 	user := s.verificationUser(claimed.UserID)
 	prefix := "✅ " + mention(user) + " "
 	if !speak && claimed.NewMemberMuted {
@@ -500,15 +515,22 @@ func (s *Service) cancelVerifyOnDeparture(chatID, userID int64) {
 	if pending, ok := s.store.PendingVerify(chatID, userID); ok {
 		s.clearVerificationPrompt(pending)
 	}
+	var notices []int
 	if err := s.store.Update(func(st *store.State) error {
 		for _, v := range st.Verify {
 			if v.ChatID == chatID && v.UserID == userID && (v.Status == "pending" || v.Status == verifyRestoreWaiting) {
+				if v.RestoreNoticeID > 0 {
+					notices = append(notices, v.RestoreNoticeID)
+				}
 				v.Status = "cancelled"
 			}
 		}
 		return nil
 	}); err != nil {
 		slog.Error("save cancelled verification", "chat", chatID, "user", userID, "err", err)
+	}
+	for _, mid := range notices {
+		s.scheduleCleanup(chatID, mid, 0)
 	}
 }
 
@@ -666,12 +688,20 @@ func (s *Service) restoreVerifyPerms(ctx context.Context, v model.Verification) 
 		return false, fmt.Errorf("没有验证前的权限记录，不放宽")
 	}
 	chat, err := s.tg.GetChat(ctx, v.ChatID)
-	if err != nil || chat.Permissions == nil {
-		return false, fmt.Errorf("读不到当前群权限，不放宽")
+	if err != nil || chat.ID != v.ChatID || chat.Permissions == nil {
+		return false, verifyPermissionError("读取群默认权限失败", err)
 	}
 	member, err := s.tg.GetChatMember(ctx, v.ChatID, v.UserID)
 	if err != nil || member.User.ID != v.UserID {
-		return false, fmt.Errorf("读不到成员当前限制，不放宽")
+		return false, verifyPermissionError("读取成员限制失败", err)
+	}
+	// 解限响应丢失时，普通成员只需收尾。限制被替换后，旧按钮和自动重试均转人工。
+	ownsLock := stillOurLock(v, member)
+	if v.Status == verifyRestoreWaiting {
+		botChanged := v.VerifyBot != 0 && v.VerifyBot != s.botIdentity().ID
+		if botChanged || (member.Status != "member" && !ownsLock) {
+			return false, errVerifyLockChanged
+		}
 	}
 	if member.IsManager() || member.Status == "left" || member.Status == "kicked" {
 		return member.IsManager(), nil
@@ -686,7 +716,7 @@ func (s *Service) restoreVerifyPerms(ctx context.Context, v model.Verification) 
 	if member.Status != "restricted" || !restrictedMemberPresent(member) {
 		return false, fmt.Errorf("无法确认成员当前限制，不放宽")
 	}
-	if !stillOurLock(v, member) {
+	if !ownsLock {
 		// 管理员已接管限制，保留当前状态。
 		return member.CanSendMessages && group.CanSendMessages, nil
 	}
@@ -703,7 +733,7 @@ func (s *Service) restoreVerifyPerms(ctx context.Context, v model.Verification) 
 	}
 	perms := andPerms(group, v.PriorPerms)
 	if err := s.tg.RestrictChatMember(ctx, v.ChatID, v.UserID, perms, v.PriorUntil); err != nil {
-		return false, err
+		return false, verifyPermissionError("恢复验证前的成员权限失败", err)
 	}
 	return perms.CanSendMessages, nil
 }
@@ -716,9 +746,9 @@ func (s *Service) liftVerificationRestriction(ctx context.Context, chatID, userI
 		return nil
 	}
 	if liftErr != nil {
-		return liftErr
+		return verifyPermissionError("解除验证限制失败", liftErr)
 	}
-	return fmt.Errorf("未能确认成员已恢复群默认权限")
+	return verifyPermissionError("未能确认成员已恢复群默认权限", err)
 }
 
 func restrictedMemberPresent(member tg.ChatMember) bool {
