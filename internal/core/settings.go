@@ -398,7 +398,11 @@ func applyPatch(st *model.Settings, p SettingsPatch) error {
 		st.WelcomeText = *p.WelcomeText
 	}
 	if p.WelcomeButtons != nil {
-		buttons, err := normalizeWelcomeButtons(*p.WelcomeButtons)
+		fallbackLayout := st.WelcomeButtonLayout
+		if p.WelcomeButtonLayout != nil && validWelcomeButtonLayout(*p.WelcomeButtonLayout) {
+			fallbackLayout = *p.WelcomeButtonLayout
+		}
+		buttons, err := normalizeWelcomeButtons(*p.WelcomeButtons, fallbackLayout)
 		if err != nil {
 			return err
 		}
@@ -493,7 +497,7 @@ func validWelcomeButtonURL(raw string) bool {
 	return err == nil && parsed.Scheme == "https" && parsed.Host != "" && parsed.User == nil
 }
 
-func normalizeWelcomeButtons(in []model.WelcomeButton) ([]model.WelcomeButton, error) {
+func normalizeWelcomeButtons(in []model.WelcomeButton, fallbackLayout string) ([]model.WelcomeButton, error) {
 	if len(in) > maxWelcomeButtons {
 		return nil, bad("欢迎消息最多添加 8 个按钮")
 	}
@@ -501,6 +505,7 @@ func normalizeWelcomeButtons(in []model.WelcomeButton) ([]model.WelcomeButton, e
 	for _, button := range in {
 		button.Text = strings.TrimSpace(button.Text)
 		button.URL = strings.TrimSpace(button.URL)
+		button.Layout = welcomeButtonLayout(button.Layout, fallbackLayout)
 		if button.Text == "" || utf8.RuneCountInString(button.Text) > 64 {
 			return nil, bad("按钮文字不能为空且最多 64 个字符")
 		}

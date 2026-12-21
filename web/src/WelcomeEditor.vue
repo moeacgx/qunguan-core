@@ -19,10 +19,6 @@ const pattern = /(@\{NAME\}|\{(?:昵称|NAME|用户名|USERNAME|提及|MENTION|�
 const plainText = computed(() => props.draft.welcome_text.trim() && !pattern.test(props.draft.welcome_text));
 const length = computed(() => Array.from(props.draft.welcome_text).length);
 const buttons = computed(() => props.draft.welcome_buttons || []);
-const buttonLayout = computed({
-  get: () => props.draft.welcome_button_layout || "double",
-  set: value => { props.draft.welcome_button_layout = value; },
-});
 const example = computed(() => ({
   "{昵称}": "小林", "{用户名}": hasUsername.value ? "@lin" : "小林", "{提及}": "小林",
   "@{NAME}": "@小林", "{用户ID}": "1720386", "{群名}": props.title,
@@ -56,6 +52,31 @@ const preview = computed(() => {
 });
 const previewButtons = computed(() => buttons.value.filter(button => button.text.trim() && /^https:\/\/[^\s]+$/i.test(button.url.trim())));
 
+function buttonLayout(button) {
+  return button.layout === "single" ? "single" : "double";
+}
+const previewButtonRows = computed(() => {
+  const rows = [];
+  let pending = [];
+  const flush = () => {
+    if (pending.length) {
+      rows.push(pending);
+      pending = [];
+    }
+  };
+  for (const button of previewButtons.value) {
+    if (buttonLayout(button) === "single") {
+      flush();
+      rows.push([button]);
+    } else {
+      pending.push(button);
+      if (pending.length === 2) flush();
+    }
+  }
+  flush();
+  return rows;
+});
+
 async function insert(token) {
   const field = editor.value;
   field.setRangeText(token, field.selectionStart, field.selectionEnd, "end");
@@ -66,7 +87,7 @@ async function insert(token) {
 function addButton() {
   if (props.disabled) return;
   if (!props.draft.welcome_buttons) props.draft.welcome_buttons = [];
-  if (props.draft.welcome_buttons.length < 8) props.draft.welcome_buttons.push({ text: "", url: "" });
+  if (props.draft.welcome_buttons.length < 8) props.draft.welcome_buttons.push({ text: "", url: "", layout: props.draft.welcome_button_layout || "double" });
 }
 function removeButton(index) {
   if (!props.disabled) props.draft.welcome_buttons.splice(index, 1);
@@ -100,17 +121,15 @@ function removeButton(index) {
         <strong id="welcome-buttons-title">消息按钮</strong>
         <button v-if="!disabled && buttons.length < 8" type="button" @click="addButton">➕ 添加按钮</button>
       </div>
-      <small>按钮显示在欢迎消息下方。每个按钮填写文字和 HTTPS 链接，最多 8 个。</small>
-      <label class="button-layout">按钮布局
-        <select v-model="buttonLayout" :disabled="disabled">
-          <option value="single">单列，每行 1 个</option>
-          <option value="double">双列，每行 2 个</option>
-        </select>
-      </label>
+      <small>按钮显示在欢迎消息下方。每个按钮填写文字、HTTPS 链接和排列方式，最多 8 个。</small>
       <div v-if="buttons.length" class="welcome-button-list">
         <div v-for="(button, index) in buttons" :key="index" class="welcome-button-row">
           <input v-model="button.text" :disabled="disabled" maxlength="64" placeholder="按钮文字" />
           <input v-model="button.url" :disabled="disabled" maxlength="2048" placeholder="https://example.com" inputmode="url" />
+          <select v-model="button.layout" :disabled="disabled" aria-label="按钮排列">
+            <option value="double">与相邻按钮并列</option>
+            <option value="single">单独一行</option>
+          </select>
           <button type="button" :disabled="disabled" @click="removeButton(index)">删除</button>
         </div>
       </div>
@@ -128,8 +147,10 @@ function removeButton(index) {
         </template>
       </p>
       <p v-else>正文为空，跳过发送。</p>
-      <div v-if="previewButtons.length" class="preview-buttons" :class="{ double: buttonLayout === 'double' }">
-        <span v-for="button in previewButtons" :key="button.text + button.url">{{ button.text }}</span>
+      <div v-if="previewButtonRows.length" class="preview-buttons">
+        <div v-for="(row, rowIndex) in previewButtonRows" :key="rowIndex" class="preview-button-row" :class="{ single: row.length === 1 }">
+          <span v-for="button in row" :key="button.text + button.url">{{ button.text }}</span>
+        </div>
       </div>
       <small v-if="showMember && preview.some(part => part.mention)">示例成员 · 小林 · {{ hasUsername ? '@lin' : '无用户名' }} · 1720386</small>
     </div>
@@ -149,17 +170,16 @@ function removeButton(index) {
 .greeting-preview p { overflow-wrap: anywhere; }
 .welcome-buttons { margin-top: 14px; }
 .welcome-buttons > small { display: block; margin-bottom: 8px; }
-.button-layout { display: grid; grid-template-columns: minmax(100px, .5fr) minmax(170px, 1fr); align-items: center; gap: 8px; margin: 10px 0; }
-.button-layout select { width: 100%; }
 .welcome-button-list { display: grid; gap: 8px; }
-.welcome-button-row { display: grid; grid-template-columns: minmax(90px, 0.8fr) minmax(150px, 1.5fr) auto; gap: 8px; align-items: center; }
+.welcome-button-row { display: grid; grid-template-columns: minmax(90px, 0.8fr) minmax(150px, 1.5fr) minmax(140px, 1fr) auto; gap: 8px; align-items: center; }
 .welcome-button-row button { padding: 6px 9px; }
-.preview-buttons { display: grid; grid-template-columns: 1fr; gap: 6px; margin-top: 8px; }
-.preview-buttons.double { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.preview-buttons { display: grid; gap: 6px; margin-top: 8px; }
+.preview-button-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.preview-button-row.single { grid-template-columns: 1fr; }
 .preview-buttons span { padding: 6px 12px; border-radius: 8px; background: #e4efff; color: #1267bd; }
 .error { color: #c53939; }
 @media (max-width: 560px) {
   .welcome-button-row { grid-template-columns: 1fr auto; }
-  .welcome-button-row input:nth-child(2) { grid-column: 1 / -1; }
+  .welcome-button-row input:nth-child(2), .welcome-button-row select { grid-column: 1 / -1; }
 }
 </style>

@@ -316,7 +316,7 @@ function fillForm(s) {
   form.cleanup = Object.fromEntries(Object.keys(reminderLabels).map(key => [key, reminderSeconds(s, key)]));
   form.welcome_enabled = !!s.welcome_enabled;
   form.welcome_text = s.welcome_text || "";
-	form.welcome_buttons = (s.welcome_buttons || []).map(button => ({ text: button.text || "", url: button.url || "" }));
+	form.welcome_buttons = (s.welcome_buttons || []).map(button => ({ text: button.text || "", url: button.url || "", layout: button.layout || s.welcome_button_layout || "double" }));
   form.welcome_button_layout = s.welcome_button_layout || "double";
   form.verify_enabled = !!s.verify_enabled;
   form.verify_result_disabled = !!s.verify_result_disabled;

@@ -261,8 +261,9 @@ type Settings struct {
 
 // WelcomeButton 是欢迎消息下方的 HTTPS 行内按钮。
 type WelcomeButton struct {
-	Text string `json:"text"`
-	URL  string `json:"url"`
+	Text   string `json:"text"`
+	URL    string `json:"url"`
+	Layout string `json:"layout,omitempty"`
 }
 
 const (
