@@ -50,7 +50,7 @@ func TestIssue2PassRestoresPriorNotFull(t *testing.T) {
 	if len(fake.restricts) != 2 {
 		t.Fatalf("restricts = %+v", fake.restricts)
 	}
-	if fake.restricts[0].perms != model.ClosedPermissions() || fake.restricts[0].until == 0 || fake.restricts[0].until == v2Until {
+	if fake.restricts[0].perms != model.ClosedPermissions() || fake.restricts[0].until != 0 {
 		t.Fatalf("close = %+v", fake.restricts[0])
 	}
 	got := fake.restricts[1]
@@ -66,7 +66,6 @@ func TestIssue2PassRestoresPriorNotFull(t *testing.T) {
 }
 
 func TestIssue2PassRespectsNarrowerGroup(t *testing.T) {
-	ctx := context.Background()
 	svc, st, fake, _ := newIssue2(t)
 	start := model.Permissions{CanSendMessages: true, CanSendPhotos: true, CanInviteUsers: true}
 	seedIssue2(t, st, fake, v2G1, "supergroup", "甲群", start, "math")
@@ -76,14 +75,12 @@ func TestIssue2PassRespectsNarrowerGroup(t *testing.T) {
 
 	replyIssue2(svc, fake, v2G1, v2User, mathAnswer(t, fake, v2G1))
 
-	if len(fake.restricts) != 2 {
-		t.Fatalf("restricts = %+v", fake.restricts)
+	if len(fake.restricts) != 1 || fake.lifts != 1 || fake.members[v2G1][v2User].Status != "member" {
+		t.Fatalf("通过验证后应清除个人例外，限制记录 %+v，解限次数 %d", fake.restricts, fake.lifts)
 	}
-	got := fake.restricts[1]
-	if got.perms != narrow || got.until != 0 || got.perms == model.FullPermissions() {
-		t.Fatalf("restore = %+v", got)
+	if fake.chats[v2G1].Permissions == nil || *fake.chats[v2G1].Permissions != narrow {
+		t.Fatal("解限改变了群默认权限")
 	}
-	_ = ctx
 }
 
 func TestIssue2PassKeepsAdminRestriction(t *testing.T) {
@@ -99,7 +96,7 @@ func TestIssue2PassKeepsAdminRestriction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.CanSendMessages || m.CanSendPhotos || m.CanInviteUsers || m.CanSendVideos {
+	if fake.lifts != 0 || m.CanSendMessages || m.CanSendPhotos || m.CanInviteUsers || m.CanSendVideos {
 		t.Fatalf("admin close was widened: status %s until %d msgs %v", m.Status, m.UntilDate, m.CanSendMessages)
 	}
 	if m.UntilDate != 0 && m.UntilDate < v2AdminUntil {
@@ -827,6 +824,7 @@ type v2TG struct {
 	members                map[int64]map[int64]tg.ChatMember
 	messages               []v2Msg
 	restricts              []v2Restrict
+	lifts                  int
 	bans                   [][2]int64
 	unbans                 [][2]int64
 	answers                []v2Answer
@@ -975,6 +973,12 @@ func (f *v2TG) RestrictChatMember(_ context.Context, chatID, userID int64, perms
 		f.failRestrictAfterApply = false
 		return errors.New("lost response after restriction")
 	}
+	return nil
+}
+
+func (f *v2TG) LiftChatMemberRestrictions(_ context.Context, chatID, userID int64) error {
+	f.lifts++
+	f.put(chatID, tg.ChatMember{Status: "member", User: f.members[chatID][userID].User})
 	return nil
 }
 

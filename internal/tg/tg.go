@@ -68,6 +68,8 @@ type ChatMember struct {
 	UntilDate             int64  `json:"until_date"`
 	IsMember              *bool  `json:"is_member"`
 	CanManageTopics       bool   `json:"can_manage_topics"`
+	CanEditTag            bool   `json:"can_edit_tag"`
+	CanReactToMessages    bool   `json:"can_react_to_messages"`
 }
 
 func (m ChatMember) Flags() model.AdminFlags {
@@ -225,6 +227,7 @@ type API interface {
 	AnswerCallbackQuery(ctx context.Context, id, text string, alert bool) error
 	SendPhoto(ctx context.Context, chatID int64, png []byte, caption string, kb *InlineKeyboard) (Message, error)
 	RestrictChatMember(ctx context.Context, chatID, userID int64, perms model.Permissions, until int64) error
+	LiftChatMemberRestrictions(ctx context.Context, chatID, userID int64) error
 	BanChatMember(ctx context.Context, chatID, userID int64) error
 	UnbanChatMember(ctx context.Context, chatID, userID int64) error
 	DeleteMessage(ctx context.Context, chatID int64, messageID int) error
@@ -590,6 +593,20 @@ func (c *Client) RestrictChatMember(ctx context.Context, chatID, userID int64, p
 		payload["until_date"] = until
 	}
 	return c.call(ctx, "restrictChatMember", payload, nil)
+}
+
+// Telegram 要求所有权限都为 true 才会移除个人例外。群默认权限可能包含 false。
+func (c *Client) LiftChatMemberRestrictions(ctx context.Context, chatID, userID int64) error {
+	return c.call(ctx, "restrictChatMember", map[string]any{
+		"chat_id": chatID, "user_id": userID, "use_independent_chat_permissions": true,
+		"permissions": map[string]bool{
+			"can_send_messages": true, "can_send_audios": true, "can_send_documents": true,
+			"can_send_photos": true, "can_send_videos": true, "can_send_video_notes": true,
+			"can_send_voice_notes": true, "can_send_polls": true, "can_send_other_messages": true,
+			"can_add_web_page_previews": true, "can_react_to_messages": true, "can_edit_tag": true,
+			"can_change_info": true, "can_invite_users": true, "can_pin_messages": true, "can_manage_topics": true,
+		},
+	}, nil)
 }
 
 func (c *Client) BanChatMember(ctx context.Context, chatID, userID int64) error {

@@ -624,7 +624,7 @@ type priorSnap struct {
 // A restricted member already has an individual snapshot, so a missing group lookup does not block them.
 func (s *Service) capturePrior(ctx context.Context, chatID, userID int64) (priorSnap, error) {
 	member, err := s.tg.GetChatMember(ctx, chatID, userID)
-	if err != nil {
+	if err != nil || member.User.ID != userID {
 		return priorSnap{}, fmt.Errorf("读不到成员当前权限，不启动验证")
 	}
 	if member.IsManager() {
@@ -656,13 +656,11 @@ func (s *Service) rollbackVerify(ctx context.Context, chatID, userID int64, snap
 		AppliedUntil: applied, AppliedPermanent: applied == 0,
 	})
 	if err != nil {
-		s.modlog(chatID, userID, "verify", "skipped_api", "回滚失败，没有改成全开权限："+err.Error())
+		s.modlog(chatID, userID, "verify", "skipped_api", "验证限制回滚结果待核对："+err.Error())
 	}
 }
 
-// restoreVerifyPerms removes only the lock this verification applied.
-// It returns whether the member can send messages afterwards.
-// Missing information or a wider result leaves the current restriction in place.
+// 仅解除本次验证施加的限制。返回值表示成员当前是否可以发言。
 func (s *Service) restoreVerifyPerms(ctx context.Context, v model.Verification) (bool, error) {
 	if !v.PriorKnown {
 		return false, fmt.Errorf("没有验证前的权限记录，不放宽")
@@ -672,59 +670,68 @@ func (s *Service) restoreVerifyPerms(ctx context.Context, v model.Verification) 
 		return false, fmt.Errorf("读不到当前群权限，不放宽")
 	}
 	member, err := s.tg.GetChatMember(ctx, v.ChatID, v.UserID)
-	if err != nil {
+	if err != nil || member.User.ID != v.UserID {
 		return false, fmt.Errorf("读不到成员当前限制，不放宽")
 	}
 	if member.IsManager() || member.Status == "left" || member.Status == "kicked" {
 		return member.IsManager(), nil
 	}
+	group := *chat.Permissions
+	if s.store.Settings(v.ChatID).GroupClosed {
+		group = model.ClosedPermissions()
+	}
 	if member.Status == "member" {
-		return s.currentMemberPerms(v.ChatID, *chat.Permissions).CanSendMessages, nil
+		return group.CanSendMessages, nil
 	}
 	if member.Status != "restricted" || !restrictedMemberPresent(member) {
 		return false, fmt.Errorf("无法确认成员当前限制，不放宽")
 	}
 	if !stillOurLock(v, member) {
-		// An administrator replaced our lock. Leave their current restriction untouched.
-		return member.CanSendMessages && s.currentMemberPerms(v.ChatID, *chat.Permissions).CanSendMessages, nil
+		// 管理员已接管限制，保留当前状态。
+		return member.CanSendMessages && group.CanSendMessages, nil
 	}
-	// 验证开始后群组权限可能已经被管理员调整，恢复时以当前设置为准。
-	// Telegram 的群默认权限仍作为上限，避免本地状态短暂落后时放宽成员权限。
-	perms := s.currentMemberPerms(v.ChatID, *chat.Permissions)
-	until := v.PriorUntil
-	if v.PriorRestricted {
-		perms = andPerms(perms, v.PriorPerms)
-		if until != 0 {
-			remaining := until - time.Now().Unix()
-			if remaining <= 0 {
-				// The original restriction would already have lifted naturally.
-				perms, until = s.currentMemberPerms(v.ChatID, *chat.Permissions), 0
-			} else if remaining < 40 {
-				return false, fmt.Errorf("原限制即将到期，Telegram 会把短期限改成永久")
-			}
+	// 普通成员及原限制已到期的成员应随群设置变化，不能将群权限固化为个人例外。
+	remaining := v.PriorUntil - time.Now().Unix()
+	if !v.PriorRestricted || (v.PriorUntil > 0 && remaining <= 0) {
+		if err := s.liftVerificationRestriction(ctx, v.ChatID, v.UserID); err != nil {
+			return false, err
 		}
+		return group.CanSendMessages, nil
 	}
-	if err := s.tg.RestrictChatMember(ctx, v.ChatID, v.UserID, perms, until); err != nil {
+	if v.PriorUntil != 0 && remaining < 40 {
+		return false, fmt.Errorf("原限制即将到期，Telegram 会把短期限改成永久")
+	}
+	perms := andPerms(group, v.PriorPerms)
+	if err := s.tg.RestrictChatMember(ctx, v.ChatID, v.UserID, perms, v.PriorUntil); err != nil {
 		return false, err
 	}
 	return perms.CanSendMessages, nil
 }
 
-func (s *Service) currentMemberPerms(chatID int64, telegram model.Permissions) model.Permissions {
-	st := s.store.Settings(chatID)
-	configured := st.MemberPerms
-	if st.GroupClosed {
-		configured = model.ClosedPermissions()
+// 即使解限请求丢失响应，也以 Telegram 回读的成员身份为准。
+func (s *Service) liftVerificationRestriction(ctx context.Context, chatID, userID int64) error {
+	liftErr := s.tg.LiftChatMemberRestrictions(ctx, chatID, userID)
+	member, err := s.tg.GetChatMember(ctx, chatID, userID)
+	if err == nil && member.User.ID == userID && member.Status == "member" {
+		return nil
 	}
-	return andPerms(configured, telegram)
+	if liftErr != nil {
+		return liftErr
+	}
+	return fmt.Errorf("未能确认成员已恢复群默认权限")
 }
 
 func restrictedMemberPresent(member tg.ChatMember) bool {
 	return member.IsMember != nil && *member.IsMember
 }
 
+func fullyRestricted(member tg.ChatMember) bool {
+	return member.Status == "restricted" && restrictedMemberPresent(member) &&
+		!member.CanEditTag && !member.CanReactToMessages && permsOfMember(member) == model.ClosedPermissions()
+}
+
 func stillOurLock(v model.Verification, member tg.ChatMember) bool {
-	if member.Status != "restricted" || !restrictedMemberPresent(member) || permsOfMember(member) != model.ClosedPermissions() {
+	if !fullyRestricted(member) {
 		return false
 	}
 	if v.AppliedPermanent {

@@ -573,6 +573,8 @@ func (m *mockTGAPI) RestrictChatMember(ctx context.Context, chatID, userID int64
 	return nil
 }
 
+func (m *mockTGAPI) LiftChatMemberRestrictions(context.Context, int64, int64) error { return nil }
+
 func (m *mockTGAPI) BanChatMember(ctx context.Context, chatID, userID int64) error {
 	return nil
 }

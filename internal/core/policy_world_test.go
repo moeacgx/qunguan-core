@@ -229,6 +229,13 @@ func (w *pwWorld) serve(rw http.ResponseWriter, r *http.Request) {
 		pwOK(rw, true)
 	case "restrictChatMember":
 		w.calls = append(w.calls, pwCall{Method: method, Chat: b.ChatID, User: b.UserID, Until: b.Until, Perms: b.Perms})
+		all := model.FullPermissions()
+		all.CanManageTopics, all.CanChangeInfo = true, true
+		if b.Perms == all && b.Until == 0 {
+			w.members[b.ChatID][b.UserID] = tg.ChatMember{Status: "member", User: tg.User{ID: b.UserID}}
+			pwOK(rw, true)
+			return
+		}
 		yes := true
 		w.members[b.ChatID][b.UserID] = tg.ChatMember{
 			Status: "restricted", User: tg.User{ID: b.UserID}, IsMember: &yes, UntilDate: b.Until,
