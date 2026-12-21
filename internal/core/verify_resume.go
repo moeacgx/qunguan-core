@@ -61,22 +61,13 @@ func (s *Service) pauseVerification(ctx context.Context, v model.Verification, r
 }
 
 func (s *Service) manualVerification(ctx context.Context, v model.Verification, reason string) {
-	err := s.store.ChangeCurrentVerification(v, func(current *model.Verification) error {
-		current.Status = "manual_review"
-		current.RecoveryBlocked = true
-		return nil
-	})
+	err := s.store.ReviewVerification(v)
 	if err == store.ErrVerificationChanged {
 		return
 	}
 	if err != nil {
 		s.modlog(v.ChatID, v.UserID, "verify", "save_failed", "转人工状态保存失败")
 		return
-	}
-	if v.Status == verifyRestoreWaiting {
-		s.scheduleCleanup(v.ChatID, v.RestoreNoticeID, 0)
-	} else {
-		s.clearVerificationPrompt(v)
 	}
 	s.modlog(v.ChatID, v.UserID, "verify", "manual_review", reason)
 	s.notice(ctx, v.ChatID, "result", "成员 "+itoa(v.UserID)+" 的验证已转人工。"+esc(reason)+"请管理员核对当前限制。")
