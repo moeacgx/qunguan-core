@@ -18,6 +18,7 @@ import ModulePenalties from "./ModulePenalties.vue";
 import JoinRequestScreening from "./JoinRequestScreening.vue";
 import GroupStatistics from "./GroupStatistics.vue";
 import AntiSpam from "./AntiSpam.vue";
+import AntiRepeat from "./AntiRepeat.vue";
 import MemberStatistics from "./MemberStatistics.vue";
 import { copyPenalties, penaltyDraft, penaltyPatch, penaltyErrors, joinDraft, joinPatch, joinError, saveFailure } from "./penalty-baseline.js";
 
@@ -69,6 +70,13 @@ const notice = ref("");
 const acting = ref(false);
 const keywordText = ref("");
 const nicknameWords = ref("");
+function repeatDraft(value) {
+  const rule = { enabled: true, interval_minutes: 180, action: "mute", mute_minutes: 30 };
+  return {
+    enabled: false, mode: "smart", min_length: 10, similarity: 85, media: true, notify: true,
+    ...value, self: { ...rule, ...value?.self }, cross: { ...rule, ...value?.cross },
+  };
+}
 function spamDraft(value) {
   return {
     filters: { ...value?.filters }, allowText: (value?.allow || []).join(" "),
@@ -175,6 +183,7 @@ const form = reactive({
   require_username: false,
   control_access: "all",
   anti_spam: spamDraft(),
+  anti_repeat: repeatDraft(),
   rate_limit: rateLimitDraft(),
   new_member_restriction: { enabled: false, minutes: 1 },
   speech_checks: speechDraft(),
@@ -337,6 +346,7 @@ function fillForm(s) {
   form.require_username = !!s.require_username;
   form.control_access = s.control_access || "all";
   form.anti_spam = spamDraft(s.anti_spam);
+  form.anti_repeat = repeatDraft(s.anti_repeat);
   form.rate_limit = rateLimitDraft(s.rate_limit);
   form.new_member_restriction = { enabled: false, minutes: 1, ...s.new_member_restriction };
   form.speech_checks = speechDraft(s.speech_checks);
@@ -477,7 +487,10 @@ function settingsBody(page) {
       break;
     case "spam":
       if (aiAvailable.value) toggles("ad_enabled");
-      if (!isChannel.value) change("anti_spam", spamPayload(form.anti_spam), spamPayload(spamDraft(original.anti_spam)));
+      if (!isChannel.value) {
+        change("anti_spam", spamPayload(form.anti_spam), spamPayload(spamDraft(original.anti_spam)));
+        change("anti_repeat", form.anti_repeat, repeatDraft(original.anti_repeat));
+      }
       break;
     case "rules":
       if (aiAvailable.value) {
@@ -825,6 +838,8 @@ function goList() {
             <p v-else class="hint">从入群开始计时，验证通过后保留剩余禁言时间。修改只影响以后入群的成员。</p>
           </fieldset>
 
+          <AntiRepeat v-if="page === 'spam' && !isChannel" :draft="form.anti_repeat" :disabled="readOnly"
+            :can-delete="current.bot_can_delete" :can-restrict="current.bot_can_restrict" :supergroup="current.chat.type === 'supergroup'" />
           <fieldset v-if="page === 'spam' && aiAvailable">
             <legend>AI 广告识别</legend>
             <label v-if="isChannel"><input type="checkbox" v-model="form.ad_enabled" :disabled="readOnly" /> 识别频道广告</label>
@@ -833,7 +848,7 @@ function goList() {
                 <button v-for="[value, label] in [['off','关闭'], ['spam','跟随反垃圾'], ['custom','单独处罚']]" :key="value" type="button" :disabled="readOnly" :aria-pressed="adMode === value" @click="adMode = value">{{ label }}</button>
               </div>
               <p v-if="adMode === 'both'" class="hint">当前同时启用了两种旧设置，白名单成员单独判断，其他成员跟随反垃圾。</p>
-              <p v-if="adMode === 'custom'" class="hint">单独处罚按广告规则执行，反垃圾白名单仅适用于常规过滤。</p>
+              <p v-if="adMode === 'custom'" class="hint">单独处罚按广告规则执行。反垃圾白名单适用于常规过滤和阻止复读机。</p>
               <ModulePenalties v-if="form.ad_enabled" :modules="['ad']" :draft="penalties" :baseline="chatPenaltyBaseline" :form="form" :errors="penaltyFieldErrors" :disabled="readOnly" :bot-can-restrict="current.bot_can_restrict" />
             </template>
           </fieldset>

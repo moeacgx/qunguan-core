@@ -12,6 +12,7 @@ import (
 
 	"qunguan/internal/model"
 	"qunguan/internal/owner"
+	"qunguan/internal/repeat"
 )
 
 type State struct {
@@ -109,9 +110,10 @@ func (st *State) normalize() {
 }
 
 type Store struct {
-	path string
-	mu   sync.Mutex
-	st   *State
+	Repeats *repeat.History
+	path    string
+	mu      sync.Mutex
+	st      *State
 }
 
 func Open(path string) (*Store, error) {
@@ -121,7 +123,7 @@ func Open(path string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, err
 	}
-	s := &Store{path: path, st: newState()}
+	s := &Store{path: path, st: newState(), Repeats: repeat.New(path + ".repeat.sqlite")}
 	b, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -349,6 +351,9 @@ func (s *Store) Settings(chatID int64) model.Settings {
 }
 
 func cloneSettings(in model.Settings) model.Settings {
+	if in.AntiRepeat.Mode == "" {
+		in.AntiRepeat = model.DefaultAntiRepeat()
+	}
 	in.RevivalGames = append([]string(nil), in.RevivalGames...)
 	in.WelcomeButtons = append([]model.WelcomeButton(nil), in.WelcomeButtons...)
 	if in.RateLimit.WindowSeconds == 0 {

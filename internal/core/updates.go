@@ -45,7 +45,9 @@ func (s *Service) HandleUpdate(ctx context.Context, u tg.Update) {
 				text = trim(m.Caption)
 			}
 			st := s.store.Settings(m.Chat.ID)
-			s.checkSpam(ctx, m, true, st, text, skipSpamAI(st, text))
+			if !s.checkSpam(ctx, m, true, st, text, skipSpamAI(st, text)) {
+				s.checkRepeat(ctx, m, st, nil)
+			}
 		}
 	case u.ChannelPost != nil:
 		s.onChannelPost(ctx, u.ChannelPost)
@@ -167,7 +169,7 @@ func (s *Service) onGroupMessage(ctx context.Context, m *tg.Message) {
 		if st.AntiSpam.Filters["command"] && len(m.Entities) > 0 && m.Entities[0].Type == "bot_command" && m.Entities[0].Offset == 0 {
 			managedCommand = true
 		}
-		if len(st.AntiSpam.Filters) == 0 && !rateLimitEnabled {
+		if len(st.AntiSpam.Filters) == 0 && !rateLimitEnabled && !st.AntiRepeat.Enabled {
 			return
 		}
 	}
@@ -205,6 +207,7 @@ func (s *Service) onGroupMessage(ctx context.Context, m *tg.Message) {
 	}
 	// 无文字的媒体仍需先经过限速和反垃圾过滤。
 	if text == "" && !checkProfile {
+		s.checkRepeat(ctx, m, st, &member)
 		return
 	}
 	if checkProfile && s.checkSpeaker(ctx, m, st) {
@@ -213,7 +216,13 @@ func (s *Service) onGroupMessage(ctx context.Context, m *tg.Message) {
 	if st.AntiSpam.Filters["ai"] && !slices.Contains(st.AntiSpam.Allow, m.From.ID) {
 		st.AdEnabled = false
 	}
-	if s.moderateMessage(ctx, st, m, m.From.ID, text) && text != "" && memberPresent(member) {
+	if !s.moderateMessage(ctx, st, m, m.From.ID, text) {
+		return
+	}
+	if s.checkRepeat(ctx, m, st, &member) {
+		return
+	}
+	if text != "" && memberPresent(member) {
 		s.handleActivities(ctx, m)
 	}
 }
@@ -457,6 +466,8 @@ func (s *Service) dispatchCallback(ctx context.Context, q *tg.CallbackQuery) err
 		return s.cbNight(ctx, q, privateID, mid, strings.TrimPrefix(data, "nm:"))
 	case strings.HasPrefix(data, "sp:"):
 		return s.cbSpam(ctx, q, privateID, mid, strings.TrimPrefix(data, "sp:"))
+	case strings.HasPrefix(data, "rp:"):
+		return s.cbRepeat(ctx, q, privateID, mid, strings.TrimPrefix(data, "rp:"))
 	case strings.HasPrefix(data, "sc:"):
 		return s.cbSpeechChecks(ctx, q, privateID, mid, strings.TrimPrefix(data, "sc:"))
 	case strings.HasPrefix(data, "rl:"):

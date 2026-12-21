@@ -58,6 +58,12 @@ func (s *Service) clearToolInput(userID int64) {
 
 func (s *Service) promptToolInput(ctx context.Context, userID, privateID, chatID int64, kind, expected string) error {
 	prompt := map[string]string{
+		"repeat-min":          "输入最短有效字数（1–4096）。",
+		"repeat-threshold":    "输入相似度百分比（70–99），例如 85。",
+		"repeat-self-window":  "输入同账号重发间隔（1–1440 分钟）。",
+		"repeat-cross-window": "输入跨账号重发间隔（1–1440 分钟）。",
+		"repeat-self-mute":    "输入同账号复读的禁言时长（1–40000 分钟）。",
+		"repeat-cross-mute":   "输入跨账号复读的禁言时长（1–40000 分钟）。",
 		"spam-allow":          "发送完整白名单，用空格分隔用户或频道 ID。发送「清空」可移除全部 ID。",
 		"spam-name":           "输入昵称字数上限（1–256）。",
 		"spam-length":         "输入消息字数上限（1–4096）。",
@@ -181,6 +187,9 @@ func (s *Service) handleToolInput(ctx context.Context, m *tg.Message) bool {
 }
 
 func toolPatch(p model.Panel, input string) (string, SettingsPatch, error) {
+	if strings.HasPrefix(p.ToolKind, "repeat-") {
+		return repeatInput(p, input)
+	}
 	if strings.HasPrefix(p.ToolKind, "cleanup-") {
 		n, err := strconv.Atoi(input)
 		prev, prevErr := strconv.Atoi(p.ToolExpected)

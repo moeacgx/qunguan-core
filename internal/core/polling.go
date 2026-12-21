@@ -132,6 +132,11 @@ func (s *Service) StartExpire(ctx context.Context) {
 	go runMaintenance(expireCtx, time.Minute, s.maintainGroups)
 	go runMaintenance(expireCtx, time.Second, s.deleteDueMessages)
 	go runMaintenance(expireCtx, time.Second, s.pruneRateLimits)
+	go runMaintenance(expireCtx, time.Minute, func(ctx context.Context) {
+		if err := s.store.Repeats.Prune(ctx, time.Now()); err != nil && ctx.Err() == nil {
+			slog.Error("回收复读记录失败", "err", err)
+		}
+	})
 	go runMaintenance(expireCtx, time.Second, s.runActivities)
 	slog.Info("expire consumer started")
 }
