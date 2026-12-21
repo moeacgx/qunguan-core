@@ -73,7 +73,11 @@ func (s *Service) manualVerification(ctx context.Context, v model.Verification, 
 		s.modlog(v.ChatID, v.UserID, "verify", "save_failed", "转人工状态保存失败")
 		return
 	}
-	s.clearVerificationPrompt(v)
+	if v.Status == verifyRestoreWaiting {
+		s.scheduleCleanup(v.ChatID, v.RestoreNoticeID, 0)
+	} else {
+		s.clearVerificationPrompt(v)
+	}
 	s.modlog(v.ChatID, v.UserID, "verify", "manual_review", reason)
 	s.notice(ctx, v.ChatID, "result", "成员 "+itoa(v.UserID)+" 的验证已转人工。"+esc(reason)+"请管理员核对当前限制。")
 }
@@ -81,11 +85,13 @@ func (s *Service) manualVerification(ctx context.Context, v model.Verification, 
 // 每条记录独立复查。查询 Telegram 和重新发题期间，其他成员可以继续私聊、答题。
 func (s *Service) processDueVerification(ctx context.Context, v model.Verification) {
 	if v.Status == verifyRestoreWaiting {
-		// 首次恢复可能刚认领成功，等该操作结束再读取状态，避免误判已解除的验证锁。
+		// 首次恢复也会短暂处于等待状态，跳过正在提交的请求。
 		if !s.revivalMu.TryLock() {
 			return
 		}
 		s.revivalMu.Unlock()
+		_ = s.retryVerifyRestore(ctx, v, 0)
+		return
 	}
 	current, ok := s.store.Verify(v.ID)
 	if !ok || !store.SameVerification(current, v) {
@@ -118,13 +124,6 @@ func (s *Service) processDueVerification(ctx context.Context, v model.Verificati
 	if ctx.Err() != nil || !s.verificationStillCurrent(v) {
 		return
 	}
-	if v.Status == verifyRestoreWaiting {
-		if remaining := v.PriorUntil - time.Now().Unix(); v.PriorRestricted && remaining > 0 && remaining < 40 {
-			return
-		}
-		_ = s.completeVerifyPass(ctx, v)
-		return
-	}
 	if time.Now().Before(v.ExpiresAt) || s.turnstile.awaitingResult(v) {
 		return
 	}
@@ -149,6 +148,21 @@ func (s *Service) verificationStillCurrent(v model.Verification) bool {
 	return chat.Type == "supergroup" && s.store.Settings(v.ChatID).ChatID == v.ChatID && s.turnstileAvailable(v.ChatID)
 }
 
+func (s *Service) verifyBotPermission(ctx context.Context, chat model.Chat) error {
+	if chat.Removed {
+		return denied("机器人已离开该群")
+	}
+	botID := s.botIdentity().ID
+	bot, err := s.tg.GetChatMember(ctx, chat.ID, botID)
+	if err != nil || botID <= 0 || bot.User.ID != botID {
+		return verifyPermissionError("查询机器人管理权限失败", err)
+	}
+	if !bot.IsManager() || !bot.Flags().CanRestrictMembers {
+		return denied("机器人缺少限制成员权限")
+	}
+	return nil
+}
+
 func (s *Service) checkVerifyLock(ctx context.Context, v model.Verification) (tg.User, bool) {
 	botID := s.botIdentity().ID
 	chat, found := s.store.Chat(v.ChatID)
@@ -156,22 +170,17 @@ func (s *Service) checkVerifyLock(ctx context.Context, v model.Verification) (tg
 		s.manualVerification(ctx, v, "原验证群或机器人身份已变化。")
 		return tg.User{}, false
 	}
-	bot, err := s.tg.GetChatMember(ctx, v.ChatID, botID)
-	if chat.Removed || err != nil || bot.User.ID != botID || !bot.IsManager() || !bot.Flags().CanRestrictMembers {
+	if err := s.verifyBotPermission(ctx, chat); err != nil {
 		if v.RecheckAt.IsZero() {
 			s.modlog(v.ChatID, v.UserID, "verify", "skipped_no_bot_permission", "等待机器人恢复限制成员权限。")
 		}
-		s.pauseVerification(ctx, v, "无法确认机器人限制成员权限。")
+		s.pauseVerification(ctx, v, err.Error())
 		return tg.User{}, false
 	}
 	member, err := s.tg.GetChatMember(ctx, v.ChatID, v.UserID)
 	if err != nil {
 		s.pauseVerification(ctx, v, "无法查询当前验证限制。")
 		return tg.User{}, false
-	}
-	// 已通过的成员可能在解限成功后遇到回读失败或服务重启，复查时只需收尾。
-	if v.Status == verifyRestoreWaiting && v.PriorKnown && member.User.ID == v.UserID && member.Status == "member" {
-		return member.User, true
 	}
 	if !v.PriorKnown || member.User.ID != v.UserID || !stillOurLock(v, member) {
 		s.manualVerification(ctx, v, "无法确认原验证锁。")

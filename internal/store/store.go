@@ -618,6 +618,27 @@ func (s *Store) ClaimVerify(expected model.Verification, next string) (model.Ver
 	return *v, true
 }
 
+// 首次失败持久化计时起点，后续只在内存中推迟复查，避免反复写入整份状态。
+func (s *Store) DelayVerifyRestore(expected model.Verification, now time.Time) (model.Verification, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v := s.st.Verify[expected.ID]
+	if v == nil || v.Status != "passed_waiting_restore" || v.RecoveryBlocked || !SameVerification(*v, expected) {
+		return model.Verification{}, ErrVerificationChanged
+	}
+	previous := v.RecheckAt
+	v.RecheckAt = now.Add(15 * time.Second)
+	if v.RestoreFailedAt.IsZero() {
+		v.RestoreFailedAt = now
+		if err := s.persist(); err != nil {
+			v.RecheckAt = previous
+			v.RestoreFailedAt = time.Time{}
+			return model.Verification{}, err
+		}
+	}
+	return *v, nil
+}
+
 func (s *Store) DueVerifications(now time.Time) []model.Verification {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -631,8 +652,10 @@ func (s *Store) DueVerifications(now time.Time) []model.Verification {
 			out = append(out, *v)
 		case !v.RecheckAt.IsZero():
 			if !v.RecheckAt.After(now) {
-				// 暂停标记已持久化，轮询退避仅更新内存，避免每次复查都写整份状态。
-				v.RecheckAt = now.Add(15 * time.Second)
+				// 已通过的记录只在恢复失败时退避，扫描不能改动管理员正在操作的快照。
+				if v.Status == "pending" {
+					v.RecheckAt = now.Add(15 * time.Second)
+				}
 				out = append(out, *v)
 			}
 		case v.Status == "passed_waiting_restore" && (v.PriorUntil <= now.Unix() || v.PriorUntil-now.Unix() >= 40):

@@ -316,6 +316,8 @@ type Verification struct {
 	RecoveryGames [MaxRevivalTries]string `json:"recovery_games,omitzero"`
 
 	RecheckAt       time.Time `json:"recheck_at,omitzero"`
+	RestoreFailedAt time.Time `json:"restore_failed_at,omitzero"`
+	RestoreNoticeID int       `json:"restore_notice_id,omitempty"`
 	TimeoutSec      int       `json:"timeout_sec,omitempty"`
 	RecoveryBlocked bool      `json:"recovery_blocked,omitempty"`
 	RecoveryKind    string    `json:"recovery_kind,omitempty"`
