@@ -77,13 +77,12 @@ func (s *Service) startVerify(ctx context.Context, chat model.Chat, user tg.User
 		manual(err.Error())
 		return
 	}
-	// Choose a distinctive deadline below Telegram's 366-day cutoff.
-	offset, _ := strconv.ParseInt(id[:6], 16, 64)
-	until := time.Now().Add(359*24*time.Hour).Unix() + offset%86400
+	// 验证期间本身就是永久限制。结束验证时再恢复原权限或执行最终处罚。
+	var until int64
 	if err := s.tg.RestrictChatMember(ctx, chat.ID, user.ID, model.ClosedPermissions(), until); err != nil {
 		if st.VerifyType == "turnstile" {
 			member, lookupErr := s.tg.GetChatMember(ctx, chat.ID, user.ID)
-			if lookupErr != nil || member.User.ID != user.ID || !stillOurLock(model.Verification{AppliedUntil: until}, member) {
+			if lookupErr != nil || member.User.ID != user.ID || !stillOurLock(model.Verification{AppliedPermanent: true}, member) {
 				manual("无法确认验证限制是否生效，请管理员手动核对。")
 				return
 			}
@@ -104,7 +103,7 @@ func (s *Service) startVerify(ctx context.Context, chat model.Chat, user tg.User
 		VerifyOptions: ch.options, PrivateOnly: true, VerifyBot: identity.ID,
 		TimeoutSec: st.VerifyTimeoutSec, Status: "pending", FailAction: fail,
 		PriorPerms: snap.perms, PriorUntil: snap.until, PriorKnown: snap.known,
-		PriorRestricted: snap.restricted, AppliedUntil: until,
+		PriorRestricted: snap.restricted, AppliedUntil: until, AppliedPermanent: true,
 	}
 	// 验证锁覆盖入群禁言期间，保留其来源和截止时间供通过验证后使用。
 	if st.NewMemberRestriction != nil && st.NewMemberRestriction.Enabled && snap.restricted && snap.perms == model.ClosedPermissions() {
@@ -654,7 +653,7 @@ func (s *Service) rollbackVerify(ctx context.Context, chatID, userID int64, snap
 		ChatID: chatID, UserID: userID,
 		PriorPerms: snap.perms, PriorUntil: snap.until,
 		PriorKnown: snap.known, PriorRestricted: snap.restricted,
-		AppliedUntil: applied,
+		AppliedUntil: applied, AppliedPermanent: applied == 0,
 	})
 	if err != nil {
 		s.modlog(chatID, userID, "verify", "skipped_api", "回滚失败，没有改成全开权限："+err.Error())
@@ -725,7 +724,13 @@ func restrictedMemberPresent(member tg.ChatMember) bool {
 }
 
 func stillOurLock(v model.Verification, member tg.ChatMember) bool {
-	return v.AppliedUntil > 0 && member.Status == "restricted" && restrictedMemberPresent(member) && member.UntilDate == v.AppliedUntil && permsOfMember(member) == model.ClosedPermissions()
+	if member.Status != "restricted" || !restrictedMemberPresent(member) || permsOfMember(member) != model.ClosedPermissions() {
+		return false
+	}
+	if v.AppliedPermanent {
+		return member.UntilDate == 0
+	}
+	return v.AppliedUntil > 0 && member.UntilDate == v.AppliedUntil
 }
 
 func permsOfMember(m tg.ChatMember) model.Permissions {
