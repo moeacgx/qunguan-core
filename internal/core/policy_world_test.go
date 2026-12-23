@@ -48,8 +48,11 @@ type pwWorld struct {
 	bio        map[int64]string // private-chat bio by user id; absent -> getChat fails
 	calls      []pwCall
 	sent       []string
+	sentChats  []int64
 	fail       map[string]bool // Bot API method -> answer an error
 	failGet    map[int64]bool  // user ids whose getChatMember fails
+	failSend   bool
+	sendDelay  time.Duration
 	nextMsg    int
 	photoCount int
 
@@ -166,11 +169,12 @@ func pwErr(rw http.ResponseWriter, desc string) {
 func (w *pwWorld) serve(rw http.ResponseWriter, r *http.Request) {
 	method := strings.TrimPrefix(r.URL.Path, "/botpw-token/")
 	var b struct {
-		ChatID int64             `json:"chat_id"`
-		UserID int64             `json:"user_id"`
-		Until  int64             `json:"until_date"`
-		Perms  model.Permissions `json:"permissions"`
-		Text   string            `json:"text"`
+		ChatID       int64             `json:"chat_id"`
+		UserID       int64             `json:"user_id"`
+		Until        int64             `json:"until_date"`
+		Perms        model.Permissions `json:"permissions"`
+		Text         string            `json:"text"`
+		OnlyIfBanned bool              `json:"only_if_banned"`
 	}
 	raw, _ := io.ReadAll(r.Body)
 	if len(raw) > 0 {
@@ -221,8 +225,16 @@ func (w *pwWorld) serve(rw http.ResponseWriter, r *http.Request) {
 	case "getChatAdministrators":
 		pwOK(rw, []tg.ChatMember{})
 	case "sendMessage":
+		if w.sendDelay > 0 {
+			time.Sleep(w.sendDelay)
+		}
+		if w.failSend {
+			pwErr(rw, "forced send failure")
+			return
+		}
 		w.nextMsg++
 		w.sent = append(w.sent, b.Text)
+		w.sentChats = append(w.sentChats, b.ChatID)
 		pwOK(rw, tg.Message{MessageID: w.nextMsg, Text: b.Text, Chat: tg.Chat{ID: b.ChatID, Type: "supergroup"}})
 	case "editMessageText", "answerCallbackQuery", "deleteMessage":
 		w.calls = append(w.calls, pwCall{Method: method, Chat: b.ChatID})
@@ -252,7 +264,9 @@ func (w *pwWorld) serve(rw http.ResponseWriter, r *http.Request) {
 		pwOK(rw, true)
 	case "unbanChatMember":
 		w.calls = append(w.calls, pwCall{Method: method, Chat: b.ChatID, User: b.UserID})
-		w.members[b.ChatID][b.UserID] = tg.ChatMember{Status: "left", User: tg.User{ID: b.UserID}}
+		if !b.OnlyIfBanned || w.members[b.ChatID][b.UserID].Status == "kicked" {
+			w.members[b.ChatID][b.UserID] = tg.ChatMember{Status: "left", User: tg.User{ID: b.UserID}}
+		}
 		pwOK(rw, true)
 	case "declineChatJoinRequest", "approveChatJoinRequest":
 		w.calls = append(w.calls, pwCall{Method: method, Chat: b.ChatID, User: b.UserID})

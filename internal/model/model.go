@@ -231,20 +231,23 @@ type Settings struct {
 	WelcomeText             string                `json:"welcome_text"`
 	WelcomeButtons          []WelcomeButton       `json:"welcome_buttons,omitempty"`
 	WelcomeButtonLayout     string                `json:"welcome_button_layout,omitempty"`
-	VerifyEnabled           bool                  `json:"verify_enabled"`
-	VerifyResultDisabled    bool                  `json:"verify_result_disabled,omitempty"`
-	VerifyType              string                `json:"verify_type"`
-	TurnstileSiteKey        string                `json:"turnstile_site_key,omitempty"`
-	TurnstileSealed         string                `json:"-"`
-	TurnstileRejected       bool                  `json:"turnstile_rejected,omitempty"`
-	TurnstileAvailable      bool                  `json:"turnstile_available,omitempty"`
-	VerifyTimeoutSec        int                   `json:"verify_timeout_sec"`
-	VerifyFailAction        string                `json:"verify_fail_action"`
-	QAQuestion              string                `json:"qa_question"`
-	QAAnswers               []string              `json:"qa_answers"`
-	KeywordEnabled          bool                  `json:"keyword_enabled"`
-	Keywords                []string              `json:"keywords"`
-	AdEnabled               bool                  `json:"ad_enabled"`
+	// Whitelist 是本群免入群验证的白名单用户 ID，成员绑定，不随克隆复制。
+	Whitelist            []int64  `json:"whitelist,omitempty"`
+	VerifyEnabled        bool     `json:"verify_enabled"`
+	VerifyResultDisabled bool     `json:"verify_result_disabled,omitempty"`
+	VerifyType           string   `json:"verify_type"`
+	VerifyEntrySec       int      `json:"verify_entry_sec,omitempty"`
+	TurnstileSiteKey     string   `json:"turnstile_site_key,omitempty"`
+	TurnstileSealed      string   `json:"-"`
+	TurnstileRejected    bool     `json:"turnstile_rejected,omitempty"`
+	TurnstileAvailable   bool     `json:"turnstile_available,omitempty"`
+	VerifyTimeoutSec     int      `json:"verify_timeout_sec"`
+	VerifyFailAction     string   `json:"verify_fail_action"`
+	QAQuestion           string   `json:"qa_question"`
+	QAAnswers            []string `json:"qa_answers"`
+	KeywordEnabled       bool     `json:"keyword_enabled"`
+	Keywords             []string `json:"keywords"`
+	AdEnabled            bool     `json:"ad_enabled"`
 	// 这两个旧字段只控制进群时的资料检查，与答题开关独立。
 	NicknameEnabled     bool             `json:"nickname_enabled"`
 	BioEnabled          bool             `json:"bio_enabled"`
@@ -285,6 +288,7 @@ func DefaultSettings(chatID int64) Settings {
 		NewMemberRestriction: &NewMemberRestriction{Minutes: 1},
 		ChatID:               chatID,
 		VerifyType:           "math",
+		VerifyEntrySec:       60,
 		VerifyTimeoutSec:     60,
 		VerifyFailAction:     "kick",
 		WelcomeText:          DefaultWelcomeText,
@@ -351,6 +355,8 @@ type Verification struct {
 	AppliedUntil     int64       `json:"applied_until"`
 	AppliedPermanent bool        `json:"applied_permanent,omitempty"`
 	PrivateMessageID int         `json:"private_message_id,omitempty"`
+	// PrivateNotice 保存成员尚未启动私聊时未能送达的验证结果，下次私聊时补发。
+	PrivateNotice string `json:"private_notice,omitempty"`
 }
 
 type WebSession struct {
@@ -433,6 +439,7 @@ type GlobalDefaults struct {
 	WelcomeText         string           `json:"welcome_text"`
 	VerifyEnabled       bool             `json:"verify_enabled"`
 	VerifyType          string           `json:"verify_type"`
+	VerifyEntrySec      int              `json:"verify_entry_sec,omitempty"`
 	VerifyTimeoutSec    int              `json:"verify_timeout_sec"`
 	VerifyFailAction    string           `json:"verify_fail_action"`
 	QAQuestion          string           `json:"qa_question"`

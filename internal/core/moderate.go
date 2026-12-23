@@ -417,7 +417,12 @@ func (s *Service) penalize(ctx context.Context, chat model.Chat, userID int64, m
 		s.modlog(chat.ID, userID, action, "skipped_unavailable", "无法确认机器人权限，不处罚。"+detail)
 		return ""
 	}
-	return s.penalizeWithBotResult(ctx, chat, userID, messageID, v, detail, bot).action
+	result := s.penalizeWithBotResult(ctx, chat, userID, messageID, v, detail, bot)
+	if result.action == "ban" {
+		st := s.store.Settings(chat.ID)
+		s.notifyBanWith(ctx, chat.ID, userID, publicBanReason(detail), st.Cleanup.Rules, "")
+	}
+	return result.action
 }
 
 type ratePenaltyResult struct {
@@ -463,7 +468,7 @@ func (s *Service) penalizeWithBotResult(ctx context.Context, chat model.Chat, us
 			_ = s.tg.DeleteMessage(ctx, chat.ID, messageID)
 		}
 		s.modlog(chat.ID, userID, action, "punished_mute", duration+"。"+detail)
-		return ratePenaltyResult{action: "mute", message: "已禁言 "+duration}
+		return ratePenaltyResult{action: "mute", message: "已禁言 " + duration}
 	case "kick":
 		if err := s.tg.BanChatMember(ctx, chat.ID, userID); err != nil {
 			s.modlog(chat.ID, userID, action, "skipped_api", "踢出接口失败，没有改用其他处罚")

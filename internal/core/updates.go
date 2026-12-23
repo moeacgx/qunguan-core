@@ -12,6 +12,9 @@ import (
 	"qunguan/internal/tg"
 )
 
+// 群内命令消息和机器人回执都自动清理，避免管理操作长期占着群聊。
+const groupCommandDeleteSec = 30
+
 func (s *Service) HandleUpdate(ctx context.Context, u tg.Update) {
 	if s.store.Policy().PauseJoins && u.MyChatMember == nil {
 		var id int64
@@ -77,6 +80,7 @@ func (s *Service) onPrivate(ctx context.Context, m *tg.Message) {
 		return
 	}
 	s.store.PutUser(m.From.Model())
+	defer s.flushPrivateVerifyNotices(ctx, m.From.ID)
 	name, args, isCmd := parseCommand(m.Text)
 	if name == "revive" || name == "start" && args == "revive" {
 		if m.Chat.ID != m.From.ID || m.SenderChat != nil {
@@ -154,24 +158,50 @@ func (s *Service) onGroupMessage(ctx context.Context, m *tg.Message) {
 	rateLimitEnabled := st.MessageCheckEnabled && st.RateLimit.Enabled
 	managedCommand := false
 	if name, args, ok := parseCommand(text); ok {
-		if name == "ban" {
-			command, _, _ := strings.Cut(text, " ")
-			if _, target, directed := strings.Cut(command, "@"); directed && !strings.EqualFold(target, s.botIdentity().Username) {
+		if !s.addressedToOtherBot(text) {
+			switch name {
+			case "kick", "ban", "mute", "unmute":
+				if _, err := s.Access(ctx, m.From.ID, m.Chat.ID, "view"); err != nil {
+					break
+				}
+				s.onCommand(ctx, m, name, args)
+				s.deleteGroupCommand(ctx, m)
+				return
+			case "start":
+				if args == startGroupPayload {
+					if _, err := s.Access(ctx, m.From.ID, m.Chat.ID, "view"); err == nil {
+						s.deleteGroupCommand(ctx, m)
+						return
+					}
+					break
+				}
+				if args != "" {
+					break
+				}
+				if _, err := s.Access(ctx, m.From.ID, m.Chat.ID, "view"); err != nil {
+					break
+				}
+				s.onCommand(ctx, m, name, args)
+				s.deleteGroupCommand(ctx, m)
+				return
+			case "whitelist", "wl", "unwhitelist", "unwl":
+				if !s.cmdWhitelist(ctx, m, name == "unwhitelist" || name == "unwl") {
+					break
+				}
+				s.cleanCommand(ctx, m, st)
 				return
 			}
 		}
-		switch name {
-		case "start", "panel", "kick", "ban", "mute", "unmute":
-			s.onCommand(ctx, m, name, args)
-			s.cleanCommand(ctx, m, st)
-			return
-		}
-		if st.AntiSpam.Filters["command"] && len(m.Entities) > 0 && m.Entities[0].Type == "bot_command" && m.Entities[0].Offset == 0 {
+		if st.AntiSpam.Filters["command"] && !slices.Contains(st.AntiSpam.Allow, m.From.ID) && len(m.Entities) > 0 && m.Entities[0].Type == "bot_command" && m.Entities[0].Offset == 0 {
 			managedCommand = true
 		}
-		if len(st.AntiSpam.Filters) == 0 && !rateLimitEnabled && !st.AntiRepeat.Enabled {
+		if len(st.AntiSpam.Filters) == 0 && !rateLimitEnabled && !st.AntiRepeat.Enabled &&
+			!st.MessageCheckEnabled && !st.AdEnabled && !(st.KeywordEnabled && len(st.Keywords) > 0) && len(st.ModerationRules) == 0 {
 			return
 		}
+	}
+	if s.handleWhitelistKeyword(ctx, m, text) {
+		return
 	}
 	if text != "" && s.handleVerifyText(ctx, m, text) {
 		return
@@ -251,31 +281,49 @@ func (s *Service) onChannelPost(ctx context.Context, m *tg.Message) {
 
 func (s *Service) onCommand(ctx context.Context, m *tg.Message, name, args string) {
 	switch name {
-	case "start", "panel":
+	case "start":
 		// Telegram posts "/start qg" into a group right after the bot is added through the
 		// official picker. It is not a command to answer, and it needs no refresh: the
 		// my_chat_member update of the same join already redrew the lists. Stay silent.
 		if name == "start" && args == startGroupPayload {
 			return
 		}
-		s.notice(ctx, m.Chat.ID, "admin", "请在私聊里发送 /start，群里只处理 /mute、/unmute、/kick 和回复 /ban。")
+		s.groupCommandNotice(ctx, m.Chat.ID, "请在私聊里发送 /start，群里只处理 /mute、/unmute、/kick 和回复 /ban。")
 	case "mute":
 		s.cmdMute(ctx, m, args, false)
 	case "unmute":
 		s.cmdMute(ctx, m, args, true)
 	case "ban":
 		if m.ReplyToMessage == nil || m.ReplyToMessage.From == nil {
-			s.notice(ctx, m.Chat.ID, "admin", "请回复目标成员的消息使用 /ban。")
+			s.groupCommandNotice(ctx, m.Chat.ID, "请回复目标成员的消息使用 /ban。")
 			return
 		}
 		if err := s.Ban(ctx, m.From.ID, m.Chat.ID, m.ReplyToMessage.From.ID); err != nil {
-			s.notice(ctx, m.Chat.ID, "admin", esc(err.Error()))
+			s.groupCommandNotice(ctx, m.Chat.ID, esc(err.Error()))
 			return
 		}
-		s.notice(ctx, m.Chat.ID, "admin", "已封禁该成员。")
+		s.groupCommandNotice(ctx, m.Chat.ID, "已封禁该成员。")
 	case "kick":
 		s.cmdKick(ctx, m, args)
 	}
+}
+
+func (s *Service) deleteGroupCommand(ctx context.Context, m *tg.Message) {
+	if m == nil || m.Chat.ID == 0 || m.MessageID <= 0 {
+		return
+	}
+	if err := s.tg.DeleteMessage(ctx, m.Chat.ID, m.MessageID); err != nil {
+		actor := int64(0)
+		if m.From != nil {
+			actor = m.From.ID
+		}
+		s.modlog(m.Chat.ID, actor, "command", "delete_failed", "群命令消息自动删除失败，已加入清理重试")
+		s.scheduleCleanup(m.Chat.ID, m.MessageID, 0)
+	}
+}
+
+func (s *Service) groupCommandNotice(ctx context.Context, chatID int64, text string) {
+	s.sendModerationNotice(ctx, chatID, text, groupCommandDeleteSec)
 }
 
 func (s *Service) cmdMute(ctx context.Context, m *tg.Message, args string, unmute bool) {
@@ -288,23 +336,23 @@ func (s *Service) cmdMute(ctx context.Context, m *tg.Message, args string, unmut
 		err = s.Mute(ctx, m.From.ID, m.Chat.ID, target, minutes)
 	}
 	if err != nil {
-		s.notice(ctx, m.Chat.ID, "admin", esc(err.Error()))
+		s.groupCommandNotice(ctx, m.Chat.ID, esc(err.Error()))
 		return
 	}
 	if unmute {
-		s.notice(ctx, m.Chat.ID, "admin", "已解除限制。")
+		s.groupCommandNotice(ctx, m.Chat.ID, "已解除限制。")
 		return
 	}
-	s.notice(ctx, m.Chat.ID, "admin", "已限制发言 "+strconv.Itoa(minutes)+" 分钟。")
+	s.groupCommandNotice(ctx, m.Chat.ID, "已限制发言 "+strconv.Itoa(minutes)+" 分钟。")
 }
 
 func (s *Service) cmdKick(ctx context.Context, m *tg.Message, args string) {
 	target, _ := commandTarget(m, args)
 	if err := s.Kick(ctx, m.From.ID, m.Chat.ID, target); err != nil {
-		s.notice(ctx, m.Chat.ID, "admin", esc(err.Error()))
+		s.groupCommandNotice(ctx, m.Chat.ID, esc(err.Error()))
 		return
 	}
-	s.notice(ctx, m.Chat.ID, "admin", "已踢出，对方可以重新加入。")
+	s.groupCommandNotice(ctx, m.Chat.ID, "已踢出，对方可以重新加入。")
 }
 
 func commandTarget(m *tg.Message, args string) (int64, int) {
@@ -323,9 +371,34 @@ func commandTarget(m *tg.Message, args string) (int64, int) {
 			if n > 0 && n < 100000 {
 				minutes = int(n)
 			}
+			continue
+		}
+		if n, ok := parseMinuteField(f); ok {
+			minutes = n
 		}
 	}
 	return target, minutes
+}
+
+// parseMinuteField 仅接受 <正整数>m 或 <正整数>M，避免把其他参数误当成分钟数。
+func parseMinuteField(f string) (int, bool) {
+	raw, ok := strings.CutSuffix(f, "m")
+	if !ok {
+		raw, ok = strings.CutSuffix(f, "M")
+	}
+	if !ok || raw == "" {
+		return 0, false
+	}
+	for _, r := range raw {
+		if r < '0' || r > '9' {
+			return 0, false
+		}
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n <= 0 {
+		return 0, false
+	}
+	return n, true
 }
 
 func parseCommand(text string) (string, string, bool) {
@@ -453,6 +526,8 @@ func (s *Service) dispatchCallback(ctx context.Context, q *tg.CallbackQuery) err
 		return s.cbVerifyType(ctx, q, privateID, mid, strings.TrimPrefix(data, "vt:"))
 	case strings.HasPrefix(data, "to:"):
 		return s.cbTimeout(ctx, q, privateID, mid, strings.TrimPrefix(data, "to:"))
+	case strings.HasPrefix(data, "te:"):
+		return s.cbEntryTimeout(ctx, q, privateID, mid, strings.TrimPrefix(data, "te:"))
 	case strings.HasPrefix(data, "mr:"):
 		return s.cbModerateRule(ctx, q, privateID, mid, strings.TrimPrefix(data, "mr:"))
 	case strings.HasPrefix(data, "pa:"):
@@ -587,6 +662,25 @@ func (s *Service) cbTimeout(ctx context.Context, q *tg.CallbackQuery, privateID 
 		return bad("请选择有效的验证时长")
 	}
 	if _, err := s.PatchSettings(ctx, q.From.ID, chatID, SettingsPatch{VerifyTimeoutSec: &next}); err != nil {
+		return err
+	}
+	return s.showScreen(ctx, q.From.ID, privateID, mid, chatID, "quiz")
+}
+
+func (s *Service) cbEntryTimeout(ctx context.Context, q *tg.CallbackQuery, privateID int64, mid int, rest string) error {
+	chatText, value, explicit := strings.Cut(rest, ":")
+	chatID, err := parseChatID(chatText)
+	if err != nil {
+		return bad("聊天无效")
+	}
+	if err := s.policyTarget(q, privateID, mid, chatID); err != nil {
+		return err
+	}
+	next, err := strconv.Atoi(value)
+	if !explicit || err != nil || (next != 30 && next != 60 && next != 120) {
+		return bad("请选择有效的入口点击时限")
+	}
+	if _, err := s.PatchSettings(ctx, q.From.ID, chatID, SettingsPatch{VerifyEntrySec: &next}); err != nil {
 		return err
 	}
 	return s.showScreen(ctx, q.From.ID, privateID, mid, chatID, "quiz")

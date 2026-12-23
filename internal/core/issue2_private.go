@@ -74,7 +74,7 @@ func (s *Service) handlePrivateVerify(ctx context.Context, m *tg.Message, comman
 	}
 	if err == nil {
 		_, _ = s.tg.SendMessage(ctx, m.Chat.ID, "验证已通过，请返回原群。", nil)
-	} else {
+	} else if err != errVerifyFailedNotified {
 		s.sendPrivateVerifyResult(ctx, m.Chat.ID, err)
 	}
 	return true
@@ -153,7 +153,7 @@ func (s *Service) sendPrivateVerifyPrompt(ctx context.Context, v model.Verificat
 		return bad("发送验证题失败，请重试")
 	}
 	// 只更新仍然有效的原记录，避免等待其他成员的处罚请求。
-	if err := s.store.SavePrivatePrompt(v, msg.MessageID, time.Now(), answerDeadline); err != nil {
+	if err := s.store.SavePrivatePrompt(v, msg.MessageID, startedAt, answerDeadline); err != nil {
 		s.scheduleCleanup(v.UserID, msg.MessageID, 0)
 		return bad("验证已变化或暂时无法保存，请使用最新入口。")
 	}

@@ -184,6 +184,17 @@ func (s *Service) enforceRateLimit(ctx context.Context, m *tg.Message, cfg model
 		outcome = "skipped_api"
 	}
 	s.modlog(chat.ID, m.From.ID, "rate_limit", outcome, message+detail)
+	if extra.action == "ban" {
+		if decision.notify {
+			note := "已删除超限消息"
+			if !deleted {
+				note = "超限消息删除失败"
+			}
+			sent := s.notifyBanWith(ctx, chat.ID, m.From.ID, publicBanReason(detail), cfg.ReminderDeleteSec, note)
+			s.finishRateLimitNotice(decision, sent)
+		}
+		return
+	}
 	s.notifyRateLimit(ctx, m, cfg, decision, message)
 }
 

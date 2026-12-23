@@ -260,6 +260,9 @@ func (s *Store) UpsertChat(c model.Chat) error {
 				def.WelcomeText = gd.WelcomeText
 				def.VerifyEnabled = gd.VerifyEnabled
 				def.VerifyType = gd.VerifyType
+				if gd.VerifyEntrySec > 0 {
+					def.VerifyEntrySec = gd.VerifyEntrySec
+				}
 				def.VerifyTimeoutSec = gd.VerifyTimeoutSec
 				def.VerifyFailAction = gd.VerifyFailAction
 				def.QAQuestion = gd.QAQuestion
@@ -356,6 +359,10 @@ func cloneSettings(in model.Settings) model.Settings {
 	}
 	in.RevivalGames = append([]string(nil), in.RevivalGames...)
 	in.WelcomeButtons = append([]model.WelcomeButton(nil), in.WelcomeButtons...)
+	in.Whitelist = append([]int64(nil), in.Whitelist...)
+	if in.VerifyEntrySec <= 0 {
+		in.VerifyEntrySec = 60
+	}
 	if in.RateLimit.WindowSeconds == 0 {
 		in.RateLimit = model.DefaultRateLimit()
 	}

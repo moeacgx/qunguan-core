@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"sort"
 	"time"
 
 	"qunguan/internal/model"
@@ -170,7 +171,14 @@ func (s *Store) blockRecoveries(chat, user int64, allMembers bool) error {
 	defer s.mu.Unlock()
 	changed := false
 	for _, v := range s.st.Verify {
-		if v.ChatID != chat || !allMembers && v.UserID != user || v.RecoveryBlocked {
+		if v.ChatID != chat || !allMembers && v.UserID != user {
+			continue
+		}
+		if !allMembers && v.PrivateNotice != "" {
+			v.PrivateNotice = ""
+			changed = true
+		}
+		if v.RecoveryBlocked {
 			continue
 		}
 		if allMembers && (v.Status == "pending" || v.Status == "passed_waiting_restore") {
@@ -182,6 +190,9 @@ func (s *Store) blockRecoveries(chat, user int64, allMembers bool) error {
 			continue
 		}
 		v.RecoveryBlocked = true
+		if v.PrivateNotice != "" {
+			v.PrivateNotice = ""
+		}
 		changed = true
 	}
 	if !changed {
@@ -202,6 +213,161 @@ func (s *Store) Recoveries(bot, user int64) []model.Verification {
 		}
 	}
 	return records
+}
+
+// RestoringVerification 返回该成员已通过但尚未确认解限的记录，用于白名单等放行路径完成恢复。
+func (s *Store) RestoringVerification(chatID, userID int64) (model.Verification, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, v := range s.st.Verify {
+		if v.ChatID == chatID && v.UserID == userID && v.Status == "passed_waiting_restore" {
+			return *v, true
+		}
+	}
+	return model.Verification{}, false
+}
+
+// RevokeRecoveryEligibility 只撤销旧的失败/超时复活资格，不触碰仍待验证或待恢复的记录。
+func (s *Store) RevokeRecoveryEligibility(chatID, userID int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	changed := false
+	for _, v := range s.st.Verify {
+		if v.ChatID != chatID || v.UserID != userID {
+			continue
+		}
+		if v.Status == "pending" || v.Status == "passed_waiting_restore" {
+			continue
+		}
+		if v.PrivateNotice != "" {
+			v.PrivateNotice = ""
+			changed = true
+		}
+		if v.RecoveryBlocked {
+			continue
+		}
+		if v.RecoveryKind == "" && v.Status != "failed" && v.Status != "timeout" {
+			continue
+		}
+		v.RecoveryBlocked = true
+		changed = true
+	}
+	if changed {
+		return s.persist()
+	}
+	return nil
+}
+
+// SetPrivateNotice 为尚未建立私聊的成员暂存验证结果，等待其下次私聊时补发。
+func (s *Store) SetPrivateNotice(id, text string) error {
+	if id == "" || text == "" {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v := s.st.Verify[id]
+	if v == nil {
+		return nil
+	}
+	previous := v.PrivateNotice
+	v.PrivateNotice = text
+	if err := s.persist(); err != nil {
+		v.PrivateNotice = previous
+		return err
+	}
+	return nil
+}
+
+func (s *Store) PrivateNotices(user int64) []model.Verification {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []model.Verification
+	for _, v := range s.st.Verify {
+		if v.UserID == user && v.PrivateNotice != "" {
+			out = append(out, *v)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].ExpiresAt.Equal(out[j].ExpiresAt) {
+			return out[i].ID < out[j].ID
+		}
+		return out[i].ExpiresAt.Before(out[j].ExpiresAt)
+	})
+	return out
+}
+
+// LatestVerifyPenalty 返回该成员本群最新一条仍有效、未转人工的验证失败或超时记录。
+func (s *Store) LatestVerifyPenalty(bot, chatID, userID int64) (model.Verification, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var best model.Verification
+	found := false
+	for _, v := range s.st.Verify {
+		if v.ChatID != chatID || v.UserID != userID || v.Type == "" || v.RecoveryBlocked {
+			continue
+		}
+		if v.VerifyBot != 0 && v.VerifyBot != bot {
+			continue
+		}
+		if v.Status != "failed" && v.Status != "timeout" {
+			continue
+		}
+		if !found || v.ExpiresAt.After(best.ExpiresAt) || v.ExpiresAt.Equal(best.ExpiresAt) && v.ID > best.ID {
+			best = *v
+			found = true
+		}
+	}
+	return best, found
+}
+
+func (s *Store) ClearPrivateNotice(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v := s.st.Verify[id]
+	if v == nil || v.PrivateNotice == "" {
+		return nil
+	}
+	previous := v.PrivateNotice
+	v.PrivateNotice = ""
+	if err := s.persist(); err != nil {
+		v.PrivateNotice = previous
+		return err
+	}
+	return nil
+}
+
+// MergeNewMemberMuteIntoRestore 原子合并待恢复验证与新成员禁言锁，写盘失败时两者一起回滚。
+func (s *Store) MergeNewMemberMuteIntoRestore(id string, chatID, userID, until int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v := s.st.Verify[id]
+	if v == nil || v.Status != "passed_waiting_restore" || v.ChatID != chatID || v.UserID != userID {
+		return errors.New("验证恢复状态已变化")
+	}
+	if !v.PriorKnown {
+		return errors.New("没有验证前的权限记录，不合并新成员禁言")
+	}
+	prevVerify := *v
+	key := adminKey(chatID, userID)
+	prevLock, hadLock := s.st.Mutes[key]
+	v.PriorRestricted = true
+	v.PriorPerms = model.ClosedPermissions()
+	v.PriorUntil = until
+	v.NewMemberMuted = true
+	s.st.Mutes[key] = model.MuteLock{
+		AppliedUntil: until, Permanent: until == 0, NewMember: true,
+		PriorRestricted: prevVerify.PriorRestricted, PriorPerms: prevVerify.PriorPerms, PriorUntil: prevVerify.PriorUntil,
+	}
+	if err := s.persist(); err != nil {
+		*v = prevVerify
+		if hadLock {
+			s.st.Mutes[key] = prevLock
+		} else {
+			delete(s.st.Mutes, key)
+		}
+		return err
+	}
+	return nil
 }
 
 // 仅匹配仍在当前成员身上的验证锁，不能把其他禁言当成验证。

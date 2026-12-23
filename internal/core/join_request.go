@@ -50,6 +50,15 @@ func (s *Service) onJoinRequest(ctx context.Context, r *tg.ChatJoinRequest) {
 	}
 	s.invalidateApproval(chat.ID, r.From.ID)
 	s.store.PutUser(r.From.Model())
+	if isWhitelisted(st.Whitelist, r.From.ID) {
+		if s.autoApproveWhitelistedJoinRequest(ctx, chat, r) {
+			return
+		}
+		if st.AdminApproval {
+			s.offerApproval(ctx, r)
+		}
+		return
+	}
 	if !scr.Enabled || (!scr.CheckNickname && !scr.CheckBio) {
 		if st.AdminApproval {
 			s.offerApproval(ctx, r)

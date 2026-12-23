@@ -63,8 +63,8 @@ func (s *Service) poll(ctx context.Context) {
 	menus := s.newMenuQueue(ctx)
 	defer s.pages.Clear()
 	defer menus.wg.Wait()
-	if api, ok := s.tg.(tg.PrivateCommandAPI); ok {
-		menus.wg.Go(func() { syncPrivateCommands(ctx, api) })
+	if api, ok := s.tg.(tg.CommandMenuAPI); ok {
+		menus.wg.Go(func() { syncCommandMenus(ctx, api) })
 	}
 	for ctx.Err() == nil {
 		updates, err := s.tg.GetUpdates(ctx, s.pollOffset, 25)
@@ -90,23 +90,52 @@ func (s *Service) poll(ctx context.Context) {
 	}
 }
 
-// 轮询启动和切换机器人时同步私聊指令，覆盖原有默认及中文菜单。
-func syncPrivateCommands(ctx context.Context, api tg.PrivateCommandAPI) {
-	commands := []tg.BotCommand{
-		{Command: "start", Description: "打开群管助手"},
-		{Command: "revive", Description: "查看受限群聊，挑战小游戏复活"},
-		{Command: "manage", Description: "打开群管小程序"},
-	}
+var privateBotCommands = []tg.BotCommand{
+	{Command: "start", Description: "打开群管助手"},
+	{Command: "revive", Description: "查看受限群聊，挑战小游戏复活"},
+	{Command: "manage", Description: "打开群管小程序"},
+}
+
+var groupBotCommands = []tg.BotCommand{
+	{Command: "mute", Description: "禁言成员 /mute 30"},
+	{Command: "unmute", Description: "解除禁言"},
+	{Command: "kick", Description: "踢出成员"},
+	{Command: "ban", Description: "回复成员消息封禁"},
+}
+
+// 轮询启动和切换机器人时同步各聊天范围的命令菜单。旧的默认与管理员作用域
+// 直接清空，群聊只保留四个管理命令，私聊只保留面板与复活入口。
+func syncCommandMenus(ctx context.Context, api tg.CommandMenuAPI) {
 	for _, language := range []string{"", "zh"} {
-		request, cancel := context.WithTimeout(ctx, 8*time.Second)
-		err := api.SetPrivateCommands(request, language, commands)
-		cancel()
-		if ctx.Err() != nil {
-			return
+		for _, scope := range []string{"default", "all_chat_administrators"} {
+			request, cancel := context.WithTimeout(ctx, 8*time.Second)
+			err := api.DeleteCommands(request, scope, language)
+			cancel()
+			if ctx.Err() != nil {
+				return
+			}
+			if err != nil {
+				category, status := tg.ClassifyError(err)
+				slog.Warn("清理命令菜单失败", "scope", scope, "language", language, "category", category, "status", status)
+			}
 		}
-		if err != nil {
-			category, status := tg.ClassifyError(err)
-			slog.Warn("同步私聊指令失败", "language", language, "category", category, "status", status)
+		for _, item := range []struct {
+			scope    string
+			commands []tg.BotCommand
+		}{
+			{"all_group_chats", groupBotCommands},
+			{"all_private_chats", privateBotCommands},
+		} {
+			request, cancel := context.WithTimeout(ctx, 8*time.Second)
+			err := api.SetCommands(request, item.scope, language, item.commands)
+			cancel()
+			if ctx.Err() != nil {
+				return
+			}
+			if err != nil {
+				category, status := tg.ClassifyError(err)
+				slog.Warn("同步命令菜单失败", "scope", item.scope, "language", language, "category", category, "status", status)
+			}
 		}
 	}
 }

@@ -199,7 +199,38 @@ func (s *Service) onJoinAt(ctx context.Context, chat tg.Chat, user tg.User, join
 	if !ok || stored.Removed {
 		return
 	}
+	st := s.store.Settings(chat.ID)
 	skipQuiz := s.consumeApproval(chat.ID, user.ID, joined)
+	whitelisted := isWhitelisted(st.Whitelist, user.ID)
+	if whitelisted {
+		// 白名单成员可能带着上次未完成的验证/恢复记录重新入群，先完成放行，不能直接标记为失效。
+		s.revivalMu.Lock()
+		released, releaseErr := s.releaseVerificationForWhitelistLocked(ctx, chat.ID, user.ID)
+		var revokeErr error
+		if releaseErr == nil {
+			revokeErr = s.store.RevokeRecoveryEligibility(chat.ID, user.ID)
+		}
+		s.revivalMu.Unlock()
+		if releaseErr != nil {
+			s.modlog(chat.ID, user.ID, "whitelist", "release_failed", releaseErr.Error())
+			return
+		}
+		if revokeErr != nil {
+			s.modlog(chat.ID, user.ID, "whitelist", "revoke_failed", revokeErr.Error())
+			return
+		}
+		st = s.store.Settings(chat.ID)
+		if st.NewMemberRestriction != nil && st.NewMemberRestriction.Enabled && stored.Type == "supergroup" {
+			if !s.applyNewMemberRestrictionAfterRestore(ctx, stored.ID, user.ID, joined, *st.NewMemberRestriction) {
+				s.applyNewMemberRestriction(ctx, stored.ID, user.ID, joined, *st.NewMemberRestriction)
+			}
+		}
+		s.modlog(chat.ID, user.ID, "whitelist", "join_bypass", "白名单成员跳过资料检查与入群验证")
+		if !released {
+			s.sendWelcome(ctx, stored, user, st)
+		}
+		return
+	}
 	if _, pending := s.store.PendingVerify(chat.ID, user.ID); pending {
 		return
 	}
@@ -212,7 +243,7 @@ func (s *Service) onJoinAt(ctx context.Context, chat tg.Chat, user tg.User, join
 	if s.judgeProfile(ctx, stored, user) {
 		return
 	}
-	st := s.store.Settings(chat.ID)
+	st = s.store.Settings(chat.ID)
 	if st.NewMemberRestriction != nil && st.NewMemberRestriction.Enabled && stored.Type == "supergroup" {
 		s.applyNewMemberRestriction(ctx, stored.ID, user.ID, joined, *st.NewMemberRestriction)
 	}
@@ -266,6 +297,41 @@ func (s *Service) applyNewMemberRestriction(ctx context.Context, chatID, userID,
 		return
 	}
 	s.modlog(chatID, userID, "new_member", "restricted", "新成员禁言："+newMemberDuration(rule.Minutes))
+}
+
+// 验证恢复正在后台重试时，把本次入群的新成员禁言合并进待恢复记录，由恢复流程一并落实。
+// 返回 true 表示已接管处理，调用方不再执行立即禁言。
+func (s *Service) applyNewMemberRestrictionAfterRestore(ctx context.Context, chatID, userID, joined int64, rule model.NewMemberRestriction) bool {
+	if rule.Minutes < 0 || rule.Minutes > model.MaxMuteMinutes || userID <= 0 {
+		return false
+	}
+	var until int64
+	if rule.Minutes > 0 {
+		until = joined + int64(rule.Minutes)*60
+	}
+	s.revivalMu.Lock()
+	defer s.revivalMu.Unlock()
+	v, ok := s.store.RestoringVerification(chatID, userID)
+	if !ok {
+		return false
+	}
+	if rule.Minutes > 0 && until-time.Now().Unix() < 40 {
+		s.modlog(chatID, userID, "new_member", "skipped_expiry", "入群消息延迟，剩余时长过短或已到期")
+		return true
+	}
+	if rule.Minutes > 0 && v.PriorRestricted && (v.PriorUntil == 0 || v.PriorUntil > until) {
+		s.modlog(chatID, userID, "new_member", "kept_restricted", "保留原有的长期个人限制")
+		return true
+	}
+	if v.PriorRestricted && v.PriorPerms == model.ClosedPermissions() && v.PriorUntil == until {
+		return true
+	}
+	if err := s.store.MergeNewMemberMuteIntoRestore(v.ID, chatID, userID, until); err != nil {
+		s.modlog(chatID, userID, "new_member", "save_failed", "待恢复的新成员禁言保存失败："+err.Error())
+		return true
+	}
+	s.modlog(chatID, userID, "new_member", "restricted_pending_restore", "新成员禁言将在验证恢复后生效："+newMemberDuration(rule.Minutes))
+	return true
 }
 
 func (s *Service) sendWelcome(ctx context.Context, chat model.Chat, user tg.User, st model.Settings) {

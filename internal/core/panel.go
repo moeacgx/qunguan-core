@@ -399,7 +399,8 @@ func renderVerify(head, id string, st model.Settings, supergroup bool, back tg.I
 }
 
 func renderQuiz(head, id string, st model.Settings, supergroup bool) (string, *tg.InlineKeyboard) {
-	body := head + "\n\n<b>点击私聊时限：</b>" + durationText(st.VerifyTimeoutSec) + "\n成员需在此时间内点击私聊入口。进入私聊后会重新计时，完成验证至少有 5 分钟。"
+	entrySec := verifyEntryTimeoutSec(st)
+	body := head + "\n\n<b>入口点击时限：</b>" + durationText(entrySec) + "\n成员需在此时间内点击群内「去私聊验证」。\n<b>验证时长：</b>" + durationText(st.VerifyTimeoutSec) + "\n进入私聊后按此验证时长重新计时。"
 	if st.VerifyType == "qa" && (trim(st.QAQuestion) == "" || len(st.QAAnswers) == 0) {
 		body += "\n\n⚠️ 请先在小程序填写问题和答案。"
 	}
@@ -417,9 +418,15 @@ func renderQuiz(head, id string, st model.Settings, supergroup bool) (string, *t
 		seconds := minutes * 60
 		times = append(times, btn(mark(st.VerifyTimeoutSec == seconds, strconv.Itoa(minutes)+"分钟"), "to:"+id+":"+strconv.Itoa(seconds)))
 	}
+	entryTimes := row(rowLabel(id, "入口时限"))
+	for _, seconds := range []int{30, 60, 120} {
+		label := durationText(seconds)
+		entryTimes = append(entryTimes, btn(mark(entrySec == seconds, label), "te:"+id+":"+strconv.Itoa(seconds)))
+	}
 	return body, keyboard(
 		toggleRow(id, "答题验证", "verify", st.VerifyEnabled),
 		modes,
+		entryTimes,
 		times,
 		optionRow(id, "管理员放行", "approval-toggle", st.AdminApproval),
 		row(cleanupButton(id, "wrong", st), cleanupButton(id, "result", st)),

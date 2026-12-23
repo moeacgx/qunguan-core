@@ -18,12 +18,13 @@ type ChatDirectory struct {
 
 // 受限成员只读取本人当前的限制和可用操作。挑战编号仅发给有资格的本人。
 type revivalChoice struct {
-	ID        string   `json:"id,omitempty"`
-	Title     string   `json:"title"`
-	Kind      string   `json:"kind"`
-	Reason    string   `json:"reason,omitempty"`
-	Remaining int      `json:"remaining"`
-	Choices   []string `json:"choices,omitempty"`
+	ID           string   `json:"id,omitempty"`
+	Title        string   `json:"title"`
+	Kind         string   `json:"kind"`
+	Reason       string   `json:"reason,omitempty"`
+	VerifyReason string   `json:"verify_reason,omitempty"`
+	Remaining    int      `json:"remaining"`
+	Choices      []string `json:"choices,omitempty"`
 }
 
 func (s *Service) recoveryRecords(user int64) map[int64]model.Verification {
@@ -62,6 +63,29 @@ func (s *Service) restrictionFor(acc Access, v model.Verification) (revivalChoic
 	st := s.store.Settings(chat.ID)
 	challenge, pending := s.store.PendingVerify(chat.ID, member.User.ID)
 	_, night := s.store.NightLock(chat.ID)
+	// 仅在验证记录已确认来源并匹配当前限制时，才把这个原因展示给成员。
+	if !pending {
+		if v.Type != "" && (v.Status == "timeout" || v.Status == "failed") &&
+			v.RecoveryBot == acc.Bot.User.ID && recoverySource(v) && s.matchesRecovery(v, member) {
+			item.VerifyReason = verifyFailReason(v, v.Status)
+		} else if latest, ok := s.store.LatestVerifyPenalty(acc.Bot.User.ID, chat.ID, member.User.ID); ok {
+			matched := false
+			switch {
+			case member.Status == "kicked" && member.UntilDate == 0:
+				matched = latest.RecoveryBanAt > 0 && latest.FailPenalty != nil && latest.FailPenalty.Action == model.PenaltyBan
+			case member.Status == "restricted":
+				matched = stillOurLock(latest, member)
+				if !matched {
+					if lock, hasLock := s.store.MuteLock(chat.ID, member.User.ID); hasLock && lock.VerificationID == latest.ID && ownsMute(lock, member) {
+						matched = true
+					}
+				}
+			}
+			if matched {
+				item.VerifyReason = verifyFailReason(latest, latest.Status)
+			}
+		}
+	}
 	switch {
 	case pending && !challenge.RecoveryBlocked && stillOurLock(challenge, member):
 		item.Reason = "入群验证进行中，请在机器人私聊里继续验证。"
@@ -108,6 +132,13 @@ func (s *Service) showRevival(ctx context.Context, user int64) {
 		}
 		title := strings.Join(strings.Fields(group.Title), " ")
 		fmt.Fprintf(&text, "\n\n<b>%s</b> · %s\n", esc(clip(title, 38)), labels[group.Kind])
+		if group.VerifyReason != "" {
+			label := "限制原因"
+			if group.Kind == "ban" {
+				label = "封禁原因"
+			}
+			fmt.Fprintf(&text, "%s：%s\n", label, esc(group.VerifyReason))
+		}
 		if group.Reason != "" {
 			text.WriteString(esc(group.Reason))
 		} else {

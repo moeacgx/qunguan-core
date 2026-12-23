@@ -564,6 +564,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		WelcomeButtonLayout             *string                     `json:"welcome_button_layout"`
 		VerifyEnabled                   *bool                       `json:"verify_enabled"`
 		VerifyType                      *string                     `json:"verify_type"`
+		VerifyEntrySec                  *int                        `json:"verify_entry_sec"`
 		TurnstileSiteKey                json.RawMessage             `json:"turnstile_site_key"`
 		TurnstileSecret                 json.RawMessage             `json:"turnstile_secret"`
 		VerifyTimeoutSec                *int                        `json:"verify_timeout_sec"`
@@ -629,6 +630,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		WelcomeEnabled: body.WelcomeEnabled, WelcomeText: body.WelcomeText,
 		WelcomeButtons: body.WelcomeButtons, WelcomeButtonLayout: body.WelcomeButtonLayout,
 		VerifyEnabled: body.VerifyEnabled, VerifyType: body.VerifyType,
+		VerifyEntrySec:   body.VerifyEntrySec,
 		VerifyTimeoutSec: body.VerifyTimeoutSec, VerifyFailAction: body.VerifyFailAction,
 		QAQuestion: body.QAQuestion, QAAnswers: body.QAAnswers,
 		KeywordEnabled: body.KeywordEnabled, Keywords: body.Keywords,

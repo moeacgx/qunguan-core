@@ -48,6 +48,7 @@ type SettingsPatch struct {
 	WelcomeButtonLayout             *string
 	VerifyEnabled                   *bool
 	VerifyType                      *string
+	VerifyEntrySec                  *int
 	VerifyTimeoutSec                *int
 	VerifyFailAction                *string
 	QAQuestion                      *string
@@ -92,7 +93,7 @@ func (p SettingsPatch) groupOnly() bool {
 		p.MemberStatisticsEnabled != nil || p.StatisticsEnabled != nil || p.ControlAccess != nil ||
 		p.ModerationRules != nil || p.WelcomeEnabled != nil || p.WelcomeText != nil || p.VerifyEnabled != nil ||
 		p.WelcomeButtons != nil || p.WelcomeButtonLayout != nil ||
-		p.VerifyType != nil || p.VerifyTimeoutSec != nil || p.VerifyFailAction != nil ||
+		p.VerifyType != nil || p.VerifyEntrySec != nil || p.VerifyTimeoutSec != nil || p.VerifyFailAction != nil ||
 		p.QAQuestion != nil || p.QAAnswers != nil || p.NicknameEnabled != nil ||
 		p.BioEnabled != nil || p.MessageCheckEnabled != nil || p.RequireAvatar != nil ||
 		p.RequireUsername != nil || p.Policy.touchesPolicy()
@@ -457,6 +458,12 @@ func applyPatch(st *model.Settings, p SettingsPatch) error {
 			return bad("验证超时需在 1 到 900 秒")
 		}
 		st.VerifyTimeoutSec = *p.VerifyTimeoutSec
+	}
+	if p.VerifyEntrySec != nil {
+		if *p.VerifyEntrySec < 1 || *p.VerifyEntrySec > 900 {
+			return bad("入口点击时限需在 1 到 900 秒")
+		}
+		st.VerifyEntrySec = *p.VerifyEntrySec
 	}
 	if p.VerifyFailAction != nil {
 		if *p.VerifyFailAction != "kick" && *p.VerifyFailAction != "restrict" {
