@@ -126,6 +126,8 @@ type Message struct {
 	Location       *struct{}       `json:"location,omitempty"`
 	MessageID      int             `json:"message_id"`
 	From           *User           `json:"from"`
+	ViaBot         *User           `json:"via_bot,omitempty"`
+	ReplyMarkup    *InlineKeyboard `json:"reply_markup,omitempty"`
 	Chat           Chat            `json:"chat"`
 	Date           int64           `json:"date"`
 	EditDate       int64           `json:"edit_date,omitempty"`

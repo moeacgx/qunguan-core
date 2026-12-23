@@ -152,7 +152,7 @@ func (s *Service) onGroupMessage(ctx context.Context, m *tg.Message) {
 	if text == "" {
 		text = trim(m.Caption)
 	}
-	if text == "" && !m.HasMedia() && m.RichMessage == nil {
+	if text == "" && !m.HasMedia() && m.RichMessage == nil && m.ViaBot == nil && !hasInlineButtons(m) {
 		return
 	}
 	rateLimitEnabled := st.MessageCheckEnabled && st.RateLimit.Enabled
@@ -195,7 +195,7 @@ func (s *Service) onGroupMessage(ctx context.Context, m *tg.Message) {
 		if st.AntiSpam.Filters["command"] && !slices.Contains(st.AntiSpam.Allow, m.From.ID) && len(m.Entities) > 0 && m.Entities[0].Type == "bot_command" && m.Entities[0].Offset == 0 {
 			managedCommand = true
 		}
-		if len(st.AntiSpam.Filters) == 0 && !rateLimitEnabled && !st.AntiRepeat.Enabled &&
+		if !hasEnabledSpamFilter(st.AntiSpam.Filters) && !rateLimitEnabled && !st.AntiRepeat.Enabled &&
 			!st.MessageCheckEnabled && !st.AdEnabled && !(st.KeywordEnabled && len(st.Keywords) > 0) && len(st.ModerationRules) == 0 {
 			return
 		}

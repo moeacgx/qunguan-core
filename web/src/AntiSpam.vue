@@ -2,7 +2,7 @@
 defineProps({ draft: { type: Object, required: true }, disabled: Boolean });
 const options = {
   sender: "屏蔽频道马甲", channel: "屏蔽频道转发", user: "屏蔽用户转发",
-  external: "屏蔽外部引用", editmedia: "屏蔽编辑后的媒体", edited: "屏蔽编辑消息", rich: "屏蔽富文本",
+  external: "屏蔽外部引用", inline_bot: "屏蔽外部 Bot 引流", editmedia: "屏蔽编辑后的媒体", edited: "屏蔽编辑消息", rich: "屏蔽富文本",
   link: "屏蔽链接", mention: "屏蔽 @用户", command: "清除命令消息", emoji: "屏蔽自定义贴纸和表情",
   long: "屏蔽超长消息", name: "屏蔽超长昵称",
 };

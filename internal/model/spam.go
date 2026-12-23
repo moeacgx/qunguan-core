@@ -2,7 +2,9 @@ package model
 
 import "time"
 
-// 各项只在所属群内生效，未配置的群默认关闭全部检测。
+const SpamFilterInlineBot = "inline_bot"
+
+// 各项只在所属群内生效，默认开启外部 Bot 引流拦截，其余项默认关闭。
 type AntiSpam struct {
 	Filters      map[string]bool `json:"filters"`
 	Allow        []int64         `json:"allow"`
@@ -16,7 +18,7 @@ type AntiSpam struct {
 }
 
 func DefaultAntiSpam() AntiSpam {
-	return AntiSpam{Filters: map[string]bool{}, Allow: []int64{}, MessageLimit: 1000, NameLimit: 40, Action: "warn", Warnings: 3, Escalation: "mute", Minutes: 60, DeleteSec: 600}
+	return AntiSpam{Filters: map[string]bool{SpamFilterInlineBot: true}, Allow: []int64{}, MessageLimit: 1000, NameLimit: 40, Action: "warn", Warnings: 3, Escalation: "mute", Minutes: 60, DeleteSec: 600}
 }
 
 // 同一群的同一条消息只处理一次，避免编辑和重放重复累计警告。
