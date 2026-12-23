@@ -1056,7 +1056,8 @@ func TestIssue2PrivatePromptHandoff(t *testing.T) {
 			current, ok := st.PendingVerify(v2G1, v2User)
 			private := fake.last(v2User)
 			tasks := st.DueMessageDeletions(time.Now())
-			if !ok || !current.ExpiresAt.After(v.ExpiresAt) || time.Until(current.ExpiresAt) < 4*time.Minute || current.PrivateMessageID <= 0 || current.PrivateMessageID != private.id || len(tasks) != 1 || tasks[0].ChatID != v2G1 || tasks[0].MessageID != group.id {
+			remaining := time.Until(current.ExpiresAt)
+			if !ok || !current.ExpiresAt.After(v.ExpiresAt) || remaining < 50*time.Second || remaining > 65*time.Second || current.PrivateMessageID <= 0 || current.PrivateMessageID != private.id || len(tasks) != 1 || tasks[0].ChatID != v2G1 || tasks[0].MessageID != group.id {
 				t.Fatal("未保存私聊题目或错误清理群消息")
 			}
 			answerDeadline := current.ExpiresAt

@@ -208,8 +208,10 @@ type BotCommand struct {
 	Description string `json:"description"`
 }
 
-type PrivateCommandAPI interface {
-	SetPrivateCommands(ctx context.Context, language string, commands []BotCommand) error
+// CommandMenuAPI 按作用域同步 Bot 命令菜单，避免旧的默认命令出现在群聊中。
+type CommandMenuAPI interface {
+	SetCommands(ctx context.Context, scope, language string, commands []BotCommand) error
+	DeleteCommands(ctx context.Context, scope, language string) error
 }
 
 type Update struct {
@@ -363,10 +365,17 @@ func (c *Client) GetMe(ctx context.Context) (User, error) {
 	return u, err
 }
 
-func (c *Client) SetPrivateCommands(ctx context.Context, language string, commands []BotCommand) error {
+func (c *Client) SetCommands(ctx context.Context, scope, language string, commands []BotCommand) error {
 	return c.call(ctx, "setMyCommands", map[string]any{
-		"scope":         map[string]string{"type": "all_private_chats"},
+		"scope":         map[string]string{"type": scope},
 		"language_code": language, "commands": commands,
+	}, nil)
+}
+
+func (c *Client) DeleteCommands(ctx context.Context, scope, language string) error {
+	return c.call(ctx, "deleteMyCommands", map[string]any{
+		"scope":         map[string]string{"type": scope},
+		"language_code": language,
 	}, nil)
 }
 

@@ -29,17 +29,17 @@ type chatState struct {
 }
 
 type sim struct {
-	token  string
-	secret string
-	bot    tg.User
-	mu     sync.Mutex
-	chats  map[int64]*chatState
-	bios   map[int64]string
-	ups    []tg.Update
-	nextUp int64
+	token   string
+	secret  string
+	bot     tg.User
+	mu      sync.Mutex
+	chats   map[int64]*chatState
+	bios    map[int64]string
+	ups     []tg.Update
+	nextUp  int64
 	nextMsg int
-	calls  []call
-	notify chan struct{}
+	calls   []call
+	notify  chan struct{}
 }
 
 func main() {
@@ -47,12 +47,12 @@ func main() {
 	token := env("SIM_BOT_TOKEN", "900000001:LOCAL_SIMULATOR_TOKEN")
 	s := &sim{
 		token: token, secret: env("SIM_SIGN_SECRET", "local-sign-secret"),
-		bot:    tg.User{ID: 900000001, IsBot: true, FirstName: "群管", Username: "qunguan_sim_bot"},
-		chats:  map[int64]*chatState{},
-		bios:   map[int64]string{},
-		nextUp: 1,
+		bot:     tg.User{ID: 900000001, IsBot: true, FirstName: "群管", Username: "qunguan_sim_bot"},
+		chats:   map[int64]*chatState{},
+		bios:    map[int64]string{},
+		nextUp:  1,
 		nextMsg: 1,
-		notify: make(chan struct{}, 1),
+		notify:  make(chan struct{}, 1),
 	}
 	log.Printf("bot api simulator on %s (not Telegram)", addr)
 	if err := http.ListenAndServe(addr, s); err != nil {
@@ -128,7 +128,7 @@ func (s *sim) botAPI(w http.ResponseWriter, r *http.Request) {
 		s.sendMessage(w, payload, "text")
 	case "editMessageText":
 		writeOK(w, tg.Message{MessageID: intNum(payload["message_id"]), Chat: tg.Chat{ID: int64Num(payload["chat_id"])}, Text: str(payload["text"])})
-	case "answerCallbackQuery", "setMyCommands":
+	case "answerCallbackQuery", "setMyCommands", "deleteMyCommands":
 		writeOK(w, true)
 	case "restrictChatMember":
 		s.restrict(payload)

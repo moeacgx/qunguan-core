@@ -82,7 +82,7 @@ func cloneValue(st model.Settings, key string) string {
 		}
 		return "尚未设置"
 	case "duration":
-		return durationText(st.VerifyTimeoutSec)
+		return "入口 " + durationText(verifyEntryTimeoutSec(st)) + " · 验证 " + durationText(st.VerifyTimeoutSec)
 	case "games":
 		var names []string
 		for _, kind := range revivalPool(st) {
@@ -252,6 +252,8 @@ func clonePatch(src, dst model.Settings, key string, replace bool) (SettingsPatc
 		p.VerifyType = &src.VerifyType
 	case "duration":
 		p.VerifyTimeoutSec = &src.VerifyTimeoutSec
+		entry := verifyEntryTimeoutSec(src)
+		p.VerifyEntrySec = &entry
 	case "games":
 		pool := slices.Clone(revivalPool(src))
 		if !slices.Equal(pool, revivalPool(dst)) || cloneGameMode(src) != cloneGameMode(dst) {

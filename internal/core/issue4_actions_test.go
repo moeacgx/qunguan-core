@@ -389,8 +389,8 @@ func TestIssue4GroupCommandsAndFailures(t *testing.T) {
 
 	fake.reset()
 	svc.HandleUpdate(ctx, groupCmd(actG1, actOther, "/kick "+itoaAct(actTarget), nil))
-	if !hasMsg(fake, actG1, "管理权限") || hasMsg(fake, actG1, "已踢出") {
-		t.Fatalf("member command = %+v", fake.messages)
+	if hasMsg(fake, actG1, "管理权限") || hasMsg(fake, actG1, "已踢出") {
+		t.Fatalf("ordinary member command should fall through without admin reply: %+v", fake.messages)
 	}
 	if len(fake.bans) != 0 {
 		t.Fatal("member command kicked")
@@ -440,7 +440,7 @@ func newActionSvc(t *testing.T) (*Service, *store.Store, *actTG) {
 		t.Fatal(err)
 	}
 	fake := newActTG()
-	svc := newWithBot(st, fake, jev.Disabled{}, tg.User{ID: actBot, IsBot: true, FirstName: "群管"}, Options{OwnerID: 7000000001})
+	svc := newWithBot(st, fake, jev.Disabled{}, tg.User{ID: actBot, IsBot: true, FirstName: "群管", Username: "qunguanbot"}, Options{OwnerID: 7000000001})
 	return svc, st, fake
 }
 
@@ -558,7 +558,7 @@ func (f *actTG) put(chat int64, m tg.ChatMember) {
 }
 
 func (f *actTG) GetMe(context.Context) (tg.User, error) {
-	return tg.User{ID: actBot, IsBot: true, FirstName: "群管"}, nil
+	return tg.User{ID: actBot, IsBot: true, FirstName: "群管", Username: "qunguanbot"}, nil
 }
 
 func (f *actTG) GetChat(_ context.Context, chatID int64) (tg.Chat, error) {

@@ -167,6 +167,7 @@ const form = reactive({
   verify_enabled: false,
   verify_result_disabled: false,
   verify_type: "math",
+  verify_entry_sec: 60,
   verify_timeout_sec: 60,
   verify_fail_action: "kick",
   qa_question: "",
@@ -330,6 +331,7 @@ function fillForm(s) {
   form.verify_enabled = !!s.verify_enabled;
   form.verify_result_disabled = !!s.verify_result_disabled;
   form.verify_type = s.verify_type || "math";
+  form.verify_entry_sec = s.verify_entry_sec || 60;
   form.verify_timeout_sec = s.verify_timeout_sec || 60;
   form.verify_fail_action = s.verify_fail_action || "kick";
   form.qa_question = s.qa_question || "";
@@ -450,9 +452,14 @@ function settingsBody(page) {
       toggles("admin_approval", "revival_enabled", "verify_enabled", "verify_result_disabled", "nickname_enabled", "bio_enabled", "nickname_direct_only", "bio_direct_only");
       Object.assign(body, joinPatch(joinScreening, chatJoinBaseline.value));
       const validTimeout = Number.isInteger(form.verify_timeout_sec) && form.verify_timeout_sec >= 1 && form.verify_timeout_sec <= 900;
+      const validEntry = Number.isInteger(form.verify_entry_sec) && form.verify_entry_sec >= 1 && form.verify_entry_sec <= 900;
       if (form.verify_enabled && !validTimeout) {
         verifyPane.value = "method";
         throw new Error("验证时限需为 1 到 900 秒。");
+      }
+      if (form.verify_enabled && !validEntry) {
+        verifyPane.value = "method";
+        throw new Error("入口点击时限需为 1 到 900 秒。");
       }
       if (form.verify_enabled && (form.revival_enabled || form.verify_type === "arcade") && (form.revival_mode !== (original.revival_mode || "random") ||
           JSON.stringify(form.revival_games) !== JSON.stringify(original.revival_games || Object.keys(games)))) {
@@ -469,6 +476,7 @@ function settingsBody(page) {
         throw new Error(turnstileProblem.value);
       }
       if (form.verify_type !== original.verify_type) body.verify_type = form.verify_type;
+      if (validEntry && form.verify_entry_sec !== (original.verify_entry_sec || 60)) body.verify_entry_sec = form.verify_entry_sec;
       if (validTimeout && form.verify_timeout_sec !== original.verify_timeout_sec) body.verify_timeout_sec = form.verify_timeout_sec;
       if (form.verify_type === "qa") {
         body.qa_question = form.qa_question;
@@ -761,6 +769,12 @@ function goList() {
                   <button v-for="[mode, label] in availableMethods" :key="mode" type="button" :disabled="readOnly" :aria-pressed="form.verify_type === mode" @click="form.verify_type = mode">{{ label }}</button>
                 </div>
                 <p v-if="form.verify_type === 'turnstile' && turnstileProblem" class="hint" role="status">{{ turnstileProblem }}</p>
+                <label>入口点击时限（秒）
+                  <input type="number" min="1" max="900" required v-model.number="form.verify_entry_sec" :disabled="readOnly" />
+                </label>
+                <div class="choices" role="group" aria-label="常用入口时限">
+                  <button v-for="n in [30, 60, 120]" :key="n" type="button" :disabled="readOnly" :aria-pressed="form.verify_entry_sec === n" @click="form.verify_entry_sec = n">{{ n < 60 ? n + ' 秒' : (n / 60) + ' 分钟' }}</button>
+                </div>
                 <label>验证时长（秒）
                   <input type="number" min="1" max="900" required v-model.number="form.verify_timeout_sec" :disabled="readOnly" />
                 </label>

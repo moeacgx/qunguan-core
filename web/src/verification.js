@@ -15,7 +15,7 @@ export function duration(seconds) {
 export function verificationSummary(form) {
   if (!form.verify_enabled) return "关闭";
   const method = verificationMethods[form.verify_type] || "答题";
-  return method + " · " + duration(form.verify_timeout_sec);
+  return method + " · 入口 " + duration(form.verify_entry_sec || 60) + " / 验证 " + duration(form.verify_timeout_sec);
 }
 
 export const reminderLabels = {

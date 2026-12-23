@@ -46,10 +46,12 @@ func (s *Service) startVerify(ctx context.Context, chat model.Chat, user tg.User
 		manual("人机验证仅支持超级群，请更换验证方式。")
 		return
 	}
-	if st.VerifyTimeoutSec < 1 {
-		st.VerifyTimeoutSec = 60
+	privateSec := st.VerifyTimeoutSec
+	if privateSec < 1 {
+		privateSec = 60
 	}
-	deadline := joined.Add(time.Duration(st.VerifyTimeoutSec) * time.Second)
+	entrySec := verifyEntryTimeoutSec(st)
+	deadline := joined.Add(time.Duration(entrySec) * time.Second)
 	if !time.Now().Before(deadline) {
 		manual("入群事件延迟，验证期限已过，请管理员核对。")
 		return
@@ -101,7 +103,7 @@ func (s *Service) startVerify(ctx context.Context, chat model.Chat, user tg.User
 		ID: id, ChatID: chat.ID, UserID: user.ID, Type: st.VerifyType,
 		Answer: ch.answer, Prompt: ch.prompt, MaxAttempts: 3,
 		VerifyOptions: ch.options, PrivateOnly: true, VerifyBot: identity.ID,
-		TimeoutSec: st.VerifyTimeoutSec, Status: "pending", FailAction: fail,
+		TimeoutSec: privateSec, Status: "pending", FailAction: fail,
 		PriorPerms: snap.perms, PriorUntil: snap.until, PriorKnown: snap.known,
 		PriorRestricted: snap.restricted, AppliedUntil: until, AppliedPermanent: true,
 	}
@@ -275,10 +277,20 @@ func isVerifyText(kind string) bool {
 	return kind == "image" || kind == "qa" || kind == "math"
 }
 
-const minPrivateVerifySeconds = 5 * 60
+const defaultVerifyEntrySec = 60
+
+func verifyEntryTimeoutSec(st model.Settings) int {
+	if st.VerifyEntrySec > 0 {
+		return st.VerifyEntrySec
+	}
+	return defaultVerifyEntrySec
+}
 
 func privateVerifyTimeoutSec(v model.Verification) int {
-	return max(v.TimeoutSec, minPrivateVerifySeconds)
+	if v.TimeoutSec > 0 {
+		return v.TimeoutSec
+	}
+	return 60
 }
 
 func (s *Service) handleVerifyText(ctx context.Context, m *tg.Message, text string) bool {
@@ -398,6 +410,7 @@ const verifyRestoreWaiting = "passed_waiting_restore"
 
 var errRestorePending = bad("暂未能解除验证限制，机器人会继续自动重试。")
 var errVerifyLockChanged = denied("成员限制已变化，请管理员人工核对。")
+var errVerifyFailedNotified = bad("答题次数已用完，验证未通过。")
 
 func (s *Service) passVerify(ctx context.Context, v model.Verification) error {
 	s.revivalMu.Lock()
@@ -496,7 +509,9 @@ func (s *Service) wrongVerify(ctx context.Context, v model.Verification) error {
 		return bad("验证已结束或暂时无法保存答案")
 	}
 	if failed {
-		s.applyVerifyFailLocked(ctx, next, "failed")
+		if s.applyVerifyFailLocked(ctx, next, "failed") {
+			return errVerifyFailedNotified
+		}
 		return bad("答题次数已用完，验证未通过。")
 	}
 	text := fmt.Sprintf("答案不对，还可以再试 %d 次。", next.MaxAttempts-next.Attempts)
@@ -518,18 +533,17 @@ func (s *Service) cancelVerifyOnDeparture(chatID, userID int64) {
 }
 
 // 调用方持有处罚锁，并已在认领失败记录之前核对机器人权限和原验证锁。
-func (s *Service) applyVerifyFailLocked(ctx context.Context, v model.Verification, status string) {
+func (s *Service) applyVerifyFailLocked(ctx context.Context, v model.Verification, status string) (notified bool) {
 	s.clearVerificationPrompt(v)
 	if current, ok := s.store.Verify(v.ID); !ok || current.RecoveryBlocked || current.VerifyBot != 0 && current.VerifyBot != s.botIdentity().ID {
 		if ok {
 			s.modlog(v.ChatID, v.UserID, "verify", "superseded", "已有独立处理记录，交由管理员核对")
 		}
-		return
+		return false
 	}
 	if v.FailPenalty == nil && v.FailAction != "kick" {
 		s.modlog(v.ChatID, v.UserID, "verify", "kept_restricted", status)
-		s.offerRecovery(ctx, v, "restrict", v.AppliedUntil, "验证未通过，发言仍受限。")
-		return
+		return s.offerRecovery(ctx, v, "restrict", v.AppliedUntil, "验证未通过，发言仍受限。")
 	}
 	p := model.Penalty{Action: model.PenaltyKick}
 	if v.FailPenalty != nil {
@@ -539,28 +553,28 @@ func (s *Service) applyVerifyFailLocked(ctx context.Context, v model.Verificatio
 	case model.PenaltyKick:
 		if err := s.tg.BanChatMember(ctx, v.ChatID, v.UserID); err != nil {
 			s.modlog(v.ChatID, v.UserID, "verify", "skipped_api", status+" 时踢出失败，没有改用其他处罚："+err.Error())
-			return
+			return false
 		}
 		if err := s.tg.UnbanChatMember(ctx, v.ChatID, v.UserID); err != nil {
 			s.modlog(v.ChatID, v.UserID, "verify", "punished_kick", status+" 已封禁但解除封禁失败，对方暂时不能重新加入")
-			s.notice(ctx, v.ChatID, "result", "验证未通过，已移出群，但解除封禁失败，暂时不能重新加入。请管理员手动解除。")
-			return
+			return s.sendVerifyResultPrivate(ctx, v, "验证未通过，已移出群，但解除封禁失败，暂时不能重新加入。请联系群管理员处理。", false)
 		}
 		s.modlog(v.ChatID, v.UserID, "verify", "punished_kick", status)
-		s.notice(ctx, v.ChatID, "result", "验证未通过，已移出群。可以再次加入。")
+		return s.sendVerifyResultPrivate(ctx, v, "验证未通过，已移出群。可以再次加入。", false)
 	case model.PenaltyBan:
 		if err := s.tg.BanChatMember(ctx, v.ChatID, v.UserID); err != nil {
 			s.modlog(v.ChatID, v.UserID, "verify", "skipped_api", status+" 时封禁失败，没有改用其他处罚："+err.Error())
-			return
+			return false
 		}
-		s.modlog(v.ChatID, v.UserID, "verify", "punished_ban", status)
-		s.offerRecovery(ctx, v, "ban", 0, "验证未通过，已移出群并封禁。")
+		// 入群验证封禁不另发群通知；记录保留可读原因，管理员可在记录中查看。
+		s.modlog(v.ChatID, v.UserID, "verify", "punished_ban", verifyFailReason(v, status))
+		return s.offerRecovery(ctx, v, "ban", 0, "验证未通过，已移出群并封禁。")
 	case model.PenaltyMute:
 		minutes := p.MuteMinutes
 		until := mutePenaltyUntil(minutes)
 		if err := s.muteAfterVerify(ctx, v, until); err != nil {
 			s.modlog(v.ChatID, v.UserID, "verify", "skipped_api", status+" 时改为禁言失败，保持验证限制："+err.Error())
-			return
+			return false
 		}
 		duration := "永久"
 		if minutes > 0 {
@@ -572,12 +586,13 @@ func (s *Service) applyVerifyFailLocked(ctx context.Context, v model.Verificatio
 		}
 		s.modlog(v.ChatID, v.UserID, "verify", "punished_mute", fmt.Sprintf("%s %s", status, duration))
 		if lock, ok := s.store.MuteLock(v.ChatID, v.UserID); ok && lock.VerificationID == v.ID && !lock.NewMember && (lock.AppliedUntil > 0 || lock.Permanent) {
-			s.offerRecovery(ctx, v, "mute", lock.AppliedUntil, notice)
+			return s.offerRecovery(ctx, v, "mute", lock.AppliedUntil, notice)
 		} else {
-			s.notice(ctx, v.ChatID, "result", "验证未通过，原有限制继续生效。")
+			return s.sendVerifyResultPrivate(ctx, v, "验证未通过，原有限制继续生效。", false)
 		}
 	default:
 		s.modlog(v.ChatID, v.UserID, "verify", "skipped_unavailable", status+" 时处罚动作无法识别，保持验证限制")
+		return false
 	}
 }
 
@@ -694,6 +709,18 @@ func (s *Service) restoreVerifyPerms(ctx context.Context, v model.Verification) 
 		group = model.ClosedPermissions()
 	}
 	if member.Status == "member" {
+		if v.NewMemberMuted && v.PriorRestricted {
+			remaining := v.PriorUntil - time.Now().Unix()
+			if v.PriorUntil > 0 && remaining < 40 {
+				_ = s.store.SetMuteLock(v.ChatID, v.UserID, model.MuteLock{})
+				return group.CanSendMessages, nil
+			}
+			perms := andPerms(group, v.PriorPerms)
+			if err := s.tg.RestrictChatMember(ctx, v.ChatID, v.UserID, perms, v.PriorUntil); err != nil {
+				return false, verifyPermissionError("应用待恢复的新成员禁言失败", err)
+			}
+			return perms.CanSendMessages, nil
+		}
 		return group.CanSendMessages, nil
 	}
 	if member.Status != "restricted" || !restrictedMemberPresent(member) {

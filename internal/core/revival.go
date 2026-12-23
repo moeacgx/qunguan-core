@@ -42,8 +42,10 @@ func revivalButton(address string) tg.InlineButton {
 }
 
 // 仅在验证处罚已实际执行时发放资格，历史记录、叠加禁言、踢出和其他处罚均不补发。
-func (s *Service) offerRecovery(ctx context.Context, v model.Verification, kind string, until int64, notice string) {
-	defer func() { s.notice(ctx, v.ChatID, "result", notice) }()
+func (s *Service) offerRecovery(ctx context.Context, v model.Verification, kind string, until int64, notice string) (sent bool) {
+	qualified := false
+	// 验证失败结果和复活入口只发私聊；失败成员已被移出群，群内通知无意义且会打扰其他成员。
+	defer func() { sent = s.sendVerifyResultPrivate(ctx, v, notice, qualified) }()
 	if !s.store.Settings(v.ChatID).RevivalEnabled || !v.PriorKnown || v.PriorRestricted || v.NewMemberMuted {
 		return
 	}
@@ -81,13 +83,57 @@ func (s *Service) offerRecovery(ctx context.Context, v model.Verification, kind 
 		s.modlog(v.ChatID, v.UserID, "revive", "save_failed", "复活资格保存失败")
 		return
 	}
-	if name := s.botUsername(); name != "" {
-		notice += "\n<a href=\"https://t.me/" + name + "?start=revive\">🎮 查看受限群聊与复活资格</a>"
+	qualified = true
+	return
+}
+
+func (s *Service) sendVerifyResultPrivate(ctx context.Context, v model.Verification, notice string, recovery bool) bool {
+	if v.UserID <= 0 {
+		return false
 	}
-	if v.PrivateMessageID > 0 {
-		chat, _ := s.store.Chat(v.ChatID)
-		text := "👥 <b>" + esc(chat.Title) + "</b>\n入群验证未通过。私聊发送 /revive 查看受限群聊。\n🎮 限制生效后 24 小时内最多挑战 3 次，限制到期后资格结束。"
-		_, _ = s.tg.SendMessage(ctx, v.UserID, text, keyboard(row(revivalButton(s.revivalURL()))))
+	title := ""
+	if chat, ok := s.store.Chat(v.ChatID); ok && trim(chat.Title) != "" {
+		title = "「" + esc(chat.Title) + "」"
+	}
+	text := "👥 " + title + esc(strings.TrimSpace(notice))
+	if v.Type != "" && (v.Status == "timeout" || v.Status == "failed") {
+		text += "\n验证原因：" + esc(verifyFailReason(v, v.Status))
+	}
+	var kb *tg.InlineKeyboard
+	if recovery {
+		if address := s.revivalURL(); address != "" {
+			text += "\n私聊发送 /revive 查看受限群聊。\n🎮 限制生效后 24 小时内最多挑战 3 次，限制到期后资格结束。"
+			kb = keyboard(row(revivalButton(address)))
+		}
+	}
+	if _, err := s.tg.SendMessage(ctx, v.UserID, text, kb); err != nil {
+		s.modlog(v.ChatID, v.UserID, "verify", "notify_failed", "私聊发送验证结果失败")
+		if v.ID != "" {
+			if storeErr := s.store.SetPrivateNotice(v.ID, text); storeErr != nil {
+				s.modlog(v.ChatID, v.UserID, "verify", "notify_save_failed", "私聊补发通知保存失败")
+			}
+		}
+		return false
+	}
+	return true
+}
+
+func (s *Service) flushPrivateVerifyNotices(ctx context.Context, userID int64) {
+	sent := 0
+	for _, v := range s.store.PrivateNotices(userID) {
+		if sent >= 5 {
+			return
+		}
+		if v.PrivateNotice == "" {
+			continue
+		}
+		if _, err := s.tg.SendMessage(ctx, userID, v.PrivateNotice, nil); err != nil {
+			return
+		}
+		if err := s.store.ClearPrivateNotice(v.ID); err != nil {
+			return
+		}
+		sent++
 	}
 }
 
@@ -131,13 +177,24 @@ func (s *Service) confirmVerificationBan(ev *tg.ChatMemberUpdated) {
 	}
 	s.revivalMu.Lock()
 	defer s.revivalMu.Unlock()
-	v := s.recoveryRecords(user)[ev.Chat.ID]
-	if v.RecoveryKind != "ban" || v.RecoveryBanAt != 0 || v.VerifyBot != ev.From.ID || !stillOurLock(v, ev.OldChatMember) {
-		return
+	v, ok := s.recoveryRecords(user)[ev.Chat.ID]
+	if ok {
+		if v.RecoveryKind != "ban" || v.RecoveryBanAt != 0 || v.VerifyBot != ev.From.ID || !stillOurLock(v, ev.OldChatMember) {
+			return
+		}
+	} else {
+		v, ok = s.store.LatestVerifyPenalty(ev.From.ID, ev.Chat.ID, user)
+		if !ok || v.RecoveryBanAt != 0 || v.VerifyBot != ev.From.ID ||
+			v.FailPenalty == nil || v.FailPenalty.Action != model.PenaltyBan || !stillOurLock(v, ev.OldChatMember) {
+			return
+		}
 	}
 	if err := s.store.ChangeCurrentVerification(v, func(current *model.Verification) error {
+		if current.RecoveryBanAt != 0 {
+			return store.ErrVerificationChanged
+		}
 		current.RecoveryBanAt = ev.Date
-		if !recoverySource(*current) {
+		if current.RecoveryKind != "" && !recoverySource(*current) {
 			return store.ErrVerificationChanged
 		}
 		return nil
@@ -509,9 +566,30 @@ func (s *Service) Revival(ctx context.Context, in RevivalInput) (any, error) {
 			return nil, bad("解限结果待核实，请联系管理员。")
 		}
 		s.modlog(v.ChatID, uid, "revive", "recovered", fmt.Sprintf("验证 %s · %s", v.ID, v.RecoveryKind))
-		s.notice(ctx, v.ChatID, "revival", "🎮 "+mention(s.verificationUser(uid))+" 已通过复活挑战。"+text)
+		s.sendRevivalResult(ctx, v, text)
 		return map[string]string{"result": text}, nil
 	default:
 		return nil, bad("无效的挑战操作")
 	}
+}
+
+// 解除验证封禁的成员已经不在群里，结果必须私聊发送；仍在群里的禁言按原逻辑群里提示。
+func (s *Service) sendRevivalResult(ctx context.Context, v model.Verification, text string) {
+	if v.RecoveryKind == "ban" {
+		message := "🎮 已通过复活挑战。" + text
+		if chat, ok := s.store.Chat(v.ChatID); ok && trim(chat.Title) != "" {
+			message += "\n群组：「" + esc(chat.Title) + "」"
+		}
+		if _, err := s.tg.SendMessage(ctx, v.UserID, message, nil); err != nil {
+			s.modlog(v.ChatID, v.UserID, "revive", "notify_failed", "私聊发送复活结果失败")
+			if storeErr := s.store.SetPrivateNotice(v.ID, message); storeErr != nil {
+				s.modlog(v.ChatID, v.UserID, "revive", "notify_save_failed", "复活结果补发通知保存失败")
+			}
+			return
+		}
+		_ = s.store.ClearPrivateNotice(v.ID)
+		return
+	}
+	_ = s.store.ClearPrivateNotice(v.ID)
+	s.notice(ctx, v.ChatID, "revival", "🎮 "+mention(s.verificationUser(v.UserID))+" 已通过复活挑战。"+text)
 }

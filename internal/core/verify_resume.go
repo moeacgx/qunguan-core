@@ -92,6 +92,19 @@ func (s *Service) processDueVerification(ctx context.Context, v model.Verificati
 		s.manualVerification(ctx, v, "原验证身份或限制来源已变化。")
 		return
 	}
+	// 管理员已把成员加入白名单：不再重新发题或按超时处罚，直接释放待验证限制。
+	if v.Status == "pending" && (v.VerifyBot == 0 || v.VerifyBot == s.botIdentity().ID) && isWhitelisted(s.store.Settings(v.ChatID).Whitelist, v.UserID) {
+		if !s.revivalMu.TryLock() {
+			return
+		}
+		if ctx.Err() == nil {
+			if _, err := s.releaseVerificationForWhitelistLocked(ctx, v.ChatID, v.UserID); err != nil {
+				s.modlog(v.ChatID, v.UserID, "whitelist", "release_failed", err.Error())
+			}
+		}
+		s.revivalMu.Unlock()
+		return
+	}
 	if problem := s.verificationProblem(v); problem != "" {
 		s.pauseVerification(ctx, v, problem)
 		return
@@ -187,11 +200,14 @@ func (s *Service) resumeChallenge(ctx context.Context, v model.Verification, st 
 			v.TimeoutSec = 60
 		}
 	}
+	entrySec := verifyEntryTimeoutSec(st)
 	// 老版本群内题目没有私聊选项，保留原消息和回调绑定。
 	var msg tg.Message
 	if v.PrivateOnly {
 		var err error
-		msg, err = s.sendVerifyEntry(ctx, v, user, st)
+		entry := v
+		entry.TimeoutSec = entrySec
+		msg, err = s.sendVerifyEntry(ctx, entry, user, st)
 		if err != nil || msg.MessageID <= 0 {
 			return
 		}
@@ -204,7 +220,11 @@ func (s *Service) resumeChallenge(ctx context.Context, v model.Verification, st 
 	}
 	err := s.store.ChangeCurrentVerification(v, func(current *model.Verification) error {
 		current.RecheckAt = time.Time{}
-		current.ExpiresAt = time.Now().Add(time.Duration(v.TimeoutSec) * time.Second)
+		timeout := v.TimeoutSec
+		if v.PrivateOnly {
+			timeout = entrySec
+		}
+		current.ExpiresAt = time.Now().Add(time.Duration(timeout) * time.Second)
 		if v.PrivateOnly {
 			current.MessageID = msg.MessageID
 			current.PrivateMessageID = 0

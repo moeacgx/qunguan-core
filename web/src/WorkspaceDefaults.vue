@@ -81,6 +81,7 @@ function snapshot() {
     ...defaults,
     speech_checks: { ...defaults.speech_checks },
     rate_limit: { ...defaults.rate_limit },
+    verify_entry_sec: Number(defaults.verify_entry_sec || 60),
     verify_timeout_sec: Number(defaults.verify_timeout_sec),
     moderation_rules: copyRules(defaults.moderation_rules),
   };
@@ -106,6 +107,7 @@ function applyDefaults(data) {
     welcome_text: data.welcome_text,
     verify_enabled: data.verify_enabled,
     verify_type: data.verify_type,
+    verify_entry_sec: data.verify_entry_sec || 60,
     verify_timeout_sec: data.verify_timeout_sec,
     verify_fail_action: data.verify_fail_action,
     qa_question: data.qa_question,
@@ -340,7 +342,8 @@ onMounted(loadDefaults);
           <label class="ow-toggle"><span><strong>答题验证</strong><small>关闭后，新成员无需作答。</small></span><input type="checkbox" v-model="defaults.verify_enabled" /></label>
           <div class="ow-field-grid ow-verify-grid">
             <label class="ow-field"><span>验证方式</span><select v-model="defaults.verify_type" :disabled="!defaults.verify_enabled"><option v-for="[value, label] in verificationTypes" :key="value" :value="value">{{ label }}</option></select></label>
-            <label class="ow-field"><span>超时（秒）</span><input v-model.number="defaults.verify_timeout_sec" :disabled="!defaults.verify_enabled" type="number" min="1" max="900" required /></label>
+            <label class="ow-field"><span>入口点击时限（秒）</span><input v-model.number="defaults.verify_entry_sec" :disabled="!defaults.verify_enabled" type="number" min="1" max="900" required /></label>
+            <label class="ow-field"><span>验证时长（秒）</span><input v-model.number="defaults.verify_timeout_sec" :disabled="!defaults.verify_enabled" type="number" min="1" max="900" required /></label>
           </div>
           <div v-if="defaults.verify_type === 'qa'" class="ow-field-group">
             <label class="ow-field"><span>自定义问题</span><input type="text" v-model="defaults.qa_question" maxlength="200" required /></label>

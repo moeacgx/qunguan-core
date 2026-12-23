@@ -225,6 +225,10 @@ func (s *Service) notice(ctx context.Context, id int64, key, text string) {
 }
 
 func (s *Service) ruleNotice(ctx context.Context, id, user int64, action string) {
+	// 封禁会另发带原因和白名单指令的通知，避免一条处罚出现两条群消息。
+	if action == "ban" {
+		return
+	}
 	label := map[string]string{"delete": "已删除违规消息", "ban": "已封禁", "mute": "已禁言", "kick": "已移出"}[action]
 	if label == "" || user <= 0 {
 		return

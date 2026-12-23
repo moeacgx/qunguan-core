@@ -231,6 +231,7 @@ func (s *Service) GetGlobalDefaults() *model.GlobalDefaults {
 		return &model.GlobalDefaults{
 			RateLimit:        model.DefaultRateLimit(),
 			VerifyType:       "math",
+			VerifyEntrySec:   60,
 			VerifyTimeoutSec: 60,
 			VerifyFailAction: "kick",
 			WelcomeText:      model.DefaultWelcomeText,
@@ -239,6 +240,9 @@ func (s *Service) GetGlobalDefaults() *model.GlobalDefaults {
 			ModerationRules:  []model.ModerationRule{},
 			Penalties:        map[string]model.Penalty{},
 		}
+	}
+	if gd.VerifyEntrySec <= 0 {
+		gd.VerifyEntrySec = 60
 	}
 	return gd
 }
@@ -284,6 +288,12 @@ func (s *Service) putGlobalDefaults(defaults model.GlobalDefaults, expected *[]m
 	}
 	if defaults.VerifyTimeoutSec < 1 || defaults.VerifyTimeoutSec > 900 {
 		return bad("验证超时需在 1 到 900 秒")
+	}
+	if defaults.VerifyEntrySec == 0 {
+		defaults.VerifyEntrySec = 60
+	}
+	if defaults.VerifyEntrySec < 1 || defaults.VerifyEntrySec > 900 {
+		return bad("入口点击时限需在 1 到 900 秒")
 	}
 
 	// Validate QA if type is qa

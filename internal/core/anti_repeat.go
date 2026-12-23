@@ -48,9 +48,6 @@ func (s *Service) checkRepeat(ctx context.Context, m *tg.Message, st model.Setti
 	if validateAntiRepeat(cfg) != nil {
 		return false
 	}
-	if name, _, ok := parseCommand(m.Text); ok && validRuleChoice(name, "start", "panel", "kick", "ban", "mute", "unmute") {
-		return false
-	}
 	chat, ok := s.store.Chat(m.Chat.ID)
 	if !ok || !chat.IsGroup() || chat.Removed {
 		return false
@@ -106,6 +103,14 @@ func (s *Service) enforceRepeat(ctx context.Context, chat model.Chat, m *tg.Mess
 	detail := "反垃圾：" + scope + "重复发布，间隔 " + rateWindowText(int64(d.Rule.IntervalMinutes)*60)
 	deleted, extra := s.deleteAndPenalize(ctx, chat, m, bot, verdict{action: d.Rule.Action, minutes: d.Rule.MuteMinutes}, detail)
 	if !d.Notify {
+		return
+	}
+	if d.Rule.Action == "ban" && extra.action == "ban" {
+		note := "已删除本条消息"
+		if !deleted {
+			note = "本条消息删除失败"
+		}
+		s.notifyBanWith(ctx, chat.ID, user, publicBanReason(detail), 30, note)
 		return
 	}
 	result := "已删除本条消息"
