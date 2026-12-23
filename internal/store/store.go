@@ -379,6 +379,9 @@ func cloneSettings(in model.Settings) model.Settings {
 	if in.AntiSpam.Filters == nil {
 		in.AntiSpam.Filters = map[string]bool{}
 	}
+	if _, ok := in.AntiSpam.Filters[model.SpamFilterInlineBot]; !ok {
+		in.AntiSpam.Filters[model.SpamFilterInlineBot] = true
+	}
 	in.AntiSpam.Allow = append([]int64{}, in.AntiSpam.Allow...)
 	in.SpeechChecks.NicknameWords = append([]string(nil), in.SpeechChecks.NicknameWords...)
 	if in.NightMode.Mode == "" {

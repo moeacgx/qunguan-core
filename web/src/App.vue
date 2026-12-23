@@ -79,7 +79,7 @@ function repeatDraft(value) {
 }
 function spamDraft(value) {
   return {
-    filters: { ...value?.filters }, allowText: (value?.allow || []).join(" "),
+    filters: { inline_bot: true, ...value?.filters }, allowText: (value?.allow || []).join(" "),
     message_limit: value?.message_limit ?? 1000, name_limit: value?.name_limit ?? 40,
     action: value?.action || "warn", warnings: value?.warnings ?? 3,
     escalation: value?.escalation || "mute", minutes: value?.minutes ?? 60,
@@ -93,6 +93,7 @@ function spamPayload(draft) {
     return Number(id);
   });
   payload.filters = Object.fromEntries(Object.entries(draft.filters).filter(([, on]) => on));
+  payload.filters.inline_bot = Boolean(draft.filters.inline_bot);
   return payload;
 }
 function speechDraft(value) {
