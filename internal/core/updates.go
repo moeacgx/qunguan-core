@@ -217,6 +217,7 @@ func (s *Service) onGroupMessage(ctx context.Context, m *tg.Message) {
 		s.handleActivities(ctx, m)
 		return
 	}
+	s.trackMemberMessage(m)
 	if managedCommand {
 		s.cleanCommandWithMember(ctx, m, st, &member)
 		return
@@ -294,11 +295,12 @@ func (s *Service) onCommand(ctx context.Context, m *tg.Message, name, args strin
 	case "unmute":
 		s.cmdMute(ctx, m, args, true)
 	case "ban":
-		if m.ReplyToMessage == nil || m.ReplyToMessage.From == nil {
+		target, _ := commandTarget(m, args, false)
+		if target == 0 {
 			s.groupCommandNotice(ctx, m.Chat.ID, "请回复目标成员的消息使用 /ban。")
 			return
 		}
-		if err := s.Ban(ctx, m.From.ID, m.Chat.ID, m.ReplyToMessage.From.ID); err != nil {
+		if err := s.banWithMessage(ctx, m.From.ID, m.Chat.ID, target, replyMessageIDForTarget(m, target)); err != nil {
 			s.groupCommandNotice(ctx, m.Chat.ID, esc(err.Error()))
 			return
 		}
@@ -327,13 +329,13 @@ func (s *Service) groupCommandNotice(ctx context.Context, chatID int64, text str
 }
 
 func (s *Service) cmdMute(ctx context.Context, m *tg.Message, args string, unmute bool) {
-	target, minutes := commandTarget(m, args)
+	target, minutes := commandTarget(m, args, !unmute)
 	var err error
 	if unmute {
 		err = s.Unmute(ctx, m.From.ID, m.Chat.ID, target)
 	} else {
 		minutes = clampMuteMinutes(minutes)
-		err = s.Mute(ctx, m.From.ID, m.Chat.ID, target, minutes)
+		err = s.muteWithMessage(ctx, m.From.ID, m.Chat.ID, target, minutes, replyMessageIDForTarget(m, target))
 	}
 	if err != nil {
 		s.groupCommandNotice(ctx, m.Chat.ID, esc(err.Error()))
@@ -347,34 +349,52 @@ func (s *Service) cmdMute(ctx context.Context, m *tg.Message, args string, unmut
 }
 
 func (s *Service) cmdKick(ctx context.Context, m *tg.Message, args string) {
-	target, _ := commandTarget(m, args)
-	if err := s.Kick(ctx, m.From.ID, m.Chat.ID, target); err != nil {
+	target, _ := commandTarget(m, args, false)
+	if err := s.kickWithMessage(ctx, m.From.ID, m.Chat.ID, target, replyMessageIDForTarget(m, target)); err != nil {
 		s.groupCommandNotice(ctx, m.Chat.ID, esc(err.Error()))
 		return
 	}
 	s.groupCommandNotice(ctx, m.Chat.ID, "已踢出，对方可以重新加入。")
 }
 
-func commandTarget(m *tg.Message, args string) (int64, int) {
+// 仅当被回复消息的作者就是本次处罚目标时，才把它加入删除列表。
+func replyMessageIDForTarget(m *tg.Message, target int64) int {
+	if m == nil || m.ReplyToMessage == nil || m.ReplyToMessage.From == nil || m.ReplyToMessage.MessageID <= 0 {
+		return 0
+	}
+	if m.ReplyToMessage.From.ID != target {
+		return 0
+	}
+	return m.ReplyToMessage.MessageID
+}
+
+func commandTarget(m *tg.Message, args string, withMinutes bool) (int64, int) {
 	fields := strings.Fields(args)
 	var target int64
 	minutes := 0
 	if m.ReplyToMessage != nil && m.ReplyToMessage.From != nil {
 		target = m.ReplyToMessage.From.ID
 	}
-	for _, f := range fields {
+	replied := target != 0
+	explicitTarget := false
+	for i, f := range fields {
 		if n, err := strconv.ParseInt(f, 10, 64); err == nil {
-			if target == 0 && n > 1000 {
+			isExplicitID := (!replied && target == 0 && n > 1000) ||
+				(replied && !explicitTarget && ((!withMinutes && n > 1000) || n >= 100000 || (len(fields) >= 2 && i == 0 && n > 1000)))
+			if isExplicitID {
 				target = n
+				explicitTarget = true
 				continue
 			}
-			if n > 0 && n < 100000 {
+			if withMinutes && n > 0 && n < 100000 {
 				minutes = int(n)
 			}
 			continue
 		}
-		if n, ok := parseMinuteField(f); ok {
-			minutes = n
+		if withMinutes {
+			if n, ok := parseMinuteField(f); ok {
+				minutes = n
+			}
 		}
 	}
 	return target, minutes
