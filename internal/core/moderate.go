@@ -444,7 +444,13 @@ func (s *Service) penalizeWithBotResult(ctx context.Context, chat model.Chat, us
 	}
 	// 普通审核和限速都通过此处写入处罚，与复活解限互斥。
 	s.revivalMu.Lock()
-	defer s.revivalMu.Unlock()
+	shouldPurge := false
+	defer func() {
+		s.revivalMu.Unlock()
+		if shouldPurge {
+			s.purgeMemberMessages(ctx, chat.ID, userID, bot.Flags().CanDeleteMessages, messageID)
+		}
+	}()
 	if err := s.invalidateRecovery(chat.ID, userID); err != nil {
 		s.modlog(chat.ID, userID, action, "save_failed", "无法记录处罚来源")
 		return ratePenaltyResult{message: "处罚来源保存失败"}
@@ -464,9 +470,7 @@ func (s *Service) penalizeWithBotResult(ctx context.Context, chat model.Chat, us
 			s.modlog(chat.ID, userID, action, "skipped_api", "禁言接口失败，没有改用其他处罚")
 			return ratePenaltyResult{message: "禁言失败"}
 		}
-		if bot.Flags().CanDeleteMessages && messageID != 0 {
-			_ = s.tg.DeleteMessage(ctx, chat.ID, messageID)
-		}
+		shouldPurge = true
 		s.modlog(chat.ID, userID, action, "punished_mute", duration+"。"+detail)
 		return ratePenaltyResult{action: "mute", message: "已禁言 " + duration}
 	case "kick":
@@ -474,12 +478,10 @@ func (s *Service) penalizeWithBotResult(ctx context.Context, chat model.Chat, us
 			s.modlog(chat.ID, userID, action, "skipped_api", "踢出接口失败，没有改用其他处罚")
 			return ratePenaltyResult{message: "踢出失败"}
 		}
+		shouldPurge = true
 		if err := s.tg.UnbanChatMember(ctx, chat.ID, userID); err != nil {
 			s.modlog(chat.ID, userID, action, "punished_kick", "已封禁但解除封禁失败，对方暂时不能重新加入。"+detail)
 			return ratePenaltyResult{action: "kick", message: "已封禁，但解除封禁失败，暂时不能重新加入", partial: true}
-		}
-		if bot.Flags().CanDeleteMessages && messageID != 0 {
-			_ = s.tg.DeleteMessage(ctx, chat.ID, messageID)
 		}
 		s.modlog(chat.ID, userID, action, "punished_kick", detail)
 		return ratePenaltyResult{action: "kick", message: "已踢出，可重新加入"}
@@ -489,9 +491,7 @@ func (s *Service) penalizeWithBotResult(ctx context.Context, chat model.Chat, us
 			s.modlog(chat.ID, userID, action, "skipped_api", "封禁接口失败，没有改用其他处罚")
 			return ratePenaltyResult{message: "封禁失败"}
 		}
-		if bot.Flags().CanDeleteMessages && messageID != 0 {
-			_ = s.tg.DeleteMessage(ctx, chat.ID, messageID)
-		}
+		shouldPurge = true
 		s.modlog(chat.ID, userID, action, "punished_ban", detail)
 		return ratePenaltyResult{action: "ban", message: "已封禁"}
 	default:

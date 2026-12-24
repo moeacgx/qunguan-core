@@ -303,10 +303,17 @@ func TestIssue3AutoKickRecordsUnbanFailure(t *testing.T) {
 	env.say(modG1, modUser, "成员", "请踢出", 2202)
 	env.mustCall("banChatMember", modG1, modUser)
 	env.mustCall("unbanChatMember", modG1, modUser)
+	deleted := false
 	for _, c := range env.tg.snapshot() {
-		if c.Method == "restrictChatMember" || c.Method == "deleteMessage" {
+		if c.Method == "restrictChatMember" {
 			t.Fatalf("unban failure swapped punishment: %+v", c)
 		}
+		if c.Method == "deleteMessage" && c.ChatID == modG1 && c.MsgID == 2202 {
+			deleted = true
+		}
+	}
+	if !deleted {
+		t.Fatal("unban failure must still delete the punished member's message")
 	}
 	env.mustLog(modG1, "kick", "punished_kick", "解除封禁失败")
 	env.mustNotPunishChat(modG2)

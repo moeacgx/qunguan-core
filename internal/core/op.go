@@ -87,6 +87,9 @@ type Service struct {
 	deletionMu        sync.Mutex
 	rateLimitMu       sync.Mutex
 	rateLimit         map[rateLimitKey]*rateLimitState
+	memberMsgMu       sync.Mutex
+	memberMsgs        map[memberMessageKey][]trackedMemberMessage
+	memberMsgPruned   time.Time
 	maintenanceMu     sync.Mutex
 	groupPermissionMu sync.Mutex
 	mu                sync.Mutex

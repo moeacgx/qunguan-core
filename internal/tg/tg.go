@@ -628,7 +628,7 @@ func (c *Client) LiftChatMemberRestrictions(ctx context.Context, chatID, userID 
 
 func (c *Client) BanChatMember(ctx context.Context, chatID, userID int64) error {
 	return c.call(ctx, "banChatMember", map[string]any{
-		"chat_id": chatID, "user_id": userID, "revoke_messages": false,
+		"chat_id": chatID, "user_id": userID, "revoke_messages": true,
 	}, nil)
 }
 
@@ -646,6 +646,11 @@ type PinAPI interface {
 	PinChatMessage(context.Context, int64, int) error
 }
 
+// BatchDeleteAPI 是 Telegram Bot API 7.0+ 的批量删消息可选接口，单次最多 100 条。
+type BatchDeleteAPI interface {
+	DeleteMessages(ctx context.Context, chatID int64, messageIDs []int) error
+}
+
 func (c *Client) UnpinChatMessage(ctx context.Context, chatID int64, mid int) error {
 	return c.call(ctx, "unpinChatMessage", map[string]any{"chat_id": chatID, "message_id": mid}, nil)
 }
@@ -656,6 +661,12 @@ func (c *Client) PinChatMessage(ctx context.Context, chatID int64, mid int) erro
 
 func (c *Client) DeleteMessage(ctx context.Context, chatID int64, messageID int) error {
 	return c.call(ctx, "deleteMessage", map[string]any{"chat_id": chatID, "message_id": messageID}, nil)
+}
+
+func (c *Client) DeleteMessages(ctx context.Context, chatID int64, messageIDs []int) error {
+	return c.call(ctx, "deleteMessages", map[string]any{
+		"chat_id": chatID, "message_ids": messageIDs,
+	}, nil)
 }
 
 func (c *Client) SetChatPermissions(ctx context.Context, chatID int64, perms model.Permissions) error {
@@ -677,6 +688,7 @@ func (c *Client) GetUpdates(ctx context.Context, offset int64, timeoutSec int) (
 
 var _ API = (*Client)(nil)
 var _ JoinRequestAPI = (*Client)(nil)
+var _ BatchDeleteAPI = (*Client)(nil)
 
 func (c *Client) ApproveChatJoinRequest(ctx context.Context, chatID, userID int64) error {
 	return c.call(ctx, "approveChatJoinRequest", map[string]any{"chat_id": chatID, "user_id": userID}, nil)

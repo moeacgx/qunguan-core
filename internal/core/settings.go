@@ -576,23 +576,31 @@ func cleanList(in []string, maxItems, maxRunes int) []string {
 }
 
 func (s *Service) Mute(ctx context.Context, actor, chatID, target int64, minutes int) error {
+	return s.muteWithMessage(ctx, actor, chatID, target, minutes, 0)
+}
+
+func (s *Service) muteWithMessage(ctx context.Context, actor, chatID, target int64, minutes int, extraMsgID int) error {
 	acc, err := s.Access(ctx, actor, chatID, "restrict")
 	if err != nil {
 		return err
 	}
 	s.revivalMu.Lock()
-	defer s.revivalMu.Unlock()
 	if err := s.checkPunishTarget(ctx, acc, actor, target); err != nil {
+		s.revivalMu.Unlock()
 		return err
 	}
 	if err := s.invalidateRecovery(chatID, target); err != nil {
+		s.revivalMu.Unlock()
 		return err
 	}
 	minutes = clampMuteMinutes(minutes)
 	until := time.Now().Add(time.Duration(minutes) * time.Minute).Unix()
 	if err := s.applyMute(ctx, chatID, target, until); err != nil {
+		s.revivalMu.Unlock()
 		return err
 	}
+	s.revivalMu.Unlock()
+	s.purgeMemberMessages(ctx, chatID, target, acc.Bot.Flags().CanDeleteMessages, extraMsgID)
 	s.modlog(chatID, target, "mute", "punished_mute", fmt.Sprintf("操作者 %d，%d 分钟", actor, minutes))
 	return nil
 }
@@ -632,47 +640,69 @@ func clampMuteMinutes(minutes int) int {
 }
 
 func (s *Service) Kick(ctx context.Context, actor, chatID, target int64) error {
-	return s.removeMember(ctx, actor, chatID, target, true)
+	return s.removeMemberWithMessage(ctx, actor, chatID, target, true, 0)
 }
 
 func (s *Service) Ban(ctx context.Context, actor, chatID, target int64) error {
-	return s.removeMember(ctx, actor, chatID, target, false)
+	return s.removeMemberWithMessage(ctx, actor, chatID, target, false, 0)
 }
 
-func (s *Service) removeMember(ctx context.Context, actor, chatID, target int64, allowRejoin bool) error {
+func (s *Service) kickWithMessage(ctx context.Context, actor, chatID, target int64, extraMsgID int) error {
+	return s.removeMemberWithMessage(ctx, actor, chatID, target, true, extraMsgID)
+}
+
+func (s *Service) banWithMessage(ctx context.Context, actor, chatID, target int64, extraMsgID int) error {
+	return s.removeMemberWithMessage(ctx, actor, chatID, target, false, extraMsgID)
+}
+
+func (s *Service) removeMemberWithMessage(ctx context.Context, actor, chatID, target int64, allowRejoin bool, extraMsgID int) error {
 	acc, err := s.Access(ctx, actor, chatID, "restrict")
 	if err != nil {
 		return err
 	}
 	s.revivalMu.Lock()
-	defer s.revivalMu.Unlock()
 	if err := s.checkPunishTarget(ctx, acc, actor, target); err != nil {
+		s.revivalMu.Unlock()
 		return err
 	}
-	return s.removeCheckedMember(ctx, actor, chatID, target, allowRejoin)
+	banned, err := s.removeMemberLocked(ctx, actor, chatID, target, allowRejoin)
+	s.revivalMu.Unlock()
+	if banned {
+		s.purgeMemberMessages(ctx, chatID, target, acc.Bot.Flags().CanDeleteMessages, extraMsgID)
+	}
+	return err
 }
 
 // 调用者已复核目标身份和操作权限，并持有 revivalMu。
 func (s *Service) removeCheckedMember(ctx context.Context, actor, chatID, target int64, allowRejoin bool) error {
+	banned, err := s.removeMemberLocked(ctx, actor, chatID, target, allowRejoin)
+	if banned {
+		s.takeMemberMessageIDs(chatID, target)
+	}
+	return err
+}
+
+// 返回是否已成功执行 BanChatMember；调用方可在释放 revivalMu 后清理消息。
+func (s *Service) removeMemberLocked(ctx context.Context, actor, chatID, target int64, allowRejoin bool) (bool, error) {
 	if err := s.invalidateRecovery(chatID, target); err != nil {
-		return err
+		return false, err
 	}
 	if err := s.tg.BanChatMember(ctx, chatID, target); err != nil {
 		if allowRejoin {
-			return bad("踢出接口失败，没有改用其他处罚")
+			return false, bad("踢出接口失败，没有改用其他处罚")
 		}
-		return bad("封禁失败，请检查机器人权限")
+		return false, bad("封禁失败，请检查机器人权限")
 	}
 	if !allowRejoin {
 		s.modlog(chatID, target, "ban", "punished_ban", fmt.Sprintf("操作者 %d", actor))
-		return nil
+		return true, nil
 	}
 	if err := s.tg.UnbanChatMember(ctx, chatID, target); err != nil {
 		s.modlog(chatID, target, "kick", "punished_kick", "已封禁但解除封禁失败，对方暂时不能重新加入")
-		return bad("已踢出，但解除封禁失败")
+		return true, bad("已踢出，但解除封禁失败")
 	}
 	s.modlog(chatID, target, "kick", "punished_kick", fmt.Sprintf("操作者 %d", actor))
-	return nil
+	return true, nil
 }
 
 func (s *Service) checkPunishTarget(ctx context.Context, acc Access, actor, target int64) error {
