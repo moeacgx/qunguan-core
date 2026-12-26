@@ -41,13 +41,31 @@ func revivalButton(address string) tg.InlineButton {
 	return tg.InlineButton{Text: "🎮 打开复活小游戏", WebApp: &tg.WebAppInfo{URL: address}}
 }
 
+// 新成员禁言属于本群入群流程本身，不视为会阻止复活的外部/管理员原有限制。
+func hasExternalPriorRestriction(v model.Verification) bool {
+	return v.PriorRestricted && !v.NewMemberMuted
+}
+
+func newMemberMuteRemainingNotice(prefix string, priorUntil int64) string {
+	if priorUntil == 0 {
+		return prefix + "，新成员禁言仍然有效，需由群管理员手动解除。"
+	}
+	return prefix + "，新成员禁言将在剩余时间结束后自动解除。"
+}
+
 // 仅在验证处罚已实际执行时发放资格，历史记录、叠加禁言、踢出和其他处罚均不补发。
 func (s *Service) offerRecovery(ctx context.Context, v model.Verification, kind string, until int64, notice string) (sent bool) {
 	qualified := false
 	// 验证失败结果和复活入口只发私聊；失败成员已被移出群，群内通知无意义且会打扰其他成员。
 	defer func() { sent = s.sendVerifyResultPrivate(ctx, v, notice, qualified) }()
-	if !s.store.Settings(v.ChatID).RevivalEnabled || !v.PriorKnown || v.PriorRestricted || v.NewMemberMuted {
+	if !s.store.Settings(v.ChatID).RevivalEnabled || !v.PriorKnown || hasExternalPriorRestriction(v) {
 		return
+	}
+	// 兼容旧版本在升级前创建的待验证记录：若新成员禁言或验证禁言锁记录了管理员原有限制，仍不发放复活资格。
+	if v.NewMemberMuted {
+		if lock, ok := s.store.MuteLock(v.ChatID, v.UserID); ok && lock.PriorRestricted && (lock.NewMember || lock.VerificationID == v.ID) {
+			return
+		}
 	}
 	if kind == "ban" {
 		if v.VerifyBot <= 0 || v.FailPenalty == nil || v.FailPenalty.Action != model.PenaltyBan || until != 0 {
@@ -207,7 +225,7 @@ func recoverySource(v model.Verification) bool {
 	if v.RecoveryBot <= 0 || v.VerifyBot != 0 && v.RecoveryBot != v.VerifyBot || v.RecoveryTries < 0 || v.RecoveryTries > model.MaxRevivalTries {
 		return false
 	}
-	if v.RecoveryBlocked || !v.PriorKnown || v.PriorRestricted || v.NewMemberMuted || v.AppliedUntil <= 0 && !v.AppliedPermanent || v.RecoveryExpires <= time.Now().Unix() || (v.Status != "failed" && v.Status != "timeout") {
+	if v.RecoveryBlocked || !v.PriorKnown || hasExternalPriorRestriction(v) || v.AppliedUntil <= 0 && !v.AppliedPermanent || v.RecoveryExpires <= time.Now().Unix() || (v.Status != "failed" && v.Status != "timeout") {
 		return false
 	}
 	switch v.RecoveryKind {
@@ -553,12 +571,23 @@ func (s *Service) Revival(ctx context.Context, in RevivalInput) (any, error) {
 			err = s.tg.UnbanChatMember(ctx, v.ChatID, uid)
 			text = "已解除本次验证封禁，请通过原群链接重新加入。"
 		case "mute":
-			err = s.releaseMute(ctx, v.ChatID, uid, st.MemberPerms, v.ID)
+			if v.NewMemberMuted && (v.PriorUntil == 0 || v.PriorUntil > time.Now().Unix()) {
+				err = s.restoreNewMemberMute(ctx, v, st.MemberPerms)
+				if err == nil {
+					text = newMemberMuteRemainingNotice("已解除本次验证禁言", v.PriorUntil)
+				}
+			} else {
+				err = s.releaseMute(ctx, v.ChatID, uid, st.MemberPerms, v.ID)
+			}
 		case "restrict":
 			var speak bool
-			speak, err = s.restoreVerifyPerms(ctx, v)
+			speak, err = s.restoreVerifyPermsWithOptions(ctx, v, true)
 			if !speak && err == nil {
-				return nil, denied("当前仍有其他限制，请联系管理员。")
+				if v.NewMemberMuted {
+					text = newMemberMuteRemainingNotice("已解除本次验证限制", v.PriorUntil)
+				} else {
+					return nil, denied("当前仍有其他限制，请联系管理员。")
+				}
 			}
 		}
 		if err != nil {

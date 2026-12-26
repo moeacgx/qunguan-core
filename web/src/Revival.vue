@@ -107,6 +107,7 @@ onMounted(() => {
       <p v-if="incomplete" role="status">部分群暂时无法核对，请稍后刷新。</p>
       <section v-for="(item, index) in groups" :key="item.id || index">
         <h2>{{ item.title }} · {{ restrictionLabels[item.kind] }}</h2>
+        <p v-if="item.verify_reason">{{ item.kind === 'ban' ? '封禁原因：' : '限制原因：' }}{{ item.verify_reason }}</p>
         <p v-if="item.reason || !item.remaining">{{ item.reason || '挑战次数已用完，请联系群管理员。' }}</p>
         <template v-else>
           <p>{{ item.kind === 'ban' ? '通关后解除本次验证封禁，请通过原群链接重新加入。' : '通关后解除本次验证禁言。' }}</p>

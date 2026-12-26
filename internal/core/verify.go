@@ -110,7 +110,7 @@ func (s *Service) startVerify(ctx context.Context, chat model.Chat, user tg.User
 	// 验证锁覆盖入群禁言期间，保留其来源和截止时间供通过验证后使用。
 	if st.NewMemberRestriction != nil && st.NewMemberRestriction.Enabled && snap.restricted && snap.perms == model.ClosedPermissions() {
 		lock, ok := s.store.MuteLock(chat.ID, user.ID)
-		v.NewMemberMuted = ok && lock.NewMember && lock.AppliedUntil == snap.until
+		v.NewMemberMuted = ok && lock.NewMember && !lock.PriorRestricted && lock.AppliedUntil == snap.until
 	}
 	// An explicit verify_failure penalty is fixed now, so changing the group's
 	// setting later does not change a session already in flight.
@@ -175,7 +175,7 @@ func (s *Service) sendVerifyEntry(ctx context.Context, v model.Verification, use
 	if v.FailPenalty != nil {
 		canRevive = v.FailPenalty.Action == model.PenaltyMute || v.FailPenalty.Action == model.PenaltyBan
 	}
-	if canRevive && st.RevivalEnabled && s.revivalURL() != "" && !v.PriorRestricted {
+	if canRevive && st.RevivalEnabled && s.revivalURL() != "" && !hasExternalPriorRestriction(v) {
 		text += "\n🎮 验证失败后，私聊发送 /revive 查看受限群聊和复活资格。"
 	}
 	if st.AdminApproval {
@@ -682,6 +682,10 @@ func (s *Service) rollbackVerify(ctx context.Context, chatID, userID int64, snap
 
 // 仅解除本次验证施加的限制。返回值表示成员当前是否可以发言。
 func (s *Service) restoreVerifyPerms(ctx context.Context, v model.Verification) (bool, error) {
+	return s.restoreVerifyPermsWithOptions(ctx, v, false)
+}
+
+func (s *Service) restoreVerifyPermsWithOptions(ctx context.Context, v model.Verification, clampNewMemberShort bool) (bool, error) {
 	if !v.PriorKnown {
 		return false, fmt.Errorf("没有验证前的权限记录，不放宽")
 	}
@@ -738,12 +742,21 @@ func (s *Service) restoreVerifyPerms(ctx context.Context, v model.Verification) 
 		}
 		return group.CanSendMessages, nil
 	}
+	until := v.PriorUntil
 	if v.PriorUntil != 0 && remaining < 40 {
-		return false, fmt.Errorf("原限制即将到期，Telegram 会把短期限改成永久")
+		if !clampNewMemberShort || !v.NewMemberMuted {
+			return false, fmt.Errorf("原限制即将到期，Telegram 会把短期限改成永久")
+		}
+		until = time.Now().Unix() + 40
 	}
 	perms := andPerms(group, v.PriorPerms)
-	if err := s.tg.RestrictChatMember(ctx, v.ChatID, v.UserID, perms, v.PriorUntil); err != nil {
+	if err := s.tg.RestrictChatMember(ctx, v.ChatID, v.UserID, perms, until); err != nil {
 		return false, verifyPermissionError("恢复验证前的成员权限失败", err)
+	}
+	if clampNewMemberShort && v.NewMemberMuted {
+		_ = s.store.SetMuteLock(v.ChatID, v.UserID, model.MuteLock{
+			AppliedUntil: until, Permanent: until == 0, NewMember: true,
+		})
 	}
 	return perms.CanSendMessages, nil
 }
