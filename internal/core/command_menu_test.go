@@ -102,7 +102,7 @@ func TestSyncCommandMenusKeepsGroupListShort(t *testing.T) {
 			}
 		}
 	}
-	if got := groupBotCommands[0]; got.Command != "mute" || got.Description != "禁言成员 /mute 30" {
+	if got := groupBotCommands[0]; got.Command != "mute" || got.Description != "禁言成员（默认永久，可加分钟数）" {
 		t.Fatalf("mute menu description = %+v", got)
 	}
 }
