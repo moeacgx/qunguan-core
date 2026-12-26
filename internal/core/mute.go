@@ -121,6 +121,43 @@ func (s *Service) releaseMute(ctx context.Context, chatID, target int64, configu
 	return nil
 }
 
+// 复活解除验证禁言时，如果新成员禁言仍在有效期内，直接替换回新成员禁言，不先解禁再禁言。
+func (s *Service) restoreNewMemberMute(ctx context.Context, v model.Verification, configured model.Permissions) error {
+	s.muteMu.Lock()
+	defer s.muteMu.Unlock()
+	m, err := s.tg.GetChatMember(ctx, v.ChatID, v.UserID)
+	if err != nil || m.User.ID != v.UserID {
+		return denied("无法确认目标成员，未执行")
+	}
+	lock, known := s.store.MuteLock(v.ChatID, v.UserID)
+	if !known || !ownsMute(lock, m) {
+		return bad("当前限制不是本机器人记录的禁言，不放宽")
+	}
+	if lock.VerificationID != v.ID || lock.NewMember || lock.PriorRestricted {
+		return denied("验证禁言已被其他限制覆盖。")
+	}
+	chat, err := s.tg.GetChat(ctx, v.ChatID)
+	if err != nil || chat.Permissions == nil {
+		return bad("读不到当前群权限，不放宽")
+	}
+	targetUntil := v.PriorUntil
+	if targetUntil > 0 {
+		if now := time.Now().Unix(); targetUntil-now < 40 {
+			targetUntil = now + 40
+		}
+	}
+	perms := andPerms(andPerms(configured, *chat.Permissions), v.PriorPerms)
+	if err := s.tg.RestrictChatMember(ctx, v.ChatID, v.UserID, perms, targetUntil); err != nil {
+		return bad("恢复新成员禁言失败")
+	}
+	if err := s.store.SetMuteLock(v.ChatID, v.UserID, model.MuteLock{
+		AppliedUntil: targetUntil, Permanent: targetUntil == 0, NewMember: true,
+	}); err != nil {
+		return bad("限制已恢复，但更新禁言记录失败")
+	}
+	return nil
+}
+
 func mergePriorMute(v model.Verification, until int64) int64 {
 	if !v.PriorRestricted || until == 0 {
 		return until

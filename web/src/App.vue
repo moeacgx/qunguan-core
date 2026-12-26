@@ -722,6 +722,7 @@ function goList() {
         <div v-for="(group, index) in restrictedMatches" :key="group.id || index" class="restricted-group">
           <div>
             <b>{{ group.title }}</b> · {{ restrictionLabels[group.kind] }}
+            <small v-if="group.verify_reason">{{ group.kind === 'ban' ? '封禁原因：' : '限制原因：' }}{{ group.verify_reason }}</small>
             <small>{{ group.reason || ('小游戏复活 · 剩余 ' + group.remaining + ' 次') }}</small>
           </div>
           <button v-if="group.id && group.remaining && !group.reason" type="button" :disabled="loadingChats || !!chatsError" @click="revivalGroup = group">去复活</button>
