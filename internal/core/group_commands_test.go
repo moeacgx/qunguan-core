@@ -139,6 +139,39 @@ func TestGroupMuteAcceptsPlainAndSuffixedMinutes(t *testing.T) {
 	muteUntilNear(t, call, 30)
 }
 
+func TestGroupMuteWithoutDurationDefaultsToPermanent(t *testing.T) {
+	for _, cmd := range []string{"/mute", "/mute@Nex321Bot"} {
+		t.Run(cmd, func(t *testing.T) {
+			w := newPWWorld(t)
+			w.svc.setBotIdentity(tg.User{ID: pwBot, IsBot: true, Username: "Nex321Bot"})
+			w.svc.HandleUpdate(context.Background(), tg.Update{Message: &tg.Message{
+				MessageID:      92,
+				From:           &tg.User{ID: pwAdmin, FirstName: "管"},
+				Chat:           tg.Chat{ID: pwG1, Type: "supergroup"},
+				Text:           cmd,
+				ReplyToMessage: &tg.Message{MessageID: 91, From: &tg.User{ID: pwTarget, FirstName: "路人"}},
+			}})
+			call, ok := w.last("restrictChatMember")
+			if !ok || call.User != pwTarget || call.Until != 0 {
+				t.Fatalf("permanent mute call = %+v ok=%v, want until=0", call, ok)
+			}
+			if !w.said("已永久限制发言") {
+				t.Fatalf("permanent mute reply missing: %v", w.sent)
+			}
+		})
+	}
+
+	w := newPWWorld(t)
+	w.sayAs(pwG1, pwAdmin, "/mute "+itoa(pwTarget))
+	call, ok := w.last("restrictChatMember")
+	if !ok || call.User != pwTarget || call.Until != 0 {
+		t.Fatalf("explicit id permanent mute call = %+v ok=%v, want until=0", call, ok)
+	}
+	if !w.said("已永久限制发言") {
+		t.Fatalf("explicit id permanent mute reply missing: %v", w.sent)
+	}
+}
+
 func TestGroupCommandDeleteFailureSchedulesRetry(t *testing.T) {
 	w := newPWWorld(t)
 	w.fail["deleteMessage"] = true

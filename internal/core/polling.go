@@ -97,7 +97,7 @@ var privateBotCommands = []tg.BotCommand{
 }
 
 var groupBotCommands = []tg.BotCommand{
-	{Command: "mute", Description: "禁言成员 /mute 30"},
+	{Command: "mute", Description: "禁言成员（默认永久，可加分钟数）"},
 	{Command: "unmute", Description: "解除禁言"},
 	{Command: "kick", Description: "踢出成员"},
 	{Command: "ban", Description: "回复成员消息封禁"},

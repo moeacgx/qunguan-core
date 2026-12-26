@@ -593,15 +593,20 @@ func (s *Service) muteWithMessage(ctx context.Context, actor, chatID, target int
 		s.revivalMu.Unlock()
 		return err
 	}
-	minutes = clampMuteMinutes(minutes)
-	until := time.Now().Add(time.Duration(minutes) * time.Minute).Unix()
+	var until int64
+	detail := fmt.Sprintf("操作者 %d，永久", actor)
+	if minutes > 0 {
+		minutes = clampMuteMinutes(minutes)
+		until = time.Now().Add(time.Duration(minutes) * time.Minute).Unix()
+		detail = fmt.Sprintf("操作者 %d，%d 分钟", actor, minutes)
+	}
 	if err := s.applyMute(ctx, chatID, target, until); err != nil {
 		s.revivalMu.Unlock()
 		return err
 	}
 	s.revivalMu.Unlock()
 	s.purgeMemberMessages(ctx, chatID, target, acc.Bot.Flags().CanDeleteMessages, extraMsgID)
-	s.modlog(chatID, target, "mute", "punished_mute", fmt.Sprintf("操作者 %d，%d 分钟", actor, minutes))
+	s.modlog(chatID, target, "mute", "punished_mute", detail)
 	return nil
 }
 

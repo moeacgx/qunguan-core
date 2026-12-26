@@ -334,7 +334,11 @@ func (s *Service) cmdMute(ctx context.Context, m *tg.Message, args string, unmut
 	if unmute {
 		err = s.Unmute(ctx, m.From.ID, m.Chat.ID, target)
 	} else {
-		minutes = clampMuteMinutes(minutes)
+		if minutes > 0 {
+			minutes = clampMuteMinutes(minutes)
+		} else {
+			minutes = 0
+		}
 		err = s.muteWithMessage(ctx, m.From.ID, m.Chat.ID, target, minutes, replyMessageIDForTarget(m, target))
 	}
 	if err != nil {
@@ -343,6 +347,10 @@ func (s *Service) cmdMute(ctx context.Context, m *tg.Message, args string, unmut
 	}
 	if unmute {
 		s.groupCommandNotice(ctx, m.Chat.ID, "已解除限制。")
+		return
+	}
+	if minutes <= 0 {
+		s.groupCommandNotice(ctx, m.Chat.ID, "已永久限制发言。")
 		return
 	}
 	s.groupCommandNotice(ctx, m.Chat.ID, "已限制发言 "+strconv.Itoa(minutes)+" 分钟。")
