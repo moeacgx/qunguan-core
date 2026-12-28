@@ -147,13 +147,7 @@ func (s *Store) ChangeVerification(id string, change func(*model.Verification) e
 	if err := change(&next); err != nil {
 		return err
 	}
-	previous := *v
-	*v = next
-	if err := s.persist(); err != nil {
-		*v = previous
-		return err
-	}
-	return nil
+	return s.persistVerificationLocked(v, next)
 }
 
 // 新的成员处罚覆盖待验证和已发出的复活资格。
