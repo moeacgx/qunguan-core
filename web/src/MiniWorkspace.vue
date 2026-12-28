@@ -100,8 +100,8 @@ const catalog = computed(() => {
     add("night", "夜间模式", "消息管理", "moon", "#7560cc", f.night_mode.enabled, "定时限制发言或媒体", f.night_mode.start + " – " + f.night_mode.end + (f.night_mode.mode === "mute" ? " · 全员禁言" : " · 禁止媒体"));
     if (!props.readOnly) add("clone", "克隆配置", "统计与管理", "defaults", "#348af3", null, "选择本群设置，批量应用到其他群", "选择配置 · 预览差异 · 一键应用");
     add("deleted-members", "清理死号", "统计与管理", "ban", "#ea6473", null, "复核并移出已注销的普通成员", "逐人确认");
-    add("members", "人数统计", "统计与管理", "pulse", "#3daa77", f.member_statistics_enabled, "按天记录群成员人数和变化", "查看人数趋势");
-    add("stats", "群组统计", "统计与管理", "chart", "#8d68e5", f.statistics_enabled, "查看发言排行、邀请和进退群数据", "按时间查看统计");
+    add("stats", "群组统计", "统计与管理", "chart", "#8d68e5", f.statistics_enabled || f.member_statistics_enabled,
+      "人数统计、发言统计、邀请、进退群与验证留存", "查看趋势、每日明细和排行");
     add("access", "控制权限", "统计与管理", "key", "#e49a37", null, "指定可以配置机器人的管理员", accessLabels[f.control_access]);
   }
   add("records", "操作记录", "统计与管理", "audit", "#438cf3", null, "查看权限变化与审核结果", "加入与权限记录 · 判断记录");
@@ -193,7 +193,8 @@ function back() {
 }
 onMounted(() => {
   narrow.addEventListener("change", updateWidth);
-  if (props.initialTool && catalog.value.some(item => item.id === props.initialTool)) visit(props.initialTool);
+  const initial = props.initialTool === "members" ? "stats" : props.initialTool;
+  if (initial && catalog.value.some(item => item.id === initial)) visit(initial);
 });
 onUnmounted(() => narrow.removeEventListener("change", updateWidth));
 </script>

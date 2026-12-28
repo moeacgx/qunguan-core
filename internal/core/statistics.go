@@ -80,11 +80,27 @@ func (s *Service) Statistics(ctx context.Context, actor, chatID int64, period st
 		return model.StatisticsReport{}, bad("统计仅适用于群组")
 	}
 	switch period {
-	case "today", "week", "month":
+	case "today", "week", "30d", "month":
 	default:
 		return model.StatisticsReport{}, bad("统计周期无效")
 	}
 	return s.statisticsReport(chatID, period), nil
+}
+
+// 实时人数仅用于小程序展示，查询失败时仍可读取历史数据，不覆盖每日首次采样。
+func (s *Service) StatisticsOverview(ctx context.Context, actor, chatID int64, period string) (model.StatisticsReport, error) {
+	report, err := s.Statistics(ctx, actor, chatID, period)
+	if err != nil {
+		return report, err
+	}
+	if count, err := s.currentMemberCount(ctx, chatID); err == nil {
+		now := time.Now().In(statisticsZone)
+		if now.Format(time.DateOnly) != report.Days[len(report.Days)-1].Date {
+			report = s.statisticsReport(chatID, period)
+		}
+		report.CurrentCount, report.CurrentAt = &count, &now
+	}
+	return report, nil
 }
 
 func (s *Service) statisticsReport(chatID int64, period string) model.StatisticsReport {
@@ -93,6 +109,8 @@ func (s *Service) statisticsReport(chatID int64, period string) model.Statistics
 	switch period {
 	case "week":
 		start = start.AddDate(0, 0, -6)
+	case "30d":
+		start = start.AddDate(0, 0, -29)
 	case "month":
 		start = time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, statisticsZone)
 	}
@@ -103,7 +121,11 @@ func (s *Service) statisticsReport(chatID int64, period string) model.Statistics
 	}
 	messages, invites := map[int64]int{}, map[int64]int{}
 	for date := start; !date.After(now); date = date.AddDate(0, 0, 1) {
-		d := model.StatisticsDay{Date: date.Format("2006-01-02")}
+		sample := memberCountDay(data, date)
+		d := model.StatisticsDay{
+			Date: sample.Date, MemberCount: sample.Count, MemberSampleAt: sample.At,
+			MemberChange: sample.Change, MemberPercent: sample.Percent,
+		}
 		if saved := data.Days[d.Date]; saved != nil && (saved.Counts != nil || saved.Joined > 0 || saved.Left > 0 || len(saved.Messages) > 0 || len(saved.Invites) > 0) {
 			d.Recorded, d.Joined, d.Left = true, saved.Joined, saved.Left
 			d.NetGrowth = d.Joined - d.Left
@@ -206,15 +228,25 @@ func (s *Service) statisticsRanks(counts map[int64]int) []model.StatisticsRank {
 }
 
 func (s *Service) renderStatistics(head, id string, st model.Settings) (string, *tg.InlineKeyboard) {
-	body := menuBody(head, "开启后统计发言、邀请、进退群、验证结果和新成员留存。", st.StatisticsEnabled)
+	body := head + "\n\n每日人数记录群人数变化，群组活动统计发言、邀请、进退群、验证结果和新成员留存。"
 	prefix := "gs:" + id + ":"
 	suffix := ":" + boolBit(st.StatisticsEnabled)
+	memberPrefix := "mc:" + id + ":toggle:"
+	memberSuffix := ":" + boolBit(st.MemberStatisticsEnabled)
 	periods := func(label, kind string) []tg.InlineButton {
 		key := prefix + kind + ":"
-		return row(rowLabel(id, label), btn("今日", key+"today:0"), btn("近7天", key+"week:0"), btn("本月", key+"month:0"))
+		return row(rowLabel(id, label), btn("今日", key+"today:0"), btn("近7天", key+"week:0"), btn("近30天", key+"30d:0"), btn("本月", key+"month:0"))
 	}
-	return body, keyboard(switchRow(id, "状态", st.StatisticsEnabled, prefix+"toggle:1"+suffix, prefix+"toggle:0"+suffix),
-		periods("发言排行", "message"), periods("邀请排行", "invite"), periods("进退群", "daily"), row(btn("🔙 返回", "home:"+id)))
+	rows := keyboard(
+		switchRow(id, "每日人数", st.MemberStatisticsEnabled, memberPrefix+"1"+memberSuffix, memberPrefix+"0"+memberSuffix),
+		switchRow(id, "群组活动", st.StatisticsEnabled, prefix+"toggle:1"+suffix, prefix+"toggle:0"+suffix),
+		memberPeriods(id, 0),
+		periods("发言排行", "message"), periods("邀请排行", "invite"), periods("进退群", "daily"))
+	if address := s.MiniAppURL(); address != "" {
+		rows.InlineKeyboard = append(rows.InlineKeyboard, row(tg.InlineButton{Text: "📊 查看统计图表", WebApp: &tg.WebAppInfo{URL: address + "?chat=" + id + "&tool=stats"}}))
+	}
+	rows.InlineKeyboard = append(rows.InlineKeyboard, row(btn("🔙 返回", "home:"+id)))
+	return body, rows
 }
 
 func (s *Service) cbStatistics(ctx context.Context, q *tg.CallbackQuery, privateID int64, mid int, rest string) error {
@@ -247,7 +279,8 @@ func (s *Service) cbStatistics(ctx context.Context, q *tg.CallbackQuery, private
 	if err != nil || page < 0 || page > 4 {
 		return bad("统计页码无效")
 	}
-	body := fmt.Sprintf("<b>📊 %s</b>\n发言 %d 条，邀请 %d 人次\n进群 %d 人次，退群 %d 人次，净增长 %+d\n", map[string]string{"today": "今日", "week": "最近 7 天", "month": "本月"}[p[2]], report.Messages, report.Invites, report.Joined, report.Left, report.NetGrowth)
+	periodName := map[string]string{"today": "今日", "week": "最近 7 天", "30d": "最近 30 天", "month": "本月"}[p[2]]
+	body := fmt.Sprintf("<b>📊 %s</b>\n发言 %d 条，邀请 %d 人次\n进群 %d 人次，退群 %d 人次，净增长 %+d\n", periodName, report.Messages, report.Invites, report.Joined, report.Left, report.NetGrowth)
 	kb := []tg.InlineButton{}
 	if p[1] == "daily" {
 		if d := report.Details; d != nil {

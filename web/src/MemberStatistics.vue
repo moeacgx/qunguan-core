@@ -1,78 +1,69 @@
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed } from "vue";
+import WorkspaceIcon from "./WorkspaceIcon.vue";
 
 const props = defineProps({
-  chatId: { type: [String, Number], required: true },
-  request: { type: Function, required: true },
+  report: { type: Object, required: true },
+  loading: Boolean,
 });
-const days = ref(7);
-const report = ref(null);
-const error = ref("");
-const loading = ref(false);
-const maximum = computed(() => Math.max(1, ...(report.value?.days || []).map(day => day.count ?? 0)));
-let generation = 0;
-let controller;
-async function load() {
-  const requestGeneration = ++generation;
-  controller?.abort();
-  controller = new AbortController();
-  report.value = null;
-  error.value = "";
-  loading.value = true;
-  try {
-    const data = await props.request(`/api/chats/${props.chatId}/member-statistics?days=${days.value}`, { signal: controller.signal });
-    if (generation === requestGeneration) report.value = data;
-  } catch (requestError) {
-    if (generation === requestGeneration) error.value = requestError.message;
-  } finally {
-    if (generation === requestGeneration) loading.value = false;
-  }
+defineEmits(["refresh"]);
+const updatedAt = computed(() => props.report.current_at && new Date(props.report.current_at).toLocaleString("zh-CN", {
+  timeZone: props.report.timezone, month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false,
+}));
+const metrics = computed(() => {
+  const { days, current_count: current } = props.report;
+  const start = days[0].member_count;
+  const today = days.at(-1).member_count;
+  const change = current != null && start != null ? current - start : null;
+  return [
+    { label: "今日增长", value: current != null && today != null ? current - today : null },
+    { label: "周期增长", value: change },
+    { label: "增长率", value: start && change != null ? change / start : null, percent: true },
+  ];
+});
+
+function formatMetric({ value, percent }) {
+  if (value == null) return "—";
+  return value.toLocaleString("zh-CN", {
+    style: percent ? "percent" : "decimal", signDisplay: "exceptZero",
+    minimumFractionDigits: percent ? 1 : 0, maximumFractionDigits: percent ? 2 : 0,
+  });
 }
-watch(() => [props.chatId, days.value], load, { immediate: true });
-onBeforeUnmount(() => {
-  generation++;
-  controller?.abort();
-});
 </script>
 
 <template>
-  <div class="members-statistics">
-    <div class="row">
-      <label>统计周期
-        <select v-model.number="days"><option :value="7">最近 7 天</option><option :value="30">最近 30 天</option></select>
-      </label>
-      <button type="button" class="btn-secondary" :disabled="loading" @click="load">刷新人数</button>
-    </div>
-    <p v-if="loading" role="status">正在读取人数…</p>
-    <p v-if="error" class="error" role="alert">{{ error }}</p>
-    <template v-if="report">
-      <div class="member-trend" role="img" aria-label="每日群人数柱状图，详细人数见下方日期列表">
-        <div v-for="day in report.days" :key="day.date" class="member-column" :title="`${day.date} · ${day.count ?? '未采集'}`">
-          <div class="member-bar" :class="{ missing: day.count === null }" :style="{ height: day.count === null ? '6px' : `${Math.max(1, day.count / maximum * 100)}%` }"></div>
-        </div>
+  <div class="member-summary">
+    <div class="member-header">
+      <div aria-live="polite">
+        当前群人数
+        <strong>{{ report.current_count?.toLocaleString("zh-CN") ?? "—" }}</strong>
       </div>
-      <div class="member-dates"><span>{{ report.days[0]?.date }}</span><span>{{ report.days.at(-1)?.date }}</span></div>
-      <ol class="member-samples">
-        <li v-for="day in report.days" :key="day.date">
-          <time>{{ day.date }}</time>
-          <span v-if="day.count === null">未采集</span>
-          <span v-else>{{ day.count }} 人 <small v-if="day.change !== null">（较昨日 {{ day.change > 0 ? '+' : '' }}{{ day.change }}<template v-if="day.percent != null">，{{ day.percent.toFixed(1) }}%</template>）</small></span>
-        </li>
-      </ol>
-    </template>
-    <p class="hint">时区 Asia/Shanghai。开启后每分钟检查，每日保存首次成功查询的人数。缺少采集的日期显示“未采集”，保留最近 93 天。</p>
+      <button type="button" :disabled="loading" @click="$emit('refresh')">
+        <WorkspaceIcon name="refresh" />{{ loading ? "更新中…" : "刷新人数" }}
+      </button>
+    </div>
+    <small v-if="updatedAt">{{ updatedAt }} 更新 · 北京时间</small>
+    <small v-else>暂时无法获取实时人数，可点击刷新重试。</small>
+    <div class="member-metrics">
+      <div v-for="item in metrics" :key="item.label">
+        <small>{{ item.label }}</small>
+        <b :class="{ increase: item.value > 0, decrease: item.value < 0 }">{{ formatMetric(item) }}</b>
+      </div>
+    </div>
+    <small v-if="report.current_count != null && metrics[1].value == null" class="sample-hint">缺少周期首日的人数采样，暂无法计算周期增长。</small>
   </div>
 </template>
 
 <style scoped>
-.members-statistics { display: grid; gap: .75rem; }
-.member-trend { height: 150px; display: flex; align-items: flex-end; gap: 5px; border-bottom: 1px solid var(--border, #dce1e7); padding-top: 1rem; }
-.member-column { height: 100%; flex: 1; display: flex; align-items: flex-end; min-width: 0; }
-.member-bar { width: 100%; background: var(--primary, #206bc4); border-radius: 3px 3px 0 0; }
-.member-bar.missing { background: transparent; border: 1px dashed var(--border, #aeb8c6); }
-.member-dates, .member-samples li { display: flex; justify-content: space-between; gap: .75rem; }
-.member-dates { font-size: .75rem; opacity: .7; }
-.member-samples { list-style: none; padding: 0; max-height: 15rem; overflow: auto; margin: 0; }
-.member-samples li { padding: .45rem 0; font-size: .875rem; flex-wrap: wrap; }
-.member-samples small { opacity: .7; }
+.member-summary { padding: 14px; border-radius: 13px; background: linear-gradient(110deg, var(--tint), #f4f9ff); }
+.member-header { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.member-header strong { display: block; font-size: 32px; line-height: 1.3; letter-spacing: -.6px; }
+.member-header button { display: flex; gap: 6px; align-items: center; background: var(--paper); font-size: 13px; }
+.member-header svg { width: 16px; height: 16px; }
+.member-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 12px; border-top: 1px solid #d2e3f6; padding-top: 10px; }
+.member-metrics div + div { padding-left: 10px; border-left: 1px solid #d2e3f6; }
+.member-metrics b { font-size: clamp(14px, 4.5vw, 18px); overflow-wrap: anywhere; }
+.increase { color: #087753; }
+.decrease { color: #bc3846; }
+.sample-hint { margin-top: 8px; }
 </style>

@@ -53,17 +53,23 @@ type StatisticsDetails struct {
 }
 
 type StatisticsDay struct {
-	Date      string             `json:"date"`
-	Messages  int                `json:"messages"`
-	Invites   int                `json:"invites"`
-	Joined    int                `json:"joined"`
-	Left      int                `json:"left"`
-	Recorded  bool               `json:"recorded"`
-	NetGrowth int                `json:"net_growth"`
-	Details   *StatisticsDetails `json:"details"`
+	MemberCount    *int               `json:"member_count"`
+	MemberSampleAt *time.Time         `json:"member_sample_at"`
+	MemberChange   *int               `json:"member_change"`
+	MemberPercent  *float64           `json:"member_percent"`
+	Date           string             `json:"date"`
+	Messages       int                `json:"messages"`
+	Invites        int                `json:"invites"`
+	Joined         int                `json:"joined"`
+	Left           int                `json:"left"`
+	Recorded       bool               `json:"recorded"`
+	NetGrowth      int                `json:"net_growth"`
+	Details        *StatisticsDetails `json:"details"`
 }
 
 type StatisticsReport struct {
+	CurrentCount *int               `json:"current_count"`
+	CurrentAt    *time.Time         `json:"current_at"`
 	Enabled      bool               `json:"enabled"`
 	Period       string             `json:"period"`
 	Timezone     string             `json:"timezone"`
