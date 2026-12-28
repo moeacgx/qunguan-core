@@ -439,7 +439,19 @@ func (s *Store) updateSettingsLocked(chatID int64, fn func(*model.Settings) erro
 	cur.UpdatedAt = time.Now().UTC()
 	next := cloneSettings(cur)
 	s.st.Settings[chatID] = &next
+	// 关闭统计后会漏掉进退群事件，早于这次中断的在群状态不能再用来推算留存。
+	stats := s.st.Statistics[chatID]
+	var lastPause int64
+	if stats != nil {
+		lastPause = stats.LastPause
+		if had && prev.StatisticsEnabled && !next.StatisticsEnabled {
+			stats.LastPause = cur.UpdatedAt.Unix()
+		}
+	}
 	if err := s.persist(); err != nil {
+		if stats != nil {
+			stats.LastPause = lastPause
+		}
 		if had {
 			s.st.Settings[chatID] = prev
 		} else {
@@ -451,12 +463,11 @@ func (s *Store) updateSettingsLocked(chatID int64, fn func(*model.Settings) erro
 }
 
 func (s *Store) PutSettings(stng model.Settings) error {
-	return s.Update(func(st *State) error {
-		cp := cloneSettings(stng)
-		cp.UpdatedAt = time.Now().UTC()
-		st.Settings[cp.ChatID] = &cp
+	_, err := s.UpdateSettings(stng.ChatID, func(current *model.Settings) error {
+		*current = stng
 		return nil
 	})
+	return err
 }
 
 func (s *Store) AddAudit(chatID, userID int64, kind, detail string) error {
@@ -590,16 +601,13 @@ func (s *Store) WrongVerify(expected model.Verification) (model.Verification, bo
 	if !ok || !SameVerification(*v, expected) || v.Status != "pending" || v.RecoveryBlocked || !v.RecheckAt.IsZero() || !time.Now().Before(v.ExpiresAt) {
 		return model.Verification{}, false, false
 	}
-	v.Attempts++
-	failed := v.MaxAttempts > 0 && v.Attempts >= v.MaxAttempts
+	next := *v
+	next.Attempts++
+	failed := next.MaxAttempts > 0 && next.Attempts >= next.MaxAttempts
 	if failed {
-		v.Status = "failed"
+		next.Status = "failed"
 	}
-	if err := s.persist(); err != nil {
-		v.Attempts--
-		if failed {
-			v.Status = "pending"
-		}
+	if err := s.persistVerificationLocked(v, next); err != nil {
 		return model.Verification{}, false, false
 	}
 	return *v, failed, true
@@ -620,9 +628,9 @@ func (s *Store) ClaimVerify(expected model.Verification, next string) (model.Ver
 	if v.Type == "turnstile" && (s.st.Settings[v.ChatID] == nil || s.st.turnstileConfig(v.ChatID).Rejected) {
 		return model.Verification{}, false
 	}
-	v.Status = next
-	if err := s.persist(); err != nil {
-		v.Status = "pending"
+	claimed := *v
+	claimed.Status = next
+	if err := s.persistVerificationLocked(v, claimed); err != nil {
 		return model.Verification{}, false
 	}
 	return *v, true
