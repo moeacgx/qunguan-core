@@ -15,7 +15,7 @@ func (s *Server) statistics(w http.ResponseWriter, r *http.Request) {
 	if period == "" {
 		period = "week"
 	}
-	report, err := s.svc.Statistics(r.Context(), u.ID, id, period)
+	report, err := s.svc.StatisticsOverview(r.Context(), u.ID, id, period)
 	if err != nil {
 		writeErr(w, err)
 		return

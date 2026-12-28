@@ -95,10 +95,10 @@ func TestPrivatePanelSubmenuActionsShowSelectedValues(t *testing.T) {
 	}
 
 	members := show("members")
-	assertMenuButton(t, members.Markup, "📈 人数统计", "nav:-1005001:member-stats")
 	assertMenuButton(t, members.Markup, "🔒 新成员限制", "nav:-1005001:new-member")
-	stats := show("member-stats")
-	assertMenuButton(t, stats.Markup, "🔙 返回", "nav:-1005001:members")
+	stats := show("statistics")
+	assertMenuButton(t, stats.Markup, "近7天", "mc:-1005001:view:7:0")
+	assertMenuButton(t, stats.Markup, "🔙 返回", "home:-1005001")
 	verify := show("verify")
 	assertMenuRows(t, verify.Markup, [][]string{
 		{"📨 申请审核 · 关", "👤 资料检查 · 关"},

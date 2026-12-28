@@ -54,13 +54,7 @@ func (s *Service) sampleMembers(ctx context.Context, chatID int64) {
 	if s.store.HasMemberSample(chatID, today) {
 		return
 	}
-	api, ok := s.tg.(tg.MemberCountAPI)
-	if !ok {
-		return
-	}
-	requestCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	count, err := api.GetChatMemberCount(requestCtx, chatID)
+	count, err := s.currentMemberCount(ctx, chatID)
 	if err != nil {
 		slog.Warn("群人数采集失败", "chat", chatID)
 		return
@@ -68,6 +62,36 @@ func (s *Service) sampleMembers(ctx context.Context, chatID int64) {
 	if err := s.store.RecordMemberSample(chatID, count, time.Now()); err != nil {
 		slog.Error("群人数保存失败", "chat", chatID)
 	}
+}
+
+func (s *Service) currentMemberCount(ctx context.Context, chatID int64) (int, error) {
+	api, ok := s.tg.(tg.MemberCountAPI)
+	if !ok {
+		return 0, bad("暂时无法读取群人数")
+	}
+	requestCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return api.GetChatMemberCount(requestCtx, chatID)
+}
+
+func memberCountDay(data model.ChatStatistics, date time.Time) MemberCountDay {
+	day := MemberCountDay{Date: date.Format(time.DateOnly)}
+	saved := data.Days[day.Date]
+	if saved == nil || saved.MemberCount == nil {
+		return day
+	}
+	count, at := *saved.MemberCount, saved.MemberSampleAt
+	day.Count, day.At = &count, &at
+	previous := date.AddDate(0, 0, -1).Format(time.DateOnly)
+	if prev := data.Days[previous]; prev != nil && prev.MemberCount != nil {
+		change := count - *prev.MemberCount
+		day.Change = &change
+		if *prev.MemberCount > 0 {
+			percent := float64(change) * 100 / float64(*prev.MemberCount)
+			day.Percent = &percent
+		}
+	}
+	return day
 }
 
 func (s *Service) MemberStatistics(ctx context.Context, actor, chatID int64, days int) (MemberCountReport, error) {
@@ -82,32 +106,10 @@ func (s *Service) MemberStatistics(ctx context.Context, actor, chatID int64, day
 	now := time.Now().In(statisticsZone)
 	report := MemberCountReport{Enabled: view.Settings.MemberStatisticsEnabled, Timezone: "Asia/Shanghai", Days: []MemberCountDay{}}
 	for offset := days - 1; offset >= 0; offset-- {
-		date := now.AddDate(0, 0, -offset).Format("2006-01-02")
-		day := MemberCountDay{Date: date}
-		if saved := data.Days[date]; saved != nil && saved.MemberCount != nil {
-			count, at := *saved.MemberCount, saved.MemberSampleAt
-			day.Count, day.At = &count, &at
-			previous := now.AddDate(0, 0, -offset-1).Format("2006-01-02")
-			if prev := data.Days[previous]; prev != nil && prev.MemberCount != nil {
-				change := count - *prev.MemberCount
-				day.Change = &change
-				if *prev.MemberCount > 0 {
-					percent := float64(change) * 100 / float64(*prev.MemberCount)
-					day.Percent = &percent
-				}
-			}
-		}
+		day := memberCountDay(data, now.AddDate(0, 0, -offset))
 		report.Days = append(report.Days, day)
 	}
 	return report, nil
-}
-
-func renderMemberStatistics(head, id string, st model.Settings) (string, *tg.InlineKeyboard) {
-	body := menuBody(head, "每天记录一次群人数，查看人数变化趋势。", st.MemberStatisticsEnabled)
-	prefix := "mc:" + id + ":toggle:"
-	suffix := ":" + boolBit(st.MemberStatisticsEnabled)
-	return body, keyboard(switchRow(id, "状态", st.MemberStatisticsEnabled, prefix+"1"+suffix, prefix+"0"+suffix),
-		memberPeriods(id, 0), row(btn("🔙 返回", "nav:"+id+":members")))
 }
 
 func memberPeriods(id string, days int) []tg.InlineButton {
@@ -134,7 +136,7 @@ func (s *Service) cbMemberStatistics(ctx context.Context, q *tg.CallbackQuery, p
 		if _, err := s.PatchSettings(ctx, q.From.ID, chatID, SettingsPatch{MemberStatisticsEnabled: &value, ExpectedMemberStatisticsEnabled: &expected}); err != nil {
 			return err
 		}
-		return s.showScreen(ctx, q.From.ID, privateID, mid, chatID, "member-stats")
+		return s.showScreen(ctx, q.From.ID, privateID, mid, chatID, "statistics")
 	}
 	if p[1] != "view" {
 		return bad("人数统计按钮无效")
@@ -158,7 +160,7 @@ func (s *Service) cbMemberStatistics(ctx context.Context, q *tg.CallbackQuery, p
 			}
 		}
 	}
-	s.present(ctx, q.From.ID, privateID, mid, body, keyboard(memberPeriods(p[0], days), row(btn("🔙 返回", "nav:"+p[0]+":member-stats"))), chatID)
+	s.present(ctx, q.From.ID, privateID, mid, body, keyboard(memberPeriods(p[0], days), row(btn("🔙 返回", "nav:"+p[0]+":statistics"))), chatID)
 	return nil
 }
 

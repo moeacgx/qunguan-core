@@ -168,6 +168,9 @@ func (s *Service) showScreen(ctx context.Context, userID, privateChat int64, mes
 		return denied("你已没有该聊天的管理权限")
 	}
 	screen, args, _ := strings.Cut(screen, ":")
+	if screen == "member-stats" {
+		screen = "statistics"
+	}
 	if screen == "penalty-back" {
 		p, _ := s.store.Panel(userID)
 		if p.SelectedChat != chatID || !validRuleChoice(p.PenaltyOrigin, "speech", "profile", "legacy") {
@@ -241,7 +244,7 @@ func groupOnly(screen string) bool {
 	switch screen {
 	case "repeat", "repeat-self", "repeat-cross":
 		return true
-	case "system-cleanup", "schedule", "reply", "lottery", "verify", "profile", "quiz", "revival", "welcome", "speech", "rate-limit", "rules", "legacy", "penalties", "joinreq", "reviews", "control", "statistics", "members", "member-stats", "night", "spam-penalty", "new-member":
+	case "system-cleanup", "schedule", "reply", "lottery", "verify", "profile", "quiz", "revival", "welcome", "speech", "rate-limit", "rules", "legacy", "penalties", "joinreq", "reviews", "control", "statistics", "members", "night", "spam-penalty", "new-member":
 		return true
 	default:
 		return false
@@ -257,7 +260,7 @@ var panelScreens = map[string]string{
 	"profile": "👤 资料检查", "quiz": "🧩 答题验证", "revival": "🎮 小游戏复活",
 	"keyword": "🔇 违禁词", "rules": "🔇 违禁词规则",
 	"speech": "🔦 发言检查", "rate-limit": "⏱ 发言限速", "joinreq": "📨 入群申请审核", "reviews": "📋 最近审核记录",
-	"statistics": "📊 群组统计", "members": "👥 成员管理", "member-stats": "📈 人数统计", "control": "⚙️ 控制权限",
+	"statistics": "📊 群组统计", "members": "👥 成员管理", "control": "⚙️ 控制权限",
 	"night": "🌙 夜间模式", "spam": "📨 反垃圾", "spam-penalty": "🚷 反垃圾惩罚", "new-member": "🔒 新成员限制",
 	"legacy": "📁 词表与处罚", "penalties": "⚖️ 本群处罚",
 }
@@ -280,7 +283,7 @@ func (s *Service) renderScreen(acc Access, screen string, st model.Settings) (st
 	case "statistics":
 		return s.renderStatistics(head, id, st)
 	case "members":
-		rows := [][]tg.InlineButton{row(btn("📈 人数统计", "nav:"+id+":member-stats"))}
+		var rows [][]tg.InlineButton
 		if acc.Chat.Type == "supergroup" {
 			rows = append(rows, row(btn("🔒 新成员限制", "nav:"+id+":new-member")))
 		}
@@ -290,8 +293,6 @@ func (s *Service) renderScreen(acc Access, screen string, st model.Settings) (st
 			head += "\n清理死号需要先配置小程序 HTTPS 地址。"
 		}
 		return head, keyboard(append(rows, row(btn("🔙 返回", "home:"+id)))...)
-	case "member-stats":
-		return renderMemberStatistics(head, id, st)
 	case "repeat", "repeat-self", "repeat-cross":
 		return renderRepeat(head, id, screen, st.AntiRepeat)
 	case "spam", "spam-penalty":

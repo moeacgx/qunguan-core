@@ -19,7 +19,6 @@ import JoinRequestScreening from "./JoinRequestScreening.vue";
 import GroupStatistics from "./GroupStatistics.vue";
 import AntiSpam from "./AntiSpam.vue";
 import AntiRepeat from "./AntiRepeat.vue";
-import MemberStatistics from "./MemberStatistics.vue";
 import { copyPenalties, penaltyDraft, penaltyPatch, penaltyErrors, joinDraft, joinPatch, joinError, saveFailure } from "./penalty-baseline.js";
 
 const config = ref({});
@@ -520,8 +519,6 @@ function settingsBody(page) {
     }
     case "stats":
       change("statistics_enabled", form.statistics_enabled, !!original.statistics_enabled);
-      break;
-    case "members":
       change("member_statistics_enabled", form.member_statistics_enabled, !!original.member_statistics_enabled);
       break;
     case "night":
@@ -933,16 +930,17 @@ function goList() {
             <p v-if="!current.bot_can_restrict" class="hint">机器人需要限制成员权限才能启用夜间模式。</p>
           </fieldset>
 
-          <fieldset v-if="page === 'stats'">
-            <legend>群组统计</legend>
-            <label><input type="checkbox" v-model="form.statistics_enabled" :disabled="readOnly" /> 开启群组统计</label>
+          <fieldset v-if="page === 'stats'" aria-label="群组统计">
+            <p v-if="!dirty && (!form.member_statistics_enabled || !form.statistics_enabled)" class="hint">
+              {{ [!form.member_statistics_enabled && '每日人数', !form.statistics_enabled && '群组活动'].filter(Boolean).join('、') }}采集已关闭，可在底部「采集设置」开启。
+            </p>
             <GroupStatistics :key="current.chat.id" :chat-id="current.chat.id" :request="api" />
-          </fieldset>
-
-          <fieldset v-if="page === 'members'">
-            <legend>人数统计</legend>
-            <label><input type="checkbox" v-model="form.member_statistics_enabled" :disabled="readOnly" /> 开启每日人数统计</label>
-            <MemberStatistics :key="current.chat.id" :chat-id="current.chat.id" :request="api" />
+            <details>
+              <summary>采集设置</summary>
+              <label><input type="checkbox" v-model="form.member_statistics_enabled" :disabled="readOnly" /> 每日人数统计</label>
+              <label><input type="checkbox" v-model="form.statistics_enabled" :disabled="readOnly" /> 群组活动统计</label>
+              <p class="hint">人数每天采样一次。活动统计记录发言、邀请、进退群和验证结果。</p>
+            </details>
           </fieldset>
 
           <fieldset v-if="page === 'access'">
